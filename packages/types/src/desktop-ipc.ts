@@ -162,7 +162,6 @@ export type DesktopDistributionInfo = {
   protocolScheme: string;
   requireSignin: boolean;
   requireActivation: boolean;
-  /** A white-label build (electron-builder `openworkBrand`): show `appName`, not OpenWork's name or mark. */
   branded?: boolean;
 };
 

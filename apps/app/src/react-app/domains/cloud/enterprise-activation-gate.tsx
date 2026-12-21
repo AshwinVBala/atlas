@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import { useEffect, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
+import { useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 
 import {
   buildDenAuthUrl,
@@ -42,7 +42,6 @@ type SessionErrorSnapshot = {
   message: string | null;
 };
 
-/** This build's name: "OpenWork Enterprise", or a white-label build's own (see electron-builder `openworkBrand`). */
 const productName = () => readDesktopDistributionInfo().appName;
 
 let latestSessionError: SessionErrorSnapshot = { seq: 0, message: null };
@@ -92,10 +91,6 @@ export function useEnterpriseActivationRequired() {
 }
 
 function EnterpriseActivationPage({ bootstrap }: { bootstrap: DenBootstrapConfig }) {
-  // index.html says OpenWork; a white-label build names itself before any organization branding arrives.
-  useEffect(() => {
-    if (readDesktopDistributionInfo().branded) document.title = productName();
-  }, []);
   const seededServer = resolvePrefilledEnterpriseServer(bootstrap);
   const [userInteracted, setUserInteracted] = useState(false);
   const [serverInput, setServerInput] = useState<string | null>(seededServer ?? "");
@@ -269,7 +264,7 @@ function EnterpriseActivationPage({ bootstrap }: { bootstrap: DenBootstrapConfig
           data-testid="enterprise-activation-card"
         >
           <div className="flex items-center gap-2.5">
-            {readDesktopDistributionInfo().branded ? null : <img
+            {readDesktopDistributionInfo().branded ? <title>{productName()}</title> : <img
               src={resolveExtensionIconSrc("/openwork-mark.svg")}
               alt=""
               width={26}
