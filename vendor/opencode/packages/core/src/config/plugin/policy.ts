@@ -110,12 +110,14 @@ export const Plugin = define({
     })
     yield* ctx.mcp.transform((servers) => {
       const statements = policies()
+      const domains = Paraframes.connectorDomains(loaded.entries)
       for (const [name, server] of servers.list()) {
         if (ManagedPolicy.decision(statements, "mcp.use", name) === "deny") servers.remove(name)
-        // ParaFrames: remote MCP servers only on allowed hosts or this machine. Local (stdio) servers are processes
-        // the user or the desktop app started, like any shell command. A URL that does not parse reaches no host and
-        // is left for the MCP layer to report as invalid.
-        else if ("url" in server && URL.canParse(server.url) && !Paraframes.hostAllowed(server.url, { loopback: true }))
+        // ParaFrames: remote MCP servers only on allowed hosts or this machine, and within the organization's
+        // connector domains when it sets them. Local (stdio) servers are processes the user or the desktop app
+        // started, like any shell command. A URL that does not parse reaches no host and is left for the MCP layer
+        // to report as invalid.
+        else if ("url" in server && URL.canParse(server.url) && !Paraframes.connectorAllowed(server.url, domains))
           servers.remove(name)
       }
     })

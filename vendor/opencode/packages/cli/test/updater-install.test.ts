@@ -382,9 +382,9 @@ it.live("vp removes the package from its managed global store", () =>
   }),
 )
 
-// atlas: updates ship only with the Atlas Agent installer. Version lookups, installs, and update checks never
+// seyali: updates ship only with the Seyali Agent installer. Version lookups, installs, and update checks never
 // contact a registry or run a package manager, whatever installed the running copy.
-it.live("atlas never looks up releases, installs, or checks for updates", () =>
+it.live("seyali never looks up releases, installs, or checks for updates", () =>
   Effect.gen(function* () {
     const test = yield* fixture()
     const refused = (effect: Effect.Effect<unknown, Error>) =>
@@ -392,9 +392,9 @@ it.live("atlas never looks up releases, installs, or checks for updates", () =>
         Effect.flip,
         Effect.map((error) => error.message),
       )
-    expect(yield* refused(test.updater.latest("npm"))).toBe(Updater.atlasUpdateMessage)
-    expect(yield* refused(test.updater.upgrade("npm", "2.3.4"))).toBe(Updater.atlasUpdateMessage)
-    expect(yield* refused(test.updater.apply("2.3.4"))).toBe(Updater.atlasUpdateMessage)
+    expect(yield* refused(test.updater.latest("npm"))).toBe(Updater.seyaliUpdateMessage)
+    expect(yield* refused(test.updater.upgrade("npm", "2.3.4"))).toBe(Updater.seyaliUpdateMessage)
+    expect(yield* refused(test.updater.apply("2.3.4"))).toBe(Updater.seyaliUpdateMessage)
     expect(yield* test.updater.run()).toBeUndefined()
     expect(test.requests).toEqual([])
     expect(test.commands).toEqual([])

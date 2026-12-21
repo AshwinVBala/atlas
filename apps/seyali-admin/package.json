@@ -1,0 +1,28 @@
+{
+  "name": "@openwork/seyali-admin",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Seyali Admin Console and Seyali Guard: identity, policy, spend, and compliance for Seyali Agent (ParaFrames)",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "seyali-admin": "bin/seyali-admin.ts"
+  },
+  "scripts": {
+    "start": "node bin/seyali-admin.ts serve",
+    "test": "node --test --test-concurrency=1 test/*.test.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@hono/node-server": "2.1.6",
+    "hono": "4.13.16",
+    "zod": "^4.6.6"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  },
+  "engines": {
+    "node": ">=24.24.0 <25"
+  }
+}

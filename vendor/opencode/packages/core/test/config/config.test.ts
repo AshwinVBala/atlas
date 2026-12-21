@@ -38,7 +38,7 @@ import { advance, trackSleeps } from "../lib/clock"
 import { testEffect } from "../lib/effect"
 import { Paraframes } from "@opencode/core/paraframes"
 
-// atlas compiles a ParaFrames baseline into every config load. These tests are about the layers around it.
+// seyali compiles a ParaFrames baseline into every config load. These tests are about the layers around it.
 const userEntries = (config: Config.Interface) =>
   config.entries().pipe(Effect.map((entries) => entries.filter((entry) => !Paraframes.isBaseline(entry))))
 
@@ -401,14 +401,14 @@ describe("Config", () => {
 
   test("resolves the system configuration directory per platform", () => {
     expect(ConfigDiscovery.systemDirectory("darwin", {})).toBe(
-      AbsolutePath.make("/Library/Application Support/atlas"),
+      AbsolutePath.make("/Library/Application Support/seyali"),
     )
-    expect(ConfigDiscovery.systemDirectory("linux", {})).toBe(AbsolutePath.make("/etc/atlas"))
+    expect(ConfigDiscovery.systemDirectory("linux", {})).toBe(AbsolutePath.make("/etc/seyali"))
     expect(ConfigDiscovery.systemDirectory("win32", { ProgramData: "D:\\ProgramData" })).toBe(
-      AbsolutePath.make(path.join("D:\\ProgramData", "atlas")),
+      AbsolutePath.make(path.join("D:\\ProgramData", "seyali")),
     )
     expect(ConfigDiscovery.systemDirectory("win32", {})).toBe(
-      AbsolutePath.make(path.join("C:\\ProgramData", "atlas")),
+      AbsolutePath.make(path.join("C:\\ProgramData", "seyali")),
     )
   })
 
@@ -534,7 +534,7 @@ describe("Config", () => {
                 }),
               ),
             ),
-            // atlas: the baseline denies the OpenCode Console integration, so its document keeps only its policies.
+            // seyali: the baseline denies the OpenCode Console integration, so its document keeps only its policies.
           ).toEqual([undefined, "wellknown", "global", "project"])
           expect(yield* updated(config.integration!(integration, undefined))).toEqual([
             "wellknown",
@@ -1231,7 +1231,7 @@ describe("Config", () => {
       const removed = { provider: undefined, policies: undefined }
       return Effect.gen(function* () {
         yield* Effect.promise(() => fs.mkdir(project, { recursive: true }))
-        // atlas: the baseline allows only the compiled-in gateway. An administrator allows this test server's origin
+        // seyali: the baseline allows only the compiled-in gateway. An administrator allows this test server's origin
         // through the system directory, which ranks above the baseline.
         const system = path.join(tmp.path, "system")
         yield* Effect.promise(async () => {

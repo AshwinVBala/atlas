@@ -255,7 +255,7 @@ if (BLANK_SLATE_LAUNCH.enabled || process.env.OPENWORK_ELECTRON_USE_MOCK_KEYCHAI
 const RELEASE_DOWNLOAD_BASE_URL = "https://github.com/different-ai/openwork/releases/latest/download";
 const RELEASE_PAGE_URL = "https://github.com/different-ai/openwork/releases/latest";
 const DOCS_PAGE_URL = "https://openworklabs.com/docs";
-// A branded build can put its engine on the user's PATH (Atlas Agent: `atlas`), like an editor's `code` command.
+// A branded build can put its engine on the user's PATH (Seyali Agent: `seyali`), like an editor's `code` command.
 async function installCommandLineTool() {
   const command = DESKTOP_DISTRIBUTION.cliCommand;
   try {

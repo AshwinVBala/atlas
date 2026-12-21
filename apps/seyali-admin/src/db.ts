@@ -1,0 +1,201 @@
+import { DatabaseSync } from "node:sqlite"
+import { one } from "./json.ts"
+import { VersionRow } from "./rows.ts"
+
+export type Db = DatabaseSync
+
+const migrations: readonly string[] = [
+  `
+  CREATE TABLE settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+
+  CREATE TABLE members (
+    id TEXT PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    name TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL CHECK (role IN ('owner', 'admin', 'member')),
+    seat_tier TEXT NOT NULL DEFAULT 'standard' CHECK (seat_tier IN ('standard', 'premium')),
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended')),
+    source TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'scim', 'sso')),
+    external_id TEXT,
+    signed_out_at INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE groups (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    source TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'scim')),
+    external_id TEXT,
+    created_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE group_members (
+    group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    PRIMARY KEY (group_id, member_id)
+  );
+
+  CREATE TABLE roles (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    permissions TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE role_assignments (
+    role_id TEXT NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+    subject_type TEXT NOT NULL CHECK (subject_type IN ('member', 'group')),
+    subject_id TEXT NOT NULL,
+    PRIMARY KEY (role_id, subject_type, subject_id)
+  );
+
+  CREATE TABLE keys (
+    id TEXT PRIMARY KEY,
+    member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('personal', 'admin', 'scim', 'session')),
+    name TEXT NOT NULL,
+    prefix TEXT NOT NULL,
+    hash TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER,
+    revoked_at INTEGER,
+    last_used_at INTEGER
+  );
+
+  CREATE TABLE policies (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('agent', 'models', 'retention')),
+    scope_type TEXT NOT NULL CHECK (scope_type IN ('org', 'group')),
+    scope_id TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (kind, scope_type, scope_id)
+  );
+
+  CREATE TABLE budgets (
+    id TEXT PRIMARY KEY,
+    scope_type TEXT NOT NULL CHECK (scope_type IN ('org', 'group', 'member', 'tier')),
+    scope_id TEXT NOT NULL DEFAULT '',
+    period TEXT NOT NULL CHECK (period IN ('day', 'week', 'month')),
+    limit_usd REAL NOT NULL CHECK (limit_usd >= 0),
+    mode TEXT NOT NULL CHECK (mode IN ('hard', 'soft')),
+    pooled INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE usage (
+    id TEXT PRIMARY KEY,
+    ts INTEGER NOT NULL,
+    member_id TEXT NOT NULL,
+    model TEXT NOT NULL,
+    client TEXT NOT NULL DEFAULT 'unknown',
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    cost_usd REAL NOT NULL DEFAULT 0,
+    status INTEGER NOT NULL,
+    verdict TEXT NOT NULL DEFAULT 'allowed'
+  );
+  CREATE INDEX usage_member_ts ON usage (member_id, ts);
+  CREATE INDEX usage_ts ON usage (ts);
+
+  CREATE TABLE usage_groups (
+    usage_id TEXT NOT NULL REFERENCES usage(id) ON DELETE CASCADE,
+    group_id TEXT NOT NULL,
+    PRIMARY KEY (usage_id, group_id)
+  );
+  CREATE INDEX usage_groups_group ON usage_groups (group_id);
+
+  CREATE TABLE transcripts (
+    id TEXT PRIMARY KEY,
+    usage_id TEXT NOT NULL,
+    ts INTEGER NOT NULL,
+    member_id TEXT NOT NULL,
+    model TEXT NOT NULL,
+    request TEXT NOT NULL,
+    response TEXT NOT NULL,
+    delete_after INTEGER NOT NULL
+  );
+  CREATE INDEX transcripts_member_ts ON transcripts (member_id, ts);
+  CREATE INDEX transcripts_delete_after ON transcripts (delete_after);
+
+  CREATE TABLE legal_holds (
+    id TEXT PRIMARY KEY,
+    member_id TEXT,
+    reason TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    released_at INTEGER
+  );
+
+  CREATE TABLE coding_events (
+    id TEXT PRIMARY KEY,
+    ts INTEGER NOT NULL,
+    member_id TEXT NOT NULL,
+    session_id TEXT NOT NULL DEFAULT '',
+    lines_added INTEGER NOT NULL DEFAULT 0,
+    lines_removed INTEGER NOT NULL DEFAULT 0,
+    lines_accepted INTEGER NOT NULL DEFAULT 0,
+    commits INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX coding_events_member_ts ON coding_events (member_id, ts);
+
+  CREATE TABLE audit (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts INTEGER NOT NULL,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target TEXT NOT NULL DEFAULT '',
+    detail TEXT NOT NULL DEFAULT '{}',
+    ip TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX audit_ts ON audit (ts);
+
+  CREATE TABLE siem_outbox (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts INTEGER NOT NULL,
+    event TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0
+  );
+  `,
+  `
+  CREATE TABLE sign_in_attempts (
+    state TEXT PRIMARY KEY,
+    nonce TEXT NOT NULL,
+    verifier TEXT NOT NULL,
+    return_to TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  `,
+]
+
+export function openDb(path: string): Db {
+  const db = new DatabaseSync(path)
+  db.exec("PRAGMA foreign_keys = ON")
+  if (path !== ":memory:") db.exec("PRAGMA journal_mode = WAL")
+  db.exec("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)")
+  const row = one(VersionRow, db.prepare("SELECT version FROM schema_version").get())
+  if (!row) db.prepare("INSERT INTO schema_version (version) VALUES (0)").run()
+  const applied = row?.version ?? 0
+  for (const [index, sql] of migrations.entries()) {
+    if (index < applied) continue
+    transaction(db, () => {
+      db.exec(sql)
+      db.prepare("UPDATE schema_version SET version = ?").run(index + 1)
+    })
+  }
+  return db
+}
+
+export function transaction<T>(db: Db, work: () => T): T {
+  db.exec("BEGIN IMMEDIATE")
+  try {
+    const result = work()
+    db.exec("COMMIT")
+    return result
+  } catch (error) {
+    db.exec("ROLLBACK")
+    throw error
+  }
+}

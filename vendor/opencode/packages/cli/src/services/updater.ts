@@ -18,12 +18,12 @@ export type RunResult = { readonly type: "available" | "installed"; readonly ver
 export type CheckResult = RunResult | { readonly type: "unavailable"; readonly message: string }
 
 /**
- * ParaFrames: `atlas` is updated only by the Atlas Agent installer. Every updater path that would reach opencode.ai,
+ * ParaFrames: `seyali` is updated only by the Seyali Agent installer. Every updater path that would reach opencode.ai,
  * a package registry, or Homebrew fails with this message instead. A fork variable, so upstream merges stay small.
  */
-export const atlasInstallerManaged: boolean = true
-export const atlasUpdateMessage =
-  "Atlas updates ship with the Atlas Agent installer. Install the latest version from ParaFrames IT."
+export const seyaliInstallerManaged: boolean = true
+export const seyaliUpdateMessage =
+  "Seyali updates ship with the Seyali Agent installer. Install the latest version from ParaFrames IT."
 
 export class UpgradeError extends Error {
   readonly title: string
@@ -57,7 +57,7 @@ const decodeManifestVersion = Schema.decodeUnknownOption(
 )
 
 const installNames: Record<Method, string> = {
-  curl: "The Atlas installer",
+  curl: "The Seyali installer",
   npm: "npm",
   pnpm: "pnpm",
   bun: "Bun",
@@ -67,7 +67,7 @@ const installNames: Record<Method, string> = {
   winget: "WinGet",
 }
 
-const wingetPackage = "Anomaly.Atlas"
+const wingetPackage = "Anomaly.Seyali"
 const wingetArgs = [
   "--id",
   wingetPackage,
@@ -252,9 +252,9 @@ const make = Effect.gen(function* () {
     if (bash && (yield* fs.exists(bash).pipe(Effect.orElseSucceed(() => false)))) return bash
     return yield* Effect.fail(
       new UpgradeError({
-        title: "Git Bash is required to update Atlas",
-        detail: "The Atlas installer runs with Git Bash on Windows, and it was not found.",
-        retry: "Install Git for Windows or set OPENCODE_GIT_BASH_PATH, then run atlas upgrade again.",
+        title: "Git Bash is required to update Seyali",
+        detail: "The Seyali installer runs with Git Bash on Windows, and it was not found.",
+        retry: "Install Git for Windows or set OPENCODE_GIT_BASH_PATH, then run seyali upgrade again.",
       }),
     )
   })
@@ -322,7 +322,7 @@ const make = Effect.gen(function* () {
 
   const release = Effect.fnUntraced(function* (method?: Method) {
     // ParaFrames: never ask opencode.ai, npm, or Homebrew for releases.
-    if (atlasInstallerManaged) return yield* Effect.fail(new Error(atlasUpdateMessage))
+    if (seyaliInstallerManaged) return yield* Effect.fail(new Error(seyaliUpdateMessage))
     const distribution = method === "brew" ? "homebrew" : "npm"
     // Homebrew Core builds its formula on its own schedule, so the tap release does not describe it.
     const core = method === "brew" && installedFormula === "opencode"
@@ -339,9 +339,9 @@ const make = Effect.gen(function* () {
       catch: (cause) =>
         new UpgradeError(
           {
-            title: "Could not check for Atlas updates",
+            title: "Could not check for Seyali updates",
             detail: errorDetail(cause),
-            retry: "Check your network, then run atlas upgrade again.",
+            retry: "Check your network, then run seyali upgrade again.",
           },
           { cause },
         ),
@@ -349,7 +349,7 @@ const make = Effect.gen(function* () {
     if (!response.ok)
       return yield* Effect.fail(
         new UpgradeError({
-          title: "Could not check for Atlas updates",
+          title: "Could not check for Seyali updates",
           detail: `The update service returned HTTP ${response.status}.`,
           retry: "Try again in a few minutes.",
         }),
@@ -360,7 +360,7 @@ const make = Effect.gen(function* () {
         catch: (cause) =>
           new UpgradeError(
             {
-              title: "Could not read the Atlas update information",
+              title: "Could not read the Seyali update information",
               detail: errorDetail(cause),
               retry: "Try again in a few minutes.",
             },
@@ -372,7 +372,7 @@ const make = Effect.gen(function* () {
     if (!version || !packageName)
       return yield* Effect.fail(
         new UpgradeError({
-          title: "Could not read the Atlas update information",
+          title: "Could not read the Seyali update information",
           detail: "The update service returned incomplete release information.",
           retry: "Try again in a few minutes.",
         }),
@@ -385,10 +385,10 @@ const make = Effect.gen(function* () {
     const failure = (detail: string, cause?: unknown) =>
       new UpgradeError(
         {
-          title: "Could not check for Atlas updates",
+          title: "Could not check for Seyali updates",
           detail,
           command: ["winget", "search", ...wingetArgs].join(" "),
-          retry: "Fix the issue above, then run atlas upgrade again.",
+          retry: "Fix the issue above, then run seyali upgrade again.",
         },
         cause === undefined ? undefined : { cause },
       )
@@ -417,10 +417,10 @@ const make = Effect.gen(function* () {
 
   const managedError = (owner: { name: string; command: string }, target: string) =>
     new UpgradeError({
-      title: `Atlas is managed by ${owner.name}`,
-      detail: `This copy was installed with ${owner.name}, which keeps its own record of the installed version, so Atlas won't update it directly.`,
+      title: `Seyali is managed by ${owner.name}`,
+      detail: `This copy was installed with ${owner.name}, which keeps its own record of the installed version, so Seyali won't update it directly.`,
       command: `${owner.command}${target}`,
-      retry: "Run the command above, then restart Atlas.",
+      retry: "Run the command above, then restart Seyali.",
     })
 
   const managedMessage = (error: UpgradeError) => `${error.title}. Update it with ${error.command}`
@@ -466,10 +466,10 @@ const make = Effect.gen(function* () {
     const failure = (detail: string, cause?: unknown) =>
       new UpgradeError(
         {
-          title: input.title ?? `${installNames[input.method]} could not install Atlas`,
+          title: input.title ?? `${installNames[input.method]} could not install Seyali`,
           detail,
           command: (input.displayCommand ?? input.command).join(" "),
-          retry: input.retry ?? "Fix the issue above, then run atlas upgrade again.",
+          retry: input.retry ?? "Fix the issue above, then run seyali upgrade again.",
         },
         cause === undefined ? undefined : { cause },
       )
@@ -492,7 +492,7 @@ const make = Effect.gen(function* () {
 
   const upgrade = Effect.fnUntraced(function* (method: Method, input: string) {
     // ParaFrames: never download or run an upstream installer.
-    if (atlasInstallerManaged) return yield* Effect.fail(new Error(atlasUpdateMessage))
+    if (seyaliInstallerManaged) return yield* Effect.fail(new Error(seyaliUpdateMessage))
     if (!parseReleaseVersion(input)) return yield* Effect.fail(new Error(`Invalid version: ${input}`))
     const version = input.trim().replace(/^v/, "")
     const packageName =
@@ -553,8 +553,8 @@ const make = Effect.gen(function* () {
             method,
             command: ["curl", "-fsSL", "-o", installer, "https://opencode.ai/v2/install"],
             displayCommand: ["curl", "-fsSL", "https://opencode.ai/v2/install"],
-            title: "Could not download the Atlas installer",
-            retry: "Check your network, then run atlas upgrade again.",
+            title: "Could not download the Seyali installer",
+            retry: "Check your network, then run seyali upgrade again.",
           })
           return yield* retaining(
             method,
@@ -562,7 +562,7 @@ const make = Effect.gen(function* () {
               method,
               command: [bash, installer, "--version", version, "--no-modify-path"],
               displayCommand: ["opencode", "upgrade", version, "--method", "curl"],
-              title: "The Atlas installer failed",
+              title: "The Seyali installer failed",
             }),
           )
         }
@@ -591,9 +591,9 @@ const make = Effect.gen(function* () {
           ? cause
           : new UpgradeError(
               {
-                title: "Could not prepare the Atlas upgrade",
+                title: "Could not prepare the Seyali upgrade",
                 detail: errorDetail(cause),
-                retry: "Fix the issue above, then run atlas upgrade again.",
+                retry: "Fix the issue above, then run seyali upgrade again.",
               },
               { cause },
             ),
@@ -609,21 +609,21 @@ const make = Effect.gen(function* () {
     if (installed !== version)
       return yield* Effect.fail(
         new UpgradeError({
-          title: `${installNames[method]} did not update this copy of Atlas`,
+          title: `${installNames[method]} did not update this copy of Seyali`,
           detail: `${installNames[method]} reported success, but ${executable} is still version ${installed ?? "unknown"}.`,
-          retry: `Update the copy at ${executable} with the package manager that installed it, then run atlas upgrade again.`,
+          retry: `Update the copy at ${executable} with the package manager that installed it, then run seyali upgrade again.`,
         }),
       )
   })
 
   const inspect = Effect.fnUntraced(function* () {
     if (
-      atlasInstallerManaged ||
+      seyaliInstallerManaged ||
       OPENCODE_LOCAL ||
       ["1", "true"].includes(process.env.OPENCODE_DISABLE_AUTOUPDATE?.toLowerCase() ?? "")
     ) {
       yield* Effect.logInfo("update check skipped", {
-        reason: atlasInstallerManaged ? "atlas-installer" : OPENCODE_LOCAL ? "local-install" : "disabled",
+        reason: seyaliInstallerManaged ? "seyali-installer" : OPENCODE_LOCAL ? "local-install" : "disabled",
         version: OPENCODE_VERSION,
         channel: OPENCODE_CHANNEL,
       })
@@ -646,7 +646,7 @@ const make = Effect.gen(function* () {
       yield* Effect.logInfo("update check done", { action: "up-to-date" })
       return undefined
     }
-    yield* Effect.logInfo("Atlas update available", { current, latest: version, action: next })
+    yield* Effect.logInfo("Seyali update available", { current, latest: version, action: next })
     return { policy, version }
   })
 
@@ -659,12 +659,12 @@ const make = Effect.gen(function* () {
     const current = yield* Ref.get(installedVersion)
     yield* upgrade(detected, version)
     yield* Ref.set(installedVersion, version)
-    yield* Effect.logInfo("updated Atlas", { from: current, to: version, method: detected })
+    yield* Effect.logInfo("updated Seyali", { from: current, to: version, method: detected })
     return true
   })
 
   const apply = Effect.fn("cli.updater.apply")(function* (version: string) {
-    if (atlasInstallerManaged) return yield* Effect.fail(new Error(atlasUpdateMessage))
+    if (seyaliInstallerManaged) return yield* Effect.fail(new Error(seyaliUpdateMessage))
     if (yield* install(version)) return
     const error = yield* managed(version)
     return yield* Effect.fail(
@@ -680,7 +680,7 @@ const make = Effect.gen(function* () {
     if (OPENCODE_LOCAL)
       return {
         type: "unavailable" as const,
-        message: "This build runs from a source checkout. Use an installed Atlas release to check for updates.",
+        message: "This build runs from a source checkout. Use an installed Seyali release to check for updates.",
       }
     const detected = yield* method()
     if (!detected && installedOwner) {

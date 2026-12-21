@@ -331,7 +331,7 @@ it.live("scheduled code uses session capabilities after one-time approval", () =
     const instances = yield* Instance.Service
     yield* Effect.gen(function* () {
       const permission = yield* Permission.Service
-      // atlas: the ParaFrames baseline denies webfetch outright, so scheduled code is never asked to fetch.
+      // seyali: the ParaFrames baseline denies webfetch outright, so scheduled code is never asked to fetch.
       for (const action of ["shell", "read", "external_directory", "edit"]) {
         const asks = yield* permission
           .forSession(session.id)

@@ -156,7 +156,7 @@ export function failure(state: TurnState) {
   if (error?.type === "provider.auth") return new ACPError.AuthRequiredError()
   if (error && error.type !== "aborted" && error.type !== "provider.content-filter") {
     return new ACPError.ServiceFailureError({
-      safeMessage: error.message || "Atlas prompt failed",
+      safeMessage: error.message || "Seyali prompt failed",
       service: "session",
       errorName: error.type,
       status: error.status,

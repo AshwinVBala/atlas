@@ -71,12 +71,12 @@ const LoginParams = {
 }
 
 const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME : "opencode", {
-  description: "Atlas Agent (ParaFrames) command line interface",
+  description: "Seyali Agent (ParaFrames) command line interface",
   params: {
     ...ServerParams,
     ...PermissionParams,
     directory: Argument.String("directory").pipe(
-      Argument.withDescription("Directory to start Atlas in"),
+      Argument.withDescription("Directory to start Seyali in"),
       Argument.optional,
     ),
     continue: Flag.Boolean("continue").pipe(
@@ -93,7 +93,7 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
   },
   commands: [
     Spec.make("upgrade", {
-      description: "Atlas updates ship with the Atlas Agent installer",
+      description: "Seyali updates ship with the Seyali Agent installer",
       aliases: ["update"],
       params: {
         target: Argument.String("target").pipe(
@@ -108,7 +108,7 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
       },
     }),
     Spec.make("uninstall", {
-      description: "Uninstall Atlas, keeping session data, configuration, and state",
+      description: "Uninstall Seyali, keeping session data, configuration, and state",
       params: {
         dryRun: Flag.Boolean("dry-run").pipe(
           Flag.withDescription("Show what would be removed without removing"),
@@ -418,7 +418,7 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
       },
     }),
     Spec.make("run", {
-      description: "Run Atlas with a message",
+      description: "Run Seyali with a message",
       globalFlags: ServerFlags,
       params: {
         message: Argument.String("message").pipe(

@@ -235,7 +235,7 @@ export function TerminalPane(props: {
       }
       if (message.type !== "attached") return
       if (message.inputProtocol !== 1) {
-        setFailure("Persistent terminal server is out of date; restart Atlas")
+        setFailure("Persistent terminal server is out of date; restart Seyali")
         next.close()
         return
       }

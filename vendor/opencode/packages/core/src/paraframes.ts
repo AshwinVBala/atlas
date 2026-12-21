@@ -1,25 +1,45 @@
 export * as Paraframes from "./paraframes.js"
 
+import { createHash } from "node:crypto"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
+import path from "node:path"
 import { Schema } from "effect"
 import { Config, type Entry } from "@opencode/schema/config"
 import { ParaframesHosts } from "@opencode/util/paraframes-hosts"
 
 /**
- * ParaFrames build of the engine (`atlas`).
+ * ParaFrames build of the engine (`seyali`).
  *
  * The hosts and gateway compiled into the binary live in `@opencode/util/paraframes-hosts`. This module adds the
  * baseline policy, which ranks above user and project config (only the administrator-only system config directory
  * ranks above it), and the default `paraframes` provider.
  */
 
-export const { modelHosts, gatewayOrigin, hostAllowed } = ParaframesHosts
+export const { modelHosts, gatewayOrigin, hostAllowed, loopbackHost } = ParaframesHosts
 
-/** A config layer compiled into `atlas`: the baseline policy, or the default `paraframes` provider. */
+/** A config layer compiled into `seyali`: the baseline policy, or the default `paraframes` provider. */
 export class BaselineDocument extends Config.Document.extend<BaselineDocument>("Config.ParaframesBaselineDocument")({
-  role: Schema.Literals(["policy", "provider"]),
+  role: Schema.Literals(["organization", "policy", "provider"]),
+  connectorDomains: Schema.optional(Schema.Array(Schema.String)),
 }) {}
 
 export const isBaseline = (entry: Entry): entry is BaselineDocument => entry instanceof BaselineDocument
+
+/** The domains an organization's console limits remote MCP servers (connectors) to. Empty when it sets none. */
+export function connectorDomains(entries: readonly Entry[]): readonly string[] {
+  return entries.flatMap((entry) => (isBaseline(entry) && entry.role === "organization" ? (entry.connectorDomains ?? []) : []))
+}
+
+/**
+ * True when a remote MCP server at `url` may be used: on a host compiled into `seyali` or this machine, and, when
+ * the organization lists connector domains, on one of those domains or their subdomains.
+ */
+export function connectorAllowed(url: string, domains: readonly string[]) {
+  if (!hostAllowed(url, { loopback: true })) return false
+  const host = new URL(url).hostname.toLowerCase()
+  if (!domains.length || loopbackHost(host)) return true
+  return domains.some((domain) => host === domain || host.endsWith(`.${domain}`))
+}
 
 /** The provider ID the ParaFrames inference endpoint is configured under. */
 export const providerID = "paraframes"
@@ -52,7 +72,7 @@ export function requestEndpoints(
   return [base, ...(model.variants ?? []).map((variant) => endpointOf(variant) ?? base)]
 }
 
-/** Policy statements every `atlas` build enforces above user and project config. */
+/** Policy statements every `seyali` build enforces above user and project config. */
 export function policies() {
   const integrations = gatewayOrigin
     ? [
@@ -127,9 +147,13 @@ export async function discoverModels(
 /**
  * Config text for the default `paraframes` provider, read from `PARAFRAMES_MODEL_BASE_URL`,
  * `PARAFRAMES_MODEL_API_KEY` and the comma-separated `PARAFRAMES_MODELS`, or else the `discovered` models. It ranks
- * below every config file, so `~/.config/atlas/opencode.json` can add or rename models. Undefined without a base URL.
+ * below every config file, so `~/.config/seyali/opencode.json` can add or rename models. Undefined without a base URL.
  */
-export function providerDocument(env: NodeJS.ProcessEnv = process.env, discovered: readonly DiscoveredModel[] = []) {
+export function providerDocument(
+  env: NodeJS.ProcessEnv = process.env,
+  discovered: readonly DiscoveredModel[] = [],
+  defaultModel: string | null = null,
+) {
   const baseURL = env.PARAFRAMES_MODEL_BASE_URL?.trim()
   if (!baseURL) return undefined
   const named = list(env.PARAFRAMES_MODELS).map((id) => ({ id, name: id }))
@@ -137,6 +161,7 @@ export function providerDocument(env: NodeJS.ProcessEnv = process.env, discovere
     (named.length ? named : discovered).map((model) => [model.id, { name: model.name ?? model.id }]),
   )
   return JSON.stringify({
+    ...(defaultModel ? { model: `${providerID}/${defaultModel}` } : {}),
     providers: {
       [providerID]: {
         name: "ParaFrames",
@@ -150,3 +175,88 @@ export function providerDocument(env: NodeJS.ProcessEnv = process.env, discovere
     },
   })
 }
+
+/** What an organization's Seyali Admin Console may decide for the agent. Providers and integrations stay compiled in. */
+const ORGANIZATION_ACTIONS = new Set(["tool.use", "experimental.tool.auto", "mcp.use"])
+
+export interface OrganizationPolicy {
+  readonly policies: readonly { readonly action: string; readonly resource: string; readonly effect: "allow" | "deny" }[]
+  readonly defaultModel: string | null
+  readonly connectorDomains: readonly string[]
+}
+
+/** The console's answer, keeping only statements an organization may set. Undefined when it is not a policy. */
+export function parseOrganizationPolicy(body: unknown): OrganizationPolicy | undefined {
+  if (typeof body !== "object" || body === null || !("policies" in body) || !Array.isArray(body.policies)) return undefined
+  const policies = body.policies.flatMap((item: unknown): OrganizationPolicy["policies"] => {
+    if (typeof item !== "object" || item === null) return []
+    const { action, resource, effect } = item as Record<string, unknown>
+    if (typeof action !== "string" || !ORGANIZATION_ACTIONS.has(action)) return []
+    if (typeof resource !== "string" || (effect !== "allow" && effect !== "deny")) return []
+    return [{ action, resource, effect }]
+  })
+  const model = "defaultModel" in body && typeof body.defaultModel === "string" && body.defaultModel ? body.defaultModel : null
+  const connectors =
+    "connectorDomains" in body && Array.isArray(body.connectorDomains)
+      ? body.connectorDomains.flatMap((domain: unknown) =>
+          typeof domain === "string" && /^[a-z0-9.-]+$/i.test(domain.trim()) ? [domain.trim().toLowerCase()] : [],
+        )
+      : []
+  return { policies, defaultModel: model, connectorDomains: connectors }
+}
+
+export interface PolicyCache {
+  readonly read: () => Promise<string | undefined>
+  readonly write: (text: string) => Promise<void>
+}
+
+export function fileCache(file: string): PolicyCache {
+  return {
+    read: () => readFile(file, "utf8").catch(() => undefined),
+    write: async (text) => {
+      await mkdir(path.dirname(file), { recursive: true })
+      await writeFile(file, text, { mode: 0o600 })
+    },
+  }
+}
+
+/**
+ * The member's policy from the Seyali Admin Console (`<endpoint origin>/seyali/v1/policy`), fetched with their own
+ * key. The last good answer is kept for that key, so an offline start keeps enforcing it. Undefined when no
+ * console answers and nothing is cached: the compiled-in baseline still applies.
+ */
+export async function fetchOrganizationPolicy(
+  cache: PolicyCache,
+  env: NodeJS.ProcessEnv = process.env,
+  fetcher: typeof fetch = fetch,
+): Promise<OrganizationPolicy | undefined> {
+  const baseURL = env.PARAFRAMES_MODEL_BASE_URL?.trim()
+  const key = env.PARAFRAMES_MODEL_API_KEY?.trim()
+  if (!baseURL || !key || !hostAllowed(baseURL)) return undefined
+  const owner = createHash("sha256").update(key).digest("hex")
+  try {
+    const response = await fetcher(new URL("/seyali/v1/policy", baseURL), {
+      headers: { authorization: `Bearer ${key}` },
+      redirect: "error",
+      signal: AbortSignal.timeout(5_000),
+    })
+    if (response.ok) {
+      const policy = parseOrganizationPolicy(await response.json())
+      if (policy) {
+        await cache.write(JSON.stringify({ owner, policy })).catch(() => undefined)
+        return policy
+      }
+    }
+  } catch {
+    // Offline or no console: fall back to the last policy this key received.
+  }
+  const cached = await cache.read()
+  if (!cached) return undefined
+  try {
+    const parsed = JSON.parse(cached) as { owner?: unknown; policy?: unknown }
+    return parsed.owner === owner ? parseOrganizationPolicy(parsed.policy) : undefined
+  } catch {
+    return undefined
+  }
+}
+

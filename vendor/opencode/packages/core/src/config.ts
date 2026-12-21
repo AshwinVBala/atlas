@@ -301,18 +301,39 @@ export const layer = (options?: Options) =>
         return info ? [new Document({ type: "document", path: plist, info })] : []
       })
 
-      // The ParaFrames baseline is compiled into `atlas`. Its policies must load or the engine must not start:
+      // The ParaFrames baseline is compiled into `seyali`. Its policies must load or the engine must not start:
       // running without them would silently lift the provider, integration, and web lockdown.
       const loadParaframes = Effect.fnUntraced(function* () {
-        const policyInfo = yield* parseInfo(Paraframes.policyDocument(), "atlas:baseline-policy")
-        if (!policyInfo?.policies?.length) return yield* Effect.die(new Error("atlas baseline policy failed to load"))
+        const policyInfo = yield* parseInfo(Paraframes.policyDocument(), "seyali:baseline-policy")
+        if (!policyInfo?.policies?.length) return yield* Effect.die(new Error("seyali baseline policy failed to load"))
+        // The organization's console policy ranks above the baseline: its admins may loosen or tighten agent rules.
+        const organization = yield* Effect.promise(() =>
+          Paraframes.fetchOrganizationPolicy(Paraframes.fileCache(path.join(globalService.state, "paraframes-policy.json"))),
+        )
+        const organizationInfo =
+          organization && (organization.policies.length || organization.connectorDomains.length)
+            ? yield* parseInfo(JSON.stringify({ policies: organization.policies }), "seyali:organization-policy")
+            : undefined
         const providerText = Paraframes.providerDocument(
           process.env,
           yield* Effect.promise(() => Paraframes.discoverModels()),
+          organization?.defaultModel ?? null,
         )
-        const providerInfo = providerText ? yield* parseInfo(providerText, "atlas:paraframes-provider") : undefined
+        const providerInfo = providerText ? yield* parseInfo(providerText, "seyali:paraframes-provider") : undefined
         return {
-          policies: [new Paraframes.BaselineDocument({ type: "document", info: policyInfo, role: "policy" })],
+          policies: [
+            ...(organizationInfo
+              ? [
+                  new Paraframes.BaselineDocument({
+                    type: "document",
+                    info: organizationInfo,
+                    role: "organization",
+                    connectorDomains: organization?.connectorDomains ?? [],
+                  }),
+                ]
+              : []),
+            new Paraframes.BaselineDocument({ type: "document", info: policyInfo, role: "policy" }),
+          ],
           provider: providerInfo
             ? [new Paraframes.BaselineDocument({ type: "document", info: providerInfo, role: "provider" })]
             : [],

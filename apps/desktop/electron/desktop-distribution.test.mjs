@@ -36,45 +36,45 @@ test("enterprise distribution still requires activation when the stored activati
   }), true);
 });
 
-const atlasBrand = {
-  appName: "Atlas Agent",
-  appIdentifier: "org.paraframes.atlas-agent",
-  protocolScheme: "atlas-agent",
-  cliCommand: "atlas",
+const seyaliBrand = {
+  appName: "Seyali Agent",
+  appIdentifier: "org.paraframes.seyali-agent",
+  protocolScheme: "seyali-agent",
+  cliCommand: "seyali",
 };
 
 test("an enterprise build takes a valid brand and keeps enterprise behaviour", () => {
-  const distribution = resolveDesktopDistribution({ isPackaged: true, packageFlavor: "enterprise", packageBrand: atlasBrand });
+  const distribution = resolveDesktopDistribution({ isPackaged: true, packageFlavor: "enterprise", packageBrand: seyaliBrand });
   assert.equal(distribution.flavor, "enterprise");
   assert.equal(distribution.requireSignin, true);
   assert.equal(distribution.requireActivation, true);
-  assert.equal(distribution.appName, "Atlas Agent");
-  assert.equal(distribution.appIdentifier, "org.paraframes.atlas-agent");
-  assert.equal(distribution.protocolScheme, "atlas-agent");
+  assert.equal(distribution.appName, "Seyali Agent");
+  assert.equal(distribution.appIdentifier, "org.paraframes.seyali-agent");
+  assert.equal(distribution.protocolScheme, "seyali-agent");
   assert.equal(distribution.sharedProtocolScheme, "openwork");
   assert.equal(distribution.updates, "managed");
-  assert.equal(distribution.cliCommand, "atlas");
+  assert.equal(distribution.cliCommand, "seyali");
   assert.equal(distribution.branded, true);
   assert.equal(ENTERPRISE_DESKTOP_DISTRIBUTION.branded, false);
 });
 
 test("a brand without a valid command installs none", () => {
-  assert.equal(desktopBrand({ ...atlasBrand, cliCommand: "rm -rf" }).cliCommand, null);
-  assert.equal(desktopBrand({ ...atlasBrand, cliCommand: undefined }).cliCommand, null);
+  assert.equal(desktopBrand({ ...seyaliBrand, cliCommand: "rm -rf" }).cliCommand, null);
+  assert.equal(desktopBrand({ ...seyaliBrand, cliCommand: undefined }).cliCommand, null);
 });
 
 test("public and cloud builds ignore a brand", () => {
   for (const packageFlavor of ["public", "cloud"]) {
-    const distribution = resolveDesktopDistribution({ isPackaged: true, packageFlavor, packageBrand: atlasBrand });
-    assert.notEqual(distribution.appName, "Atlas Agent");
+    const distribution = resolveDesktopDistribution({ isPackaged: true, packageFlavor, packageBrand: seyaliBrand });
+    assert.notEqual(distribution.appName, "Seyali Agent");
   }
 });
 
 for (const [name, brand] of [
-  ["missing name", { ...atlasBrand, appName: " " }],
-  ["one-part identifier", { ...atlasBrand, appIdentifier: "atlas" }],
-  ["scheme with a colon", { ...atlasBrand, protocolScheme: "atlas:agent" }],
-  ["not an object", "Atlas Agent"],
+  ["missing name", { ...seyaliBrand, appName: " " }],
+  ["one-part identifier", { ...seyaliBrand, appIdentifier: "seyali" }],
+  ["scheme with a colon", { ...seyaliBrand, protocolScheme: "seyali:agent" }],
+  ["not an object", "Seyali Agent"],
 ]) {
   test(`an invalid brand falls back to the stock enterprise build: ${name}`, () => {
     assert.equal(desktopBrand(brand), null);
@@ -86,11 +86,11 @@ for (const [name, brand] of [
 }
 
 test("brand links are rewritten to the shared scheme; others are untouched", () => {
-  const distribution = resolveDesktopDistribution({ isPackaged: true, packageFlavor: "enterprise", packageBrand: atlasBrand });
-  assert.equal(normalizeBrandDeepLink("atlas-agent://connect?token=x", distribution), "openwork://connect?token=x");
+  const distribution = resolveDesktopDistribution({ isPackaged: true, packageFlavor: "enterprise", packageBrand: seyaliBrand });
+  assert.equal(normalizeBrandDeepLink("seyali-agent://connect?token=x", distribution), "openwork://connect?token=x");
   assert.equal(normalizeBrandDeepLink("openwork://den-auth?grant=y", distribution), "openwork://den-auth?grant=y");
   assert.equal(normalizeBrandDeepLink("https://paraframes.org", distribution), "https://paraframes.org");
-  assert.equal(normalizeBrandDeepLink("atlas-agent://x", ENTERPRISE_DESKTOP_DISTRIBUTION), "atlas-agent://x");
+  assert.equal(normalizeBrandDeepLink("seyali-agent://x", ENTERPRISE_DESKTOP_DISTRIBUTION), "seyali-agent://x");
 });
 
 test("a brand carries its organization's feedback and docs links", () => {

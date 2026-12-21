@@ -13,7 +13,7 @@ import { Effect, Schema } from "effect"
 import { testEffect } from "../lib/effect"
 import { PluginTestLayer } from "../plugin/fixture"
 
-// test/preload.ts compiles in ATLAS_MODEL_HOSTS="example.com,*.example.com,localhost,127.0.0.1" and the gateway
+// test/preload.ts compiles in SEYALI_MODEL_HOSTS="example.com,*.example.com,localhost,127.0.0.1" and the gateway
 // https://example.com, as the build script does for a release.
 
 const it = testEffect(PluginTestLayer)
@@ -153,6 +153,93 @@ describe("Paraframes model discovery", () => {
     expect(await Paraframes.discoverModels(env, answering(401, { error: "invalid_api_key" }))).toEqual([])
     expect(await Paraframes.discoverModels({ ...env, PARAFRAMES_MODEL_BASE_URL: "https://api.openai.com/v1" }, never)).toEqual([])
     expect(await Paraframes.discoverModels({ ...env, PARAFRAMES_MODELS: "coder" }, never)).toEqual([])
+  })
+})
+
+describe("Paraframes organization policy from the Seyali Admin Console", () => {
+  const env = { PARAFRAMES_MODEL_BASE_URL: "https://ai.example.com/v1", PARAFRAMES_MODEL_API_KEY: "sey_member_key" }
+  const memory = () => {
+    let stored: string | undefined
+    return { read: async () => stored, write: async (text: string) => void (stored = text), peek: () => stored }
+  }
+  const answer = (body: unknown, status = 200) => (async () => Response.json(body, { status })) as unknown as typeof fetch
+  const offline = (async () => {
+    throw new Error("offline")
+  }) as unknown as typeof fetch
+
+  test("keeps only agent statements: a console cannot reopen providers or integrations", () => {
+    const policy = Paraframes.parseOrganizationPolicy({
+      policies: [
+        { action: "tool.use", resource: "shell:*", effect: "deny" },
+        { action: "mcp.use", resource: "wiki", effect: "allow" },
+        { action: "provider.use", resource: "openai", effect: "allow" },
+        { action: "integration.connect", resource: "*", effect: "allow" },
+        { action: "tool.use", resource: "shell:ls", effect: "maybe" },
+      ],
+      defaultModel: "qwen-coder",
+    })
+    expect(policy).toEqual({
+      policies: [
+        { action: "tool.use", resource: "shell:*", effect: "deny" },
+        { action: "mcp.use", resource: "wiki", effect: "allow" },
+      ],
+      defaultModel: "qwen-coder",
+      connectorDomains: [],
+    })
+  })
+
+  test("keeps connector domains that are host names", () => {
+    const policy = Paraframes.parseOrganizationPolicy({
+      policies: [],
+      connectorDomains: ["Example.com", "mcp.example.com", "https://evil.test", 7, "bad host"],
+    })
+    expect(policy?.connectorDomains).toEqual(["example.com", "mcp.example.com"])
+  })
+
+  test("connector domains narrow remote MCP within the compiled hosts and leave this machine alone", () => {
+    expect(Paraframes.connectorAllowed("https://tools.example.com/mcp", [])).toBe(true)
+    expect(Paraframes.connectorAllowed("https://tools.example.com/mcp", ["mcp.example.com"])).toBe(false)
+    expect(Paraframes.connectorAllowed("https://mcp.example.com/mcp", ["mcp.example.com"])).toBe(true)
+    expect(Paraframes.connectorAllowed("https://a.mcp.example.com/mcp", ["mcp.example.com"])).toBe(true)
+    expect(Paraframes.connectorAllowed("https://notmcp.example.com/mcp", ["mcp.example.com"])).toBe(false)
+    expect(Paraframes.connectorAllowed("http://127.0.0.1:4000/mcp", ["mcp.example.com"])).toBe(true)
+    expect(Paraframes.connectorAllowed("https://mcp.evil.test/mcp", ["mcp.evil.test"])).toBe(false)
+  })
+
+  test("reads connector domains only from the organization's document", () => {
+    const info = decode({ policies: [] })
+    const entries = [
+      new Paraframes.BaselineDocument({ type: "document", info, role: "organization", connectorDomains: ["mcp.example.com"] }),
+      new Paraframes.BaselineDocument({ type: "document", info, role: "policy", connectorDomains: ["example.com"] }),
+      new Document({ type: "document", info }),
+    ]
+    expect(Paraframes.connectorDomains(entries)).toEqual(["mcp.example.com"])
+  })
+
+  test("fetches with the member's key from the endpoint's origin and falls back to the cache offline", async () => {
+    const cache = memory()
+    let seen: { url?: string; auth?: string | null } = {}
+    const online = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      seen = { url: String(input), auth: new Headers(init?.headers).get("authorization") }
+      return Response.json({ policies: [{ action: "tool.use", resource: "webfetch:*", effect: "deny" }], defaultModel: null })
+    }) as unknown as typeof fetch
+    const fetched = await Paraframes.fetchOrganizationPolicy(cache, env, online)
+    expect(seen).toEqual({ url: "https://ai.example.com/seyali/v1/policy", auth: "Bearer sey_member_key" })
+    expect(fetched?.policies).toHaveLength(1)
+    expect(await Paraframes.fetchOrganizationPolicy(cache, env, offline)).toEqual(fetched)
+    expect(await Paraframes.fetchOrganizationPolicy(cache, { ...env, PARAFRAMES_MODEL_API_KEY: "sey_someone_else" }, offline)).toBeUndefined()
+  })
+
+  test("does not ask a host outside the allowlist, and ignores answers that are not a policy", async () => {
+    const cache = memory()
+    expect(await Paraframes.fetchOrganizationPolicy(cache, { ...env, PARAFRAMES_MODEL_BASE_URL: "https://evil.test/v1" }, answer({ policies: [] }))).toBeUndefined()
+    expect(await Paraframes.fetchOrganizationPolicy(cache, env, answer({ error: "nope" }, 401))).toBeUndefined()
+    expect(cache.peek()).toBeUndefined()
+  })
+
+  test("the console's default model becomes the configured default", () => {
+    const text = Paraframes.providerDocument({ PARAFRAMES_MODEL_BASE_URL: "https://ai.example.com/v1" }, [{ id: "qwen-coder" }], "qwen-coder")
+    expect(decode(JSON.parse(text ?? "{}")).model).toMatchObject({ providerID: "paraframes", model: "qwen-coder" })
   })
 })
 

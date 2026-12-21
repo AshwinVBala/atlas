@@ -16,14 +16,14 @@ describe.concurrent("upgrade command", () => {
     expect(help.stdout).toContain("-m")
   })
 
-  // atlas: updates ship only with the Atlas Agent installer. Every form of the command refuses before it detects an
+  // seyali: updates ship only with the Seyali Agent installer. Every form of the command refuses before it detects an
   // installation method, looks up a version, or downloads anything.
   for (const args of [[], ["--method", "pnpm"], ["v0.0.0-beta-target", "--method", "pnpm"], ["2.0.0", "-m", "bun"]]) {
     test(`points to the installer instead of updating: ${args.join(" ") || "no arguments"}`, async () => {
       const result = await cli(args)
       expect(result.exitCode).toBe(1)
       expect(result.events).toEqual([])
-      expect(result.stdout).toContain("Atlas updates ship with the Atlas Agent installer")
+      expect(result.stdout).toContain("Seyali updates ship with the Seyali Agent installer")
     })
   }
 
@@ -64,7 +64,7 @@ async function cli(args: string[], env: Record<string, string> = {}, entry = "fi
       .split("\n")
       .filter((line) => line.startsWith("EVENT "))
       .map((line) => JSON.parse(line.slice(6)))
-    expect(await Bun.file(path.join(root, "state", "atlas", "service-local.json")).exists()).toBe(false)
+    expect(await Bun.file(path.join(root, "state", "seyali", "service-local.json")).exists()).toBe(false)
     return { stdout, stderr, exitCode, events }
   } finally {
     await rm(root, { recursive: true, force: true })

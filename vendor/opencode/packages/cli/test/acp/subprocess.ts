@@ -183,7 +183,7 @@ function verifierConfig(llmUrl: string) {
   }
   return {
     update: "disable",
-    // atlas allows only the ParaFrames provider (packages/core/src/paraframes.ts).
+    // seyali allows only the ParaFrames provider (packages/core/src/paraframes.ts).
     model: "paraframes/test-model",
     providers: {
       paraframes: {
