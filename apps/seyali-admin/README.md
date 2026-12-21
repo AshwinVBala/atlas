@@ -128,6 +128,24 @@ answers `{"action": "allow"}`, `{"action": "block", "reason": "…"}`, or `{"act
 with replacement chat messages. When the service fails or times out, the request is refused unless "Refuse
 requests when DLP is unavailable" is off.
 
+## Seyali Agent desktop app
+
+The desktop app signs in to the console the way it signs in to Den, so it needs no Den. Point the app at the
+console's address (`desktop-bootstrap.json` `baseUrl`, or type it on the first-launch screen).
+
+1. The app reads `/api/runtime-config`, which places the Den-compatible API at `/api/den` on the same origin.
+2. It opens the console in the browser. After Google sign-in, `/desktop/sign-in` issues a one-time code that works
+   for 5 minutes and hands it back through `openwork://den-auth`. The page also shows the code, for pasting.
+3. The app exchanges the code at `/api/den/v1/auth/desktop-handoff/exchange` for a personal key named "Seyali Agent
+   desktop". It appears under **My CLI keys** and in the member's keys, where it can be revoked.
+4. `/api/den/v1/llm-providers` offers one organization provider, `lpr_seyali`, whose endpoint is Guard's `/v1` and
+   whose models are the ones that person may use. The app's engine calls Guard with the person's own key, so model
+   access, budgets, DLP, usage, and transcripts apply to desktop requests as they do to the CLI.
+
+A code is refused once used, after 5 minutes, when the person is suspended, or when they were signed out everywhere
+after it was issued. Signing out of the app revokes its key. The app's Den-only screens (shared library, connectors,
+automations, cloud computers) stay hidden, because the console reports none of those features.
+
 ## Compliance
 
 - **Transcripts** are stored per request unless zero data retention applies, and deleted after their retention

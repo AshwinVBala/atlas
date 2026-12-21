@@ -47,6 +47,9 @@ export const providerID = "paraframes"
 /** Providers OpenWork Den's AI Gateway pushes to the desktop are named `ipr_<id>`. */
 const gatewayProviderPattern = "ipr_*"
 
+/** Organization providers the desktop receives from Den or the Seyali Admin Console are named `lpr_<id>`. */
+const organizationProviderPattern = "lpr_*"
+
 function list(value: string | undefined) {
   return (value ?? "")
     .split(",")
@@ -82,16 +85,18 @@ export function policies() {
       ]
     : []
   return [
-    // Model providers: only the ParaFrames endpoint and Den gateway providers. The host allowlist also applies.
+    // Model providers: only the ParaFrames endpoint and organization providers. The host allowlist also applies.
     { action: "provider.use", resource: "*", effect: "deny" },
     { action: "provider.use", resource: providerID, effect: "allow" },
     { action: "provider.use", resource: gatewayProviderPattern, effect: "allow" },
+    { action: "provider.use", resource: organizationProviderPattern, effect: "allow" },
     // Integrations: no vendor sign-ins, console, or hosted model plans. Locally configured providers count as
     // connectionless integrations named after the provider.
     { action: "integration.connect", resource: "*", effect: "deny" },
     { action: "integration.use", resource: "*", effect: "deny" },
     { action: "integration.use", resource: providerID, effect: "allow" },
     { action: "integration.use", resource: gatewayProviderPattern, effect: "allow" },
+    { action: "integration.use", resource: organizationProviderPattern, effect: "allow" },
     ...integrations,
     // Hosted web search sends queries to third parties.
     { action: "websearch.use", resource: "*", effect: "deny" },

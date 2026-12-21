@@ -189,6 +189,15 @@ const migrations: readonly string[] = [
 
   UPDATE settings SET value = json_remove(value, '$.upstream') WHERE key = 'org';
   `,
+  `
+  CREATE TABLE desktop_grants (
+    hash TEXT PRIMARY KEY,
+    member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    used_at INTEGER
+  );
+  `,
 ]
 
 export function openDb(path: string): Db {

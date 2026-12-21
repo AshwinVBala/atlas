@@ -64,9 +64,10 @@ describe("Paraframes.requestEndpoints", () => {
 describe("Paraframes baseline policy", () => {
   const statements = ManagedPolicy.statements([baseline()])
 
-  test("allows only the ParaFrames provider and Den gateway providers", () => {
+  test("allows only the ParaFrames provider and organization providers", () => {
     expect(ManagedPolicy.decision(statements, "provider.use", "paraframes")).toBe("allow")
     expect(ManagedPolicy.decision(statements, "provider.use", "ipr_abc123")).toBe("allow")
+    expect(ManagedPolicy.decision(statements, "provider.use", "lpr_seyali")).toBe("allow")
     for (const id of ["openai", "anthropic", "github-copilot", "opencode", "openwork", "google"])
       expect(ManagedPolicy.decision(statements, "provider.use", id)).toBe("deny")
   })

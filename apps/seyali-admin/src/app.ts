@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises"
 import { Hono } from "hono"
 import { adminRoutes } from "./admin-api.ts"
 import type { Db } from "./db.ts"
+import { denCompatibleRoutes, desktopWebRoutes } from "./desktop-api.ts"
 import { guardRoutes, type GuardOptions } from "./guard.ts"
 import { memberRoutes } from "./member-api.ts"
 import { scimRoutes } from "./scim.ts"
@@ -24,12 +25,20 @@ export function createApp(db: Db, options: GuardOptions = {}) {
     if (c.res.headers.get("content-type")?.startsWith("text/html"))
       c.header("content-security-policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
   })
-  app.get("/", async (c) => c.html(await readFile(UI.index, "utf8")))
+  app.get("/", async (c) => {
+    if (c.req.query("desktopAuth") === "1") {
+      const scheme = c.req.query("desktopScheme")
+      return c.redirect(`/desktop/sign-in${scheme ? `?desktopScheme=${encodeURIComponent(scheme)}` : ""}`)
+    }
+    return c.html(await readFile(UI.index, "utf8"))
+  })
   app.get("/ui/:file", async (c) => {
     const file = UI_FILES[c.req.param("file")]
     if (!file) return c.notFound()
     return c.body(await readFile(file.path, "utf8"), 200, { "content-type": file.type, "cache-control": "no-cache" })
   })
+  app.route("/", desktopWebRoutes(db))
+  app.route("/api/den", denCompatibleRoutes(db, options.fetcher))
   app.route("/v1", guardRoutes(db, options))
   app.route("/seyali/v1", memberRoutes(db))
   app.route("/api/v1", adminRoutes(db, options.fetcher))
