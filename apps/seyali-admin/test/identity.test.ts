@@ -95,27 +95,37 @@ test("refuses foreign domains, unverified email, replayed sign-ins, and a wrong 
   assert.ok(audit.data.filter((row) => row.action === "auth.sign_in_refused" || row.action === "auth.sign_in_failed").length >= 3)
 })
 
-test("intern and guest subdomains sign in when listed; unlisted subdomains do not", async () => {
+test("employee, intern, and guest domains sign in when listed; unlisted subdomains do not", async () => {
   const t = setup()
   updateSettings(t.db, { domains: ["paraframes.org", "intern.paraframes.org", "guest.paraframes.org"] })
   const idp = fakeIdp(t)
-  for (const email of ["new.intern@intern.paraframes.org", "visitor@guest.paraframes.org", "dev@paraframes.org"]) {
+  for (const email of ["dev@paraframes.org", "new.intern@intern.paraframes.org", "visitor@guest.paraframes.org"]) {
     idp.state.email = email
     assert.equal((await idp.signIn()).status, 302, email)
   }
   idp.state.email = "someone@contractor.paraframes.org"
   assert.equal((await idp.signIn()).status, 403, "subdomains are not implied")
   const members = (await (await t.admin("GET", "/members")).json()) as { members: { email: string }[] }
-  assert.ok(["new.intern@intern.paraframes.org", "visitor@guest.paraframes.org"].every((email) => members.members.some((m) => m.email === email)))
+  assert.ok(
+    ["dev@paraframes.org", "new.intern@intern.paraframes.org", "visitor@guest.paraframes.org"].every((email) =>
+      members.members.some((m) => m.email === email),
+    ),
+  )
 })
 
 test("with Google, only Workspace accounts in a listed domain sign in when personal accounts are blocked", async () => {
   const t = setup()
   updateSettings(t.db, { domains: ["paraframes.org", "intern.paraframes.org", "guest.paraframes.org"], blockPersonalAccounts: true })
   const idp = fakeIdp(t, "https://accounts.google.com")
+  idp.state.email = "dev@paraframes.org"
+  idp.state.hd = undefined
+  assert.equal((await idp.signIn()).status, 403, "a personal Google account using an employee address")
+  idp.state.hd = "paraframes.org"
+  assert.equal((await idp.signIn()).status, 302, "an employee's Workspace account")
+
   idp.state.email = "visitor@guest.paraframes.org"
   idp.state.hd = undefined
-  assert.equal((await idp.signIn()).status, 403, "a personal Google account using a company address")
+  assert.equal((await idp.signIn()).status, 403, "a personal Google account using a guest address")
   assert.equal(idp.state.hint, "*", "Google is asked to offer Workspace accounts only")
   idp.state.hd = "paraframes.org"
   assert.equal((await idp.signIn()).status, 302, "a secondary domain of the main Workspace")
