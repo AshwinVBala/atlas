@@ -4,7 +4,7 @@ import { initializeDenBootstrapConfig, readDenBootstrapConfig, readDenSettings, 
 import { beginDenEnrollment, commitDenEnrollment, exchangeHandoffAndSignIn } from "../src/app/lib/den-handoff";
 import { createDesktopBootstrapSetter } from "../../desktop/electron/desktop-bootstrap-ipc.mjs";
 import { createEnterpriseActivationConfirm } from "../../desktop/electron/enterprise-activation-confirm.mjs";
-import { desktopActivationRequired } from "../../desktop/electron/desktop-distribution.mjs";
+import { desktopActivationRequired, ENTERPRISE_DESKTOP_DISTRIBUTION } from "../../desktop/electron/desktop-distribution.mjs";
 
 const previousBaseUrl = "https://previous.example.test";
 const baseUrl = "https://destination.example.test";
@@ -33,6 +33,7 @@ afterEach(async () => {
 function installDesktopSetter(setter: (next: typeof previousBootstrap) => typeof previousBootstrap) {
   const save = mock(async (next: typeof previousBootstrap) => setter(next));
   Reflect.set(window, "__OPENWORK_ELECTRON__", {
+    meta: { distribution: ENTERPRISE_DESKTOP_DISTRIBUTION },
     async invokeDesktop(command: string, next: typeof previousBootstrap) {
       if (command === "__fetch") return { status: 404, body: "" };
       expect(command).toBe("setDesktopBootstrapConfig");
