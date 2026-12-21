@@ -39,6 +39,12 @@ test("pnpm is pinned and competing lockfiles are rejected in nested workspaces",
   assert.deepEqual(repositoryPolicyProblems(["pnpm-lock.yaml", "evals/pnpm-lock.yaml"], "pnpm@11.4.0"), []);
 });
 
+test("a vendored project keeps its own lockfile, but not generated contracts", () => {
+  assert.deepEqual(repositoryPolicyProblems(["vendor/opencode/bun.lock"], "pnpm@11.4.0"), []);
+  assert.match(repositoryPolicyProblems(["vendors/bun.lock"], "pnpm@11.4.0")[0], /pnpm/);
+  assert.match(repositoryPolicyProblems(["packages/docs/openapi.json"], "pnpm@11.4.0")[0], /generated contract/);
+});
+
 test("repository check reads Git's tracked files, not ignored build outputs", () => {
   const root = mkdtempSync(path.join(tmpdir(), "repository-policy-"));
   const env = isolatedTestGitEnv();
