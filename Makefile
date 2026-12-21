@@ -1,6 +1,6 @@
 # Seyali Agent (ParaFrames): the `seyali` CLI and the Seyali Agent desktop app.
 # Read SETUP_SEYALI_AGENT.md first. Every value below can be overridden on the command line:
-#   make desktop SEYALI_VERSION=0.2.0 SEYALI_MODEL_HOSTS=ai.paraframes.org
+#   make desktop SEYALI_VERSION=0.2.0 SEYALI_MODEL_HOSTS=ai.internal.paraframes.org
 #
 # Targets
 #   make cli           seyali for this machine            -> dist/seyali/cli/<target>/seyali
@@ -16,9 +16,9 @@ SHELL := bash
 SEYALI_VERSION        ?= 0.1.0
 # The only hosts seyali will send prompts or code to (models, remote MCP servers, telemetry). Comma-separated;
 # `*.example.org` matches any subdomain. Compiled into the binary; users cannot change it.
-SEYALI_MODEL_HOSTS    ?= ai.paraframes.org,*.paraframes.org
+SEYALI_MODEL_HOSTS    ?= *.internal.paraframes.org
 # The ParaFrames gateway: the one integration `seyali auth login` may connect to.
-SEYALI_GATEWAY_ORIGIN ?= https://ai.paraframes.org
+SEYALI_GATEWAY_ORIGIN ?= https://ai.internal.paraframes.org
 # 1024x1024 PNG, square, transparent background.
 SEYALI_LOGO           ?= branding/paraframes-logo.png
 

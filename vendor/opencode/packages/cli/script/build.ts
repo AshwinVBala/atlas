@@ -24,7 +24,7 @@ const binary = "seyali"
 // without them would ship an engine that cannot reach any model, so it is refused.
 const seyaliModelHosts = process.env.SEYALI_MODEL_HOSTS?.trim()
 const seyaliGatewayOrigin = process.env.SEYALI_GATEWAY_ORIGIN?.trim()
-if (!seyaliModelHosts) throw new Error("Set SEYALI_MODEL_HOSTS, e.g. ai.paraframes.org,*.inference.paraframes.org")
+if (!seyaliModelHosts) throw new Error("Set SEYALI_MODEL_HOSTS, e.g. *.internal.paraframes.org")
 if (seyaliGatewayOrigin && !URL.canParse(seyaliGatewayOrigin))
   throw new Error(`SEYALI_GATEWAY_ORIGIN is not a URL: ${seyaliGatewayOrigin}`)
 const outdir = path.resolve(

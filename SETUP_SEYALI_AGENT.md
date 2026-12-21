@@ -51,7 +51,7 @@ Laptops never hold a vendor API key. They hold a personal company token, and the
 
 Read this before telling anyone "nothing can leave".
 
-1. **The agent can run shell commands.** Approving `curl`, `git push` or `scp` sends data wherever that command points. Treat the engine lockdown as one layer, and enforce egress at the network too: an MDM-managed firewall or proxy allowlist on laptops (`*.paraframes.org`, your Git host, package registries).
+1. **The agent can run shell commands.** Approving `curl`, `git push` or `scp` sends data wherever that command points. Treat the engine lockdown as one layer, and enforce egress at the network too: an MDM-managed firewall or proxy allowlist on laptops (`*.internal.paraframes.org`, your Git host, package registries).
 2. **The desktop app still bundles the upstream OpenCode v1 engine.** It is pinned and hash-verified, and the app uses it only to start up and migrate older chats before moving to the hardened v2 engine (`seyali`). In Den, turn on *Run every chat on OpenCode v2*. Removing v1 from the desktop is the top follow-up (`apps/server/src/engine-v2-preview.ts`).
 3. **Local plugins and local (stdio) MCP servers are code the user installs.** They run with the user's rights, like any program.
 4. **Some UI text still says "OpenWork".** The installer, app name, bundle ID, URL scheme, menus, first-run sign-in screen, CLI, TUI and window icons are Seyali Agent. In Den, set the organization's branding (app name *Seyali Agent*, ParaFrames logo, icon, accent color) to brand the sidebar, window title and dock. The remaining hard-coded copy (≈236 English strings, plus translations in `apps/app/src/i18n/locales`) needs a separate pass.
@@ -77,8 +77,8 @@ Set these for every build (defaults are in the `Makefile`):
 
 ```bash
 export SEYALI_VERSION=0.1.0                                  # bump for every release
-export SEYALI_MODEL_HOSTS='ai.paraframes.org,*.paraframes.org'  # every host seyali may send prompts or code to
-export SEYALI_GATEWAY_ORIGIN=https://ai.paraframes.org       # your Den AI Gateway
+export SEYALI_MODEL_HOSTS='*.internal.paraframes.org'  # every host seyali may send prompts or code to
+export SEYALI_GATEWAY_ORIGIN=https://ai.internal.paraframes.org       # your Den AI Gateway
 ```
 
 Put the logo at `branding/paraframes-logo.png`: a 1024×1024 square PNG with a transparent background.
@@ -155,7 +155,7 @@ This runs the engine's config and policy tests (including `core/test/config/para
 {
   "policies": [
     // Example: allow web fetches only to internal docs
-    { "action": "tool.use", "resource": "webfetch:https://docs.paraframes.org/*", "effect": "allow" }
+    { "action": "tool.use", "resource": "webfetch:https://docs.internal.paraframes.org/*", "effect": "allow" }
   ]
 }
 ```
@@ -206,7 +206,7 @@ vllm serve "$MODEL" \
   --enable-prefix-caching
 ```
 
-Agent prompts are long: system prompt and tool definitions alone are 10–20k tokens. Expect roughly **4–8 people working at once** before responses slow noticeably. That is why the frontier tier above matters for a whole team. Register the server in the gateway as a custom OpenAI-compatible provider (`http://10.0.0.20:8000/v1`). Never expose it to laptops directly.
+Agent prompts are long: system prompt and tool definitions alone are 10–20k tokens. Expect roughly **4–8 people working at once** before responses slow noticeably. That is why the frontier tier above matters for a whole team. Give the server the internal name `gpu.internal.paraframes.org` and register it in the gateway as a custom OpenAI-compatible provider (`http://gpu.internal.paraframes.org:8000/v1`). Den refuses private addresses unless you approve the exact origin with `GATEWAY_EGRESS_ALLOWED_ORIGINS` (see `SELF_HOST_SEYALI.md`). Never expose it to laptops directly.
 
 ### Gemini Enterprise and Google Workspace sign-in
 
@@ -260,7 +260,7 @@ They install Seyali Agent and sign in with Google. Den gives the app a per-membe
 2. Put it in the shell profile, or a password manager's shell integration:
 
 ```bash
-export PARAFRAMES_MODEL_BASE_URL=https://ai.paraframes.org/api/v1   # your gateway's public URL + /api/v1
+export PARAFRAMES_MODEL_BASE_URL=https://ai.internal.paraframes.org/api/v1   # your gateway's public URL + /api/v1
 export PARAFRAMES_MODEL_API_KEY=ow_gw_...                           # personal key
 ```
 
@@ -269,7 +269,7 @@ export PARAFRAMES_MODEL_API_KEY=ow_gw_...                           # personal k
 The same two values can go in `~/.config/seyali/opencode.json` instead of the environment:
 
 ```jsonc
-{ "providers": { "paraframes": { "settings": { "baseURL": "https://ai.paraframes.org/api/v1", "apiKey": "{env:PARAFRAMES_MODEL_API_KEY}" } } } }
+{ "providers": { "paraframes": { "settings": { "baseURL": "https://ai.internal.paraframes.org/api/v1", "apiKey": "{env:PARAFRAMES_MODEL_API_KEY}" } } } }
 ```
 
 ### Revoking and tracking
@@ -286,7 +286,7 @@ A revoked key lists no models in `seyali`, and the gateway refuses its requests.
 
 ### Not built yet: one-command terminal sign-in
 
-`seyali auth login https://ai.paraframes.org` will work once a small ParaFrames service (MIT, outside `ee/`) serves `/.well-known/opencode` with a browser sign-in flow that hands back the person's key. The engine already supports this flow and allows only `SEYALI_GATEWAY_ORIGIN` for it. Until then, use the personal key above.
+`seyali auth login https://ai.internal.paraframes.org` will work once a small ParaFrames service (MIT, outside `ee/`) serves `/.well-known/opencode` with a browser sign-in flow that hands back the person's key. The engine already supports this flow and allows only `SEYALI_GATEWAY_ORIGIN` for it. Until then, use the personal key above.
 
 ---
 
@@ -318,6 +318,8 @@ Coding metrics are counts only. `seyali` never sends file paths, code or command
 
 ### Deploy
 
+To run the console, Den and the model server together on one server, follow `SELF_HOST_SEYALI.md` instead of the steps below.
+
 1. On a server on the private network, with Node 24:
 
 ```bash
@@ -328,18 +330,18 @@ pnpm --filter @openwork/seyali-admin exec node bin/seyali-admin.ts bootstrap --o
 SEYALI_ADMIN_DB=/var/lib/seyali/seyali-admin.db HOST=0.0.0.0 PORT=8787 pnpm --filter @openwork/seyali-admin start
 ```
 
-2. Put it behind HTTPS, for example `https://seyali-admin.paraframes.org`. Sign in with the admin key `bootstrap` printed (it expires in 7 days).
-3. **Model endpoint:** the upstream Guard forwards to, with an organization key. For the Den gateway that is `https://ai.paraframes.org/api/v1` and a gateway API key; for the self-hosted model it is `http://10.0.0.20:8000/v1`. Only owners can change it, and the key never leaves the server.
-4. **Security › Single sign-on:** issuer `https://accounts.google.com`, a Google Cloud OAuth client (Web application) with redirect URI `https://seyali-admin.paraframes.org/auth/callback`, and the console's address as **Console URL**. Under **Security › Domains and accounts**, list the three company domains and keep **Only Google Workspace accounts** on, so a personal Google account registered with a company address is refused. Until domains are listed, nobody new can join. Then sign in with Google and stop using the admin key.
-5. **Security › SCIM provisioning (optional):** create a SCIM token and give your identity provider the base URL `https://seyali-admin.paraframes.org/scim/v2`. Deactivating a person there suspends them and revokes their keys.
-6. **Build `seyali` for it:** the console's host must be on `SEYALI_MODEL_HOSTS` (the default `*.paraframes.org` covers `seyali-admin.paraframes.org`).
+2. Put it behind HTTPS, for example `https://seyali-admin.internal.paraframes.org`. Sign in with the admin key `bootstrap` printed (it expires in 7 days).
+3. **Model endpoint:** the upstream Guard forwards to, with an organization key. For the Den gateway that is `https://ai.internal.paraframes.org/api/v1` and a gateway API key; for the self-hosted model it is `http://gpu.internal.paraframes.org:8000/v1`. Only owners can change it, and the key never leaves the server.
+4. **Security › Single sign-on:** issuer `https://accounts.google.com`, a Google Cloud OAuth client (Web application) with redirect URI `https://seyali-admin.internal.paraframes.org/auth/callback`, and the console's address as **Console URL**. Under **Security › Domains and accounts**, list the three company domains and keep **Only Google Workspace accounts** on, so a personal Google account registered with a company address is refused. Until domains are listed, nobody new can join. Then sign in with Google and stop using the admin key.
+5. **Security › SCIM provisioning (optional):** create a SCIM token and give your identity provider the base URL `https://seyali-admin.internal.paraframes.org/scim/v2`. Deactivating a person there suspends them and revokes their keys.
+6. **Build `seyali` for it:** the console's host must be on `SEYALI_MODEL_HOSTS` (the default `*.internal.paraframes.org` covers `seyali-admin.internal.paraframes.org`).
 
 ### Terminal users
 
 Each person signs in to the console with Google, opens **My CLI keys**, creates a key (`sey_…`), and sets:
 
 ```bash
-export PARAFRAMES_MODEL_BASE_URL=https://seyali-admin.paraframes.org/v1
+export PARAFRAMES_MODEL_BASE_URL=https://seyali-admin.internal.paraframes.org/v1
 export PARAFRAMES_MODEL_API_KEY=sey_...
 ```
 
