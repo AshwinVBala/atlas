@@ -60,9 +60,9 @@ effective policy is the organization's, tightened by each of their groups:
   effort is the lowest any level sets.
 - **Retention:** zero data retention applies if the organization or any of the member's groups turns it on. The
   transcript period is the shortest set, and never under 30 days.
-- **Connectors:** remote MCP servers can only reach hosts compiled into `atlas`. Connector domains (Data ›
-  Connectors) narrow that to the listed domains and their subdomains. MCP servers on the member's own computer are
-  not affected.
+- **Connectors:** remote MCP servers can only reach hosts compiled into `atlas`. Connector domains (Data &
+  compliance › Connectors) narrow that to the listed domains and their subdomains. MCP servers on the member's
+  own computer are not affected.
 
 Atlas has no public sharing of chats and sends no product feedback to vendors, so the console has no switch for
 either.
@@ -116,7 +116,7 @@ requests when DLP is unavailable" is off.
 
 - **Transcripts** are stored per request unless zero data retention applies, and deleted after their retention
   period unless a legal hold covers the member or everyone. Turning on organization zero data retention deletes
-  stored transcripts at the next retention run (hourly, or Data › Apply retention now).
+  stored transcripts at the next retention run (hourly, or Data & compliance › Apply retention now).
 - **SIEM streaming.** Audit events, usage, and (when chosen) transcripts are queued and posted every 30 seconds
   as NDJSON, oldest first, at least once, signed like the DLP hook. A failed batch stays queued.
 - **Audit log.** Every admin change, sign-in, refusal, compliance read, and SCIM change, kept for at least 180

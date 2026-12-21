@@ -35,7 +35,7 @@ Laptops never hold a vendor API key. They hold a personal `@paraframes.org` toke
 | No public model catalog | `models.dev` / `models.opencode.ai` are never fetched; the catalog snapshot compiled into the binary is used. | `…/cli/src/server-process.ts` |
 | No self-updates | `atlas upgrade` and background update checks never contact opencode.ai, npm or Homebrew. The desktop app runs in "managed updates" mode. | `…/cli/src/services/updater.ts`, `apps/desktop/electron/main.mjs` |
 | No telemetry | The engine has no analytics. OTLP export (opt-in through `OTEL_EXPORTER_OTLP_ENDPOINT`) is honoured only for a ParaFrames host. The desktop app is an enterprise build, so it sends no product analytics and no error reports. | `…/cli/src/index.ts`, `apps/desktop/electron/desktop-distribution.mjs` |
-| No external MCP | Remote MCP servers are removed unless they are on `ATLAS_MODEL_HOSTS` or this machine. None are configured by default. Add your internal MCP gateway's host when it exists. | `policy.ts` |
+| No external MCP | Remote MCP servers are removed unless they are on `ATLAS_MODEL_HOSTS` or this machine. None are configured by default. Add your internal MCP gateway's host when it exists. The Atlas Admin Console can narrow this further to its connector domains (section 7). | `policy.ts` |
 | No web leakage | Hosted web search and the `webfetch` tool are denied. | `paraframes.ts` |
 | No remote access | Device pairing and the remote access tunnel are denied. That also stops a browser from signing in to `atlas`'s local web UI with a pairing code (password sign-in still works). The terminal UI and the desktop app are unaffected. | `paraframes.ts` |
 
@@ -280,7 +280,68 @@ A revoked key lists no models in `atlas`, and the gateway refuses its requests.
 
 ---
 
-## 7. Licensing
+## 7. Atlas Admin Console (terminal users)
+
+The Atlas Admin Console (`apps/atlas-admin`, MIT, outside `ee/`) is ParaFrames' own management service for `atlas` in a terminal. It runs on your network and puts **Atlas Guard**, an inference proxy, in front of the model endpoint:
+
+```
+atlas (terminal) ──personal console key──▶ Atlas Guard (/v1) ──org key──▶ Den AI Gateway (/api/v1) or the vLLM server
+       └──────── policy and coding counts ──▶ console (/atlas/v1)
+```
+
+The console's own design notes are in `apps/atlas-admin/README.md`.
+
+### What it controls
+
+| Area | What admins set | Applies to |
+|---|---|---|
+| Identity | Google Workspace sign-in (OIDC), domain capture, SCIM from Okta or Entra ID, owners, admins, custom roles, groups | console and `atlas` keys |
+| Sessions | Sign out everywhere (revokes the person's keys at once), session length, key lifetime, IP allowlist, block personal accounts | console and Guard |
+| Agent rules | Shell allow/ask/deny rules, file deny lists, work outside the workspace, the `webfetch` tool, allowed MCP servers, connector domains | `atlas`, through `/atlas/v1/policy` |
+| Models | Allowed and denied models, Premium-only models, default model, default and maximum effort | Guard and `atlas` |
+| Spend | Day, week or month caps per organization, group, person, or seat tier (Standard, Premium); hard caps refuse, soft caps warn | Guard |
+| Inference hooks | A DLP service of your own that allows, blocks or redacts prompts, files and tool calls before they reach a model | Guard |
+| Data | Transcript retention (30 days or more), zero data retention, legal holds, audit log (180 days or more), compliance export, SIEM streaming | console |
+| Analytics | Usage by person, group, model and day; adoption; coding metrics (lines added and accepted, commits, cost per commit) | console, CSV export |
+
+Coding metrics are counts only. `atlas` never sends file paths, code or commands for them.
+
+### Deploy
+
+1. On a server on the private network, with Node 24:
+
+```bash
+pnpm --filter @openwork/atlas-admin exec node bin/atlas-admin.ts bootstrap --owner you@paraframes.org
+```
+
+```bash
+ATLAS_ADMIN_DB=/var/lib/atlas/atlas-admin.db HOST=0.0.0.0 PORT=8787 pnpm --filter @openwork/atlas-admin start
+```
+
+2. Put it behind HTTPS, for example `https://atlas-admin.paraframes.org`. Sign in with the admin key `bootstrap` printed (it expires in 7 days).
+3. **Model endpoint:** the upstream Guard forwards to, with an organization key. For the Den gateway that is `https://ai.paraframes.org/api/v1` and a gateway API key; for the self-hosted model it is `http://10.0.0.20:8000/v1`. Only owners can change it, and the key never leaves the server.
+4. **Security › Single sign-on:** issuer `https://accounts.google.com`, a Google Cloud OAuth client (Web application) with redirect URI `https://atlas-admin.paraframes.org/auth/callback`, and the console's address as **Console URL**. Add `paraframes.org` under **Security › Domains and accounts**. Then sign in with Google and stop using the admin key.
+5. **Security › SCIM provisioning (optional):** create a SCIM token and give your identity provider the base URL `https://atlas-admin.paraframes.org/scim/v2`. Deactivating a person there suspends them and revokes their keys.
+6. **Build `atlas` for it:** the console's host must be on `ATLAS_MODEL_HOSTS` (the default `*.paraframes.org` covers `atlas-admin.paraframes.org`).
+
+### Terminal users
+
+Each person signs in to the console with Google, opens **My CLI keys**, creates a key (`atl_…`), and sets:
+
+```bash
+export PARAFRAMES_MODEL_BASE_URL=https://atlas-admin.paraframes.org/v1
+export PARAFRAMES_MODEL_API_KEY=atl_...
+```
+
+`atlas models` then lists only the models that person may use. `atlas` fetches their agent rules at start, keeps the last copy for offline starts, and reports coding counts every 30 seconds and at exit.
+
+### Desktop users
+
+The desktop app still talks to the Den gateway directly, so Guard's model limits, spend caps, DLP hook and transcripts do not apply to it yet. Use Den's gateway controls (section 6) for desktop users until the app routes through Guard.
+
+---
+
+## 8. Licensing
 
 | Part | License | Cost |
 |---|---|---|
@@ -292,7 +353,7 @@ ParaFrames is treating this deployment as research and testing. If Atlas Agent b
 
 ---
 
-## 8. Updating from upstream
+## 9. Updating from upstream
 
 ```bash
 git subtree pull --prefix vendor/opencode https://github.com/anomalyco/opencode.git v2.x.y --squash

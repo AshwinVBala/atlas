@@ -14,6 +14,10 @@ function el(tag, attrs = {}, ...children) {
     else if (key === "checked") node.checked = Boolean(value)
     else node.setAttribute(key, value === true ? "" : String(value))
   }
+  return add(node, ...children)
+}
+
+function add(node, ...children) {
   for (const child of children.flat()) {
     if (child === null || child === undefined || child === false) continue
     node.append(child instanceof Node ? child : document.createTextNode(String(child)))
@@ -127,7 +131,7 @@ async function render() {
   try {
     await current.render(content)
   } catch (error) {
-    content.append(el("p", { class: "muted" }, error.message))
+    add(content, el("p", { class: "muted" }, error.message))
   }
 }
 
@@ -165,7 +169,7 @@ async function overview(main) {
   ])
   const total = (rows, key) => rows.data.reduce((sum, row) => sum + Number(row[key] ?? 0), 0)
   const active = new Set(byMember.data.map((row) => row.key)).size
-  main.append(
+  add(main, 
     el(
       "div",
       { class: "stats" },
@@ -199,7 +203,7 @@ async function members(main) {
   const email = el("input", { type: "email", placeholder: "name@company.com" })
   const role = el("select", {}, ["member", "admin", ...(can("owners.manage") ? ["owner"] : [])].map((value) => el("option", { value }, value)))
   const tier = el("select", {}, ["standard", "premium"].map((value) => el("option", { value }, value)))
-  main.append(
+  add(main, 
     lock("members.manage") ??
       el("div", { class: "row" }, email, role, tier, el("button", { class: "primary", onclick: () => act(() => api("POST", "/members", { email: email.value, role: role.value, seatTier: tier.value }), "Member added") }, "Add member")),
     el(
@@ -244,13 +248,13 @@ async function groups(main) {
   const detail = el("div", {})
   if (selected) {
     const boxes = everyone.map((member) => el("label", { class: "row" }, el("input", { type: "checkbox", value: member.id, checked: selected.members.includes(member.id), disabled: !can("groups.manage") }), member.email))
-    detail.append(
+    add(detail, 
       el("h2", {}, selected.name, selected.source === "scim" ? el("span", { class: "chip" }, "managed by your identity provider") : null),
       el("div", {}, boxes),
       can("groups.manage") ? el("div", { class: "row" }, el("button", { class: "primary", onclick: () => act(() => api("PUT", `/groups/${selected.id}/members`, { members: boxes.map((box) => box.querySelector("input")).filter((input) => input.checked).map((input) => input.value) }), "Members saved") }, "Save members"), el("button", { class: "danger", onclick: () => confirm(`Delete ${selected.name}? Its policies and budgets go with it.`) && act(() => api("DELETE", `/groups/${selected.id}`), "Group deleted") }, "Delete group")) : null,
     )
     const [agent, models, retention] = await Promise.all(["agent", "models", "retention"].map((kind) => api("GET", `/groups/${selected.id}/policies/${kind}`)))
-    detail.append(
+    add(detail, 
       el("h2", {}, "Agent rules for this group"),
       el("p", { class: "muted" }, "Added to the organization's rules; the strictest rule wins."),
       agentForm(agent.group, (body) => api("PUT", `/groups/${selected.id}/policies/agent`, body), () => api("DELETE", `/groups/${selected.id}/policies/agent`)),
@@ -260,15 +264,15 @@ async function groups(main) {
       retentionForm(retention.group, (body) => api("PUT", `/groups/${selected.id}/policies/retention`, body), () => api("DELETE", `/groups/${selected.id}/policies/retention`)),
     )
   }
-  main.append(el("div", { class: "split" }, side, detail))
+  add(main, el("div", { class: "split" }, side, detail))
 }
 
 async function roles(main) {
   const [{ roles: list, assignments }, { permissions }, { members: everyone }, { groups: allGroups }] = await Promise.all([api("GET", "/roles"), api("GET", "/permissions"), api("GET", "/members"), api("GET", "/groups")])
   const label = (assignment) => assignment.subject_type === "member" ? everyone.find((m) => m.id === assignment.subject_id)?.email : `group ${allGroups.find((g) => g.id === assignment.subject_id)?.name}`
   const editable = can("roles.manage")
-  const name = el("input", { placeholder: "e.g. Role name, e.g. Finance" })
-  main.append(
+  const name = el("input", { placeholder: "e.g. Finance" })
+  add(main, 
     el("p", { class: "muted" }, "Owners hold every permission; admins hold all but owners.manage. Members hold what their roles grant."),
     lock("roles.manage"),
     list.map((role) => {
@@ -289,7 +293,7 @@ async function roles(main) {
 
 async function policies(main) {
   const [agent, models] = await Promise.all([api("GET", "/policies/agent"), api("GET", "/policies/models")])
-  main.append(
+  add(main, 
     el("h2", {}, "Agent rules for everyone"),
     lock("policies.manage"),
     agentForm(agent.org, (body) => api("PUT", "/policies/agent", body)),
@@ -381,7 +385,7 @@ async function spend(main) {
   const mode = select(["hard", "soft"], "hard")
   const pooled = el("input", { type: "checkbox", checked: true })
   const prices = el("textarea", { placeholder: "e.g. qwen-*        0      0\ngpt-5         1.25   10" }, Object.entries(settings.modelPrices).map(([model, price]) => `${model} ${price.input} ${price.output}`).join("\n"))
-  main.append(
+  add(main, 
     el("table", {}, el("tr", {}, ["Applies to", "Period", "Limit", "When reached", ""].map((h) => el("th", {}, h))),
       budgets.map((b) => el("tr", {}, el("td", {}, scopeName(b)), el("td", {}, b.period), el("td", { class: "num" }, usd(b.limit_usd)), el("td", {}, b.mode === "hard" ? el("span", { class: "chip bad" }, "blocks") : el("span", { class: "chip warn" }, "warns")), el("td", {}, el("button", { class: "danger", onclick: () => act(() => api("DELETE", `/budgets/${b.id}`), "Budget removed") }, "Remove"))))),
     el("div", { class: "row" }, scope, period, limit, mode, el("label", { class: "row" }, pooled, "Shared by the group"),
@@ -422,7 +426,7 @@ async function security(main) {
     siem: { url: siemUrl.value.trim() || null, secret: keep(siemSecret), include: Object.fromEntries(Object.entries(include).map(([k, v]) => [k, v.checked])) },
   }), "Security settings saved")
   const checks = (map) => el("div", { class: "row" }, Object.entries(map).map(([key, box]) => el("label", { class: "row" }, box, key)))
-  main.append(
+  add(main, 
     lock("security.manage"),
     el("h2", {}, "Single sign-on (OpenID Connect)"),
     field("Issuer", issuer), field("Client ID", clientId), field("Client secret", clientSecret), field("Console URL", publicUrl),
@@ -438,7 +442,7 @@ async function security(main) {
   )
   if (editable) {
     const [{ keys: scim }, { keys: adminKeys }] = await Promise.all([api("GET", "/scim-tokens"), can("settings.manage") ? api("GET", "/admin-keys") : { keys: [] }])
-    main.append(
+    add(main, 
       el("h2", {}, "SCIM provisioning"),
       el("p", { class: "muted" }, `SCIM base URL: ${location.origin}/scim/v2`),
       keyTable(scim),
@@ -470,7 +474,7 @@ async function data(main) {
   const usageDays = el("input", { type: "number", min: 30, value: s.retentionDays.usage })
   const auditDays = el("input", { type: "number", min: 180, value: s.retentionDays.audit })
   const connectors = el("textarea", { placeholder: "e.g. mcp.paraframes.org" }, s.collaboration.connectorDomains.join("\n"))
-  main.append(
+  add(main, 
     el("h2", {}, "Retention"),
     lock("retention.manage"),
     field("Zero data retention", el("label", { class: "row" }, zero, "Never store prompts and replies (usage metadata is kept)")),
@@ -489,7 +493,7 @@ async function data(main) {
     const from = el("input", { type: "date" })
     const to = el("input", { type: "date" })
     const range = () => `since=${from.value ? Date.parse(from.value) : 0}&until=${to.value ? Date.parse(to.value) + DAY : Date.now() + 1}`
-    main.append(
+    add(main, 
       el("h2", {}, "Legal holds"),
       holds.length ? el("table", {}, holds.map((h) => el("tr", {}, el("td", {}, h.member_id ? everyone.find((m) => m.id === h.member_id)?.email ?? h.member_id : "Everyone"), el("td", {}, h.reason), el("td", {}, date(h.created_at)), el("td", {}, h.released_at ? `released ${date(h.released_at)}` : editable ? el("button", { onclick: () => act(() => api("DELETE", `/compliance/legal-holds/${h.id}`), "Hold released") }, "Release") : el("span", { class: "chip warn" }, "active"))))) : el("p", { class: "muted" }, "No holds."),
       editable ? el("div", { class: "row" }, who, reason, el("button", { onclick: () => act(() => api("POST", "/compliance/legal-holds", { memberId: who.value || null, reason: reason.value }), "Hold placed") }, "Place hold")) : null,
@@ -502,7 +506,7 @@ async function data(main) {
     )
   }
   const audit = await api("GET", `/audit?since=${Date.now() - 30 * DAY}&limit=200`)
-  main.append(
+  add(main, 
     el("h2", {}, "Recent audit log"),
     el("table", {}, el("tr", {}, ["When", "Who", "Action", "Target", "From"].map((h) => el("th", {}, h))), audit.data.slice().reverse().map((row) => el("tr", {}, el("td", {}, date(row.ts)), el("td", {}, row.actor), el("td", {}, row.action), el("td", {}, row.target), el("td", { class: "muted" }, row.ip)))),
   )
@@ -512,7 +516,7 @@ async function endpoint(main) {
   const s = await api("GET", "/settings")
   const url = el("input", { value: s.upstream.baseURL ?? "", placeholder: "e.g. https://den-gateway.company.com/api/v1" })
   const key = el("input", { type: "password", placeholder: s.upstream.apiKey ? "set (leave empty to keep)" : "" })
-  main.append(
+  add(main, 
     field("Upstream OpenAI-compatible URL", url),
     field("Upstream API key", key),
     el("button", { class: "primary", onclick: () => act(() => api("PATCH", "/settings", { upstream: { baseURL: url.value.trim() || null, apiKey: key.value || undefined } }), "Model endpoint saved") }, "Save model endpoint"),
@@ -523,7 +527,7 @@ async function endpoint(main) {
 async function myKeys(main) {
   const { keys } = await api("GET", "/me/keys")
   const name = el("input", { placeholder: "Laptop", value: "Laptop" })
-  main.append(
+  add(main, 
     el("pre", { class: "secret" }, `export PARAFRAMES_MODEL_BASE_URL=${location.origin}/v1\nexport PARAFRAMES_MODEL_API_KEY=<your key>`),
     keyTable(keys),
     el("div", { class: "row" }, name, el("button", { class: "primary", onclick: () => issueSecret("/me/keys", { name: name.value }) }, "Create CLI key")),
