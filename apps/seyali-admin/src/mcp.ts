@@ -6,6 +6,7 @@ import { audit } from "./events.ts"
 import type { NodeBindings } from "./http.ts"
 import { authenticate, type Member } from "./identity.ts"
 import { isRecord, record, text, type Json } from "./json.ts"
+import { assertInternalHost, ConnectorError, credentialFor, serverIndex, usableConnection } from "./connectors.ts"
 import { createPlugin, findSkill, LibraryError, skillIndex, skillsFor, updateObject } from "./library.ts"
 import { readSettings } from "./settings.ts"
 
@@ -114,8 +115,10 @@ function callTool(db: Db, member: Member, name: string, args: Json) {
 
 function readResource(db: Db, member: Member, uri: string) {
   if (uri === "skill://index.json") return [{ uri, mimeType: "application/json", text: JSON.stringify(skillIndex(db, member)) }]
-  if (uri === "openwork://connect/mcp-servers/index.json")
-    return [{ uri, mimeType: "application/json", text: JSON.stringify({ schemaVersion: "openwork.connect/mcp-servers/1", servers: [] }) }]
+  if (uri === "openwork://connect/mcp-servers/index.json") {
+    const origin = readSettings(db).sso.publicUrl?.replace(/\/+$/, "") ?? ""
+    return [{ uri, mimeType: "application/json", text: JSON.stringify(serverIndex(db, member, origin)) }]
+  }
   const skill = uri.startsWith("skill://") ? findSkill(db, member, uri) : undefined
   if (skill) return [{ uri, mimeType: "text/markdown", text: skill.text }]
   throw new RpcError(-32002, `Resource not found: ${uri}`)
@@ -162,7 +165,10 @@ function reply(c: Context<McpEnv>, id: unknown, body: { result: unknown } | { er
   return c.json({ jsonrpc: "2.0", id: id ?? null, ...body })
 }
 
-export function mcpRoutes(db: Db) {
+const FORWARDED_REQUEST_HEADERS = ["content-type", "accept", "mcp-session-id", "mcp-protocol-version", "last-event-id"]
+const FORWARDED_RESPONSE_HEADERS = ["content-type", "mcp-session-id", "cache-control"]
+
+export function mcpRoutes(db: Db, fetcher: typeof fetch = fetch) {
   const app = new Hono<McpEnv>()
 
   app.use("*", async (c, next) => {
@@ -193,5 +199,42 @@ export function mcpRoutes(db: Db) {
   })
 
   app.on(["GET", "DELETE"], "/agent", (c) => c.body(null, 405))
+
+  app.on(["GET", "POST", "DELETE"], "/connections/:id", async (c) => {
+    const member = c.get("member")
+    let connection
+    try {
+      connection = usableConnection(db, member, c.req.param("id"))
+      assertInternalHost(db, connection.url)
+    } catch (failure) {
+      if (failure instanceof ConnectorError) return c.json({ error: "connector_unavailable", message: failure.message }, failure.status)
+      throw failure
+    }
+    const secret = credentialFor(db, connection, member)
+    if (secret === undefined) return c.json({ error: "connector_needs_key", message: `${connection.name} needs a key. Add it in Seyali Agent's connectors.` }, 403)
+    const headers = new Headers()
+    for (const name of FORWARDED_REQUEST_HEADERS) {
+      const value = c.req.header(name)
+      if (value) headers.set(name, value)
+    }
+    if (secret) headers.set("authorization", `Bearer ${secret}`)
+    let upstream: Response
+    try {
+      upstream = await fetcher(connection.url, {
+        method: c.req.method,
+        headers,
+        body: c.req.method === "POST" ? await c.req.arrayBuffer() : undefined,
+        redirect: "error",
+      })
+    } catch {
+      return c.json({ error: "connector_unreachable", message: `${connection.name} could not be reached` }, 502)
+    }
+    const out = new Headers()
+    for (const name of FORWARDED_RESPONSE_HEADERS) {
+      const value = upstream.headers.get(name)
+      if (value) out.set(name, value)
+    }
+    return new Response(upstream.body, { status: upstream.status, headers: out })
+  })
   return app
 }

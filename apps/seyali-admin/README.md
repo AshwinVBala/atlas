@@ -167,6 +167,19 @@ Engines reach shared skills through the console's MCP server at `/mcp/agent`, wh
 
 The desktop engine's rules allow the `openwork-cloud` MCP server and no other unless **Agent & models** allows it.
 
+## Connectors
+
+Connectors are MCP servers inside the network that members' agents may use. A connector's address must be within the
+connector domains (Data & compliance › Connectors); with none listed, no connector can be added, and removing a
+domain stops its connectors at once. Each connector has no key, one shared key, or each person's own key, and is
+offered to everyone, chosen groups, or chosen people. Members with `connectors.manage` set them up on the
+**Connectors** page or in the desktop app.
+
+Keys stay in the console. Engines find the connectors a member may use, and has a key for, in
+`openwork://connect/mcp-servers/index.json` on the library MCP server, and call each one through
+`/mcp/connections/<id>`, where the console checks access and the domain again and adds the connector's key. The
+desktop engine's rules allow these servers (`openwork-direct-*`).
+
 ## Compliance
 
 - **Transcripts** are stored per request unless zero data retention applies, and deleted after their retention

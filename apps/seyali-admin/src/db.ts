@@ -240,6 +240,29 @@ const migrations: readonly string[] = [
     created_at INTEGER NOT NULL
   );
   `,
+  `
+  CREATE TABLE mcp_connections (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL,
+    auth_type TEXT NOT NULL CHECK (auth_type IN ('none', 'apikey')),
+    credential_mode TEXT NOT NULL CHECK (credential_mode IN ('shared', 'per_member')),
+    shared_secret TEXT,
+    access TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE mcp_member_credentials (
+    connection_id TEXT NOT NULL REFERENCES mcp_connections(id) ON DELETE CASCADE,
+    member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    secret TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (connection_id, member_id)
+  );
+  `,
 ]
 
 export function openDb(path: string): Db {

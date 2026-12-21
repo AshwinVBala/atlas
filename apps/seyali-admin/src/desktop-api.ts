@@ -4,6 +4,7 @@ import { Hono } from "hono"
 import { getCookie } from "hono/cookie"
 import { z } from "zod"
 import type { Db } from "./db.ts"
+import { canManageConnectors, canUse, clearMemberSecret, connectionJson, ConnectorError, createConnection, listConnections, setMemberSecret, setSharedSecret } from "./connectors.ts"
 import { memberEnginePolicy } from "./engine-policy.ts"
 import { audit } from "./events.ts"
 import { clientIp, type NodeBindings } from "./http.ts"
@@ -114,6 +115,7 @@ export function denCompatibleRoutes(db: Db, fetcher: typeof fetch = fetch) {
 
   app.onError((failure, c) => {
     if (failure instanceof LibraryError) return c.json({ error: "library_error", message: failure.message }, failure.status)
+    if (failure instanceof ConnectorError) return c.json({ error: "connector_error", message: failure.message }, failure.status)
     if (failure instanceof z.ZodError) return c.json({ error: "invalid_request", message: failure.issues.map((issue) => issue.message).join("; ") }, 400)
     throw failure
   })
@@ -253,6 +255,54 @@ export function denCompatibleRoutes(db: Db, fetcher: typeof fetch = fetch) {
     return c.json({ item: objectJson(db, object).latestVersion }, 201)
   })
 
+  app.get("/v1/mcp-connections", (c) => {
+    const { member } = c.get("auth")
+    const manageable = c.req.query("scope") === "manageable"
+    if (manageable && !canManageConnectors(db, member)) return c.json({ connections: [] })
+    const connections = listConnections(db).filter((connection) => (manageable ? true : canUse(db, member, connection)))
+    return c.json({ connections: connections.map((connection) => connectionJson(db, connection, member)) })
+  })
+  app.get("/v1/mcp-connections/presets", (c) => c.json({ presets: [] }))
+  app.get("/v1/mcp-connections/access-requests", (c) => c.json({ items: [] }))
+  app.post("/v1/mcp-connections", async (c) => {
+    const { member } = c.get("auth")
+    const connection = createConnection(db, member, await c.req.json())
+    audit(db, { actor: member.email, action: "connector.created", target: connection.name, detail: { id: connection.id, url: connection.url, via: "desktop" } })
+    return c.json({ id: connection.id }, 201)
+  })
+  app.post("/v1/mcp-connections/:id/check", (c) => {
+    const { member } = c.get("auth")
+    const connection = listConnections(db).find((item) => item.id === c.req.param("id") && canUse(db, member, item))
+    if (!connection) return c.json({ error: "not_found", message: "No such connector" }, 404)
+    return c.json({ connection: connectionJson(db, connection, member) })
+  })
+  app.get("/v1/mcp-connections/:id/connect/start", (c) => {
+    const { member } = c.get("auth")
+    const connection = listConnections(db).find((item) => item.id === c.req.param("id") && canUse(db, member, item))
+    if (!connection) return c.json({ error: "not_found", message: "No such connector" }, 404)
+    return c.json({ status: connectionJson(db, connection, member).connectedForMe ? "connected" : "needs_auth", authorizeUrl: null })
+  })
+  app.put("/v1/mcp-connections/:id/my-credential", async (c) => {
+    const { member } = c.get("auth")
+    const { apiKey } = z.object({ apiKey: z.string().min(1).max(4_096) }).parse(await c.req.json())
+    setMemberSecret(db, member, c.req.param("id"), apiKey)
+    audit(db, { actor: member.email, action: "connector.key_set", target: c.req.param("id"), detail: { scope: "member" } })
+    return c.body(null, 204)
+  })
+  app.put("/v1/mcp-connections/:id/shared-credential", async (c) => {
+    const { member } = c.get("auth")
+    const { apiKey } = z.object({ apiKey: z.string().min(1).max(4_096) }).parse(await c.req.json())
+    setSharedSecret(db, member, c.req.param("id"), apiKey)
+    audit(db, { actor: member.email, action: "connector.key_set", target: c.req.param("id"), detail: { scope: "shared" } })
+    return c.body(null, 204)
+  })
+  app.post("/v1/mcp-connections/:id/disconnect-my-account", (c) => {
+    const { member } = c.get("auth")
+    clearMemberSecret(db, member, c.req.param("id"))
+    audit(db, { actor: member.email, action: "connector.key_removed", target: c.req.param("id"), detail: { scope: "member" } })
+    return c.body(null, 204)
+  })
+
   app.post("/api/auth/sign-out", (c) => {
     const { key, member } = c.get("auth")
     revokeKey(db, key.id)
@@ -266,7 +316,13 @@ export function denCompatibleRoutes(db: Db, fetcher: typeof fetch = fetch) {
 
 function desktopConfig(db: Db, member: Member) {
   const policy = memberEnginePolicy(db, member)
-  const config = { policies: [...policy.policies, { action: "mcp.use", resource: "openwork-cloud", effect: "allow" }] }
+  const config = {
+    policies: [
+      ...policy.policies,
+      { action: "mcp.use", resource: "openwork-cloud", effect: "allow" },
+      { action: "mcp.use", resource: "openwork-direct-*", effect: "allow" },
+    ],
+  }
   return {
     managedOpencodeConfig: {
       name: "seyali-agent-rules",
@@ -307,7 +363,10 @@ function orgDirectory(db: Db, member: Member) {
     ...organization(settings),
     features: {},
     organization: { ...organization(settings), ...(owner ? { owner: { memberId: owner.id, name: owner.name || owner.email } } : {}) },
-    currentMember: { id: member.id, permissions: [...permissionsOf(db, member)] },
+    currentMember: {
+      id: member.id,
+      permissions: [...permissionsOf(db, member), ...(canManageConnectors(db, member) ? ["connections.manage", "connections.view"] : [])],
+    },
     members: listMembers(db)
       .filter((person) => person.status === "active")
       .map((person) => ({ id: person.id, user: { email: person.email, name: person.name || person.email } })),

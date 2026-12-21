@@ -42,6 +42,7 @@ import {
 import { deletePolicy, effectiveAgentPolicy, effectiveModelAccess, effectiveRetention, readPolicy, writePolicy } from "./policy.ts"
 import { ipAllowed, readSettings, redactSettings, updateSettings } from "./settings.ts"
 import { budgetStates, createBudget, deleteBudget, listBudgets } from "./spend.ts"
+import { adminConnectionJson, ConnectorError, createConnection, deleteConnection, listConnections, setEnabled, setSharedSecret } from "./connectors.ts"
 import { accessJson, addGrant, createPlugin, LibraryError, objectJson, objectsOf, pluginJson, removeGrant, setStatus, updateObject, visiblePlugins } from "./library.ts"
 import { catalog, createProvider, deleteProvider, getProvider, listProviders, ProviderError, providerCatalog, redactProvider, updateProvider } from "./providers.ts"
 import { SESSION_COOKIE } from "./sso.ts"
@@ -78,6 +79,7 @@ export function adminRoutes(db: Db, fetcher: typeof fetch = fetch) {
     if (error instanceof RequestError) return c.json({ error: error.message }, error.status)
     if (error instanceof ProviderError) return c.json({ error: error.message }, error.status)
     if (error instanceof LibraryError) return c.json({ error: error.message }, error.status)
+    if (error instanceof ConnectorError) return c.json({ error: error.message }, error.status)
     console.error(error)
     return c.json({ error: "Internal error" }, 500)
   })
@@ -212,6 +214,31 @@ export function adminRoutes(db: Db, fetcher: typeof fetch = fetch) {
   app.delete("/library/:id/access/:grantId", can("library.manage"), (c) => {
     removeGrant(db, c.get("auth").member, c.req.param("id"), c.req.param("grantId"))
     log(c, "library.unshared", c.req.param("id"), { grantId: c.req.param("grantId") })
+    return c.body(null, 204)
+  })
+
+  app.get("/connectors", can("connectors.manage"), (c) => c.json({ connectors: listConnections(db).map(adminConnectionJson) }))
+  app.post("/connectors", can("connectors.manage"), async (c) => {
+    const connection = createConnection(db, c.get("auth").member, await c.req.json())
+    log(c, "connector.created", connection.name, { id: connection.id, url: connection.url, via: "console" })
+    return c.json({ connector: adminConnectionJson(connection) }, 201)
+  })
+  app.put("/connectors/:id/shared-key", can("connectors.manage"), async (c) => {
+    const { apiKey } = z.object({ apiKey: z.string().min(1).max(4_096) }).parse(await c.req.json())
+    setSharedSecret(db, c.get("auth").member, c.req.param("id"), apiKey)
+    log(c, "connector.key_set", c.req.param("id"), { scope: "shared" })
+    return c.body(null, 204)
+  })
+  for (const [path, enabled] of [["enable", true], ["disable", false]] as const) {
+    app.post(`/connectors/:id/${path}`, can("connectors.manage"), (c) => {
+      setEnabled(db, c.get("auth").member, c.req.param("id"), enabled)
+      log(c, `connector.${path}d`, c.req.param("id"))
+      return c.body(null, 204)
+    })
+  }
+  app.delete("/connectors/:id", can("connectors.manage"), (c) => {
+    const connection = deleteConnection(db, c.get("auth").member, c.req.param("id"))
+    log(c, "connector.deleted", connection.name, { id: connection.id })
     return c.body(null, 204)
   })
 

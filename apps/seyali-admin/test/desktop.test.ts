@@ -126,7 +126,7 @@ test("the desktop engine gets the same agent rules as the CLI, locked, and the o
     defaultModel: { providerID: string; modelID: string }
   }
   const cli = (await (await t.app.request("/seyali/v1/policy", { headers: { authorization: `Bearer ${token}` } })).json()) as { policies: unknown[] }
-  assert.deepEqual(config.managedOpencodeConfig.config.policies, [...cli.policies, { action: "mcp.use", resource: "openwork-cloud", effect: "allow" }], "the CLI's rules, plus the organization library")
+  assert.deepEqual(config.managedOpencodeConfig.config.policies, [...cli.policies, { action: "mcp.use", resource: "openwork-cloud", effect: "allow" }, { action: "mcp.use", resource: "openwork-direct-*", effect: "allow" }], "the CLI's rules, plus the organization library and connectors")
   assert.ok(config.managedOpencodeConfig.config.policies.some((rule) => rule.action === "tool.use" && rule.resource === "read:*.env*" && rule.effect === "deny"))
   assert.equal(config.managedOpencodeConfig.locked, true)
   assert.match(config.managedOpencodeConfig.hash, /^[a-f0-9]{64}$/)

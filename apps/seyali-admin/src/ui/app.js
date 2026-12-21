@@ -98,6 +98,7 @@ const PAGES = [
   { id: "data", label: "Data & compliance", permission: "audit.read", render: data },
   { id: "providers", label: "Model providers", permission: "models.manage", render: providers },
   { id: "library", label: "Library", permission: "library.manage", render: libraryPage },
+  { id: "connectors", label: "Connectors", permission: "connectors.manage", render: connectorsPage },
   { id: "keys", label: "My CLI keys", permission: null, render: myKeys },
 ]
 
@@ -613,6 +614,50 @@ async function libraryPage(main) {
       orgWide: everyone.checked,
       components: [{ type: "skill", input: { rawSourceText: body.value, metadata: { name: name.value.trim(), description: description.value.trim() } } }],
     }), "Skill added") }, "Add skill"),
+  )
+}
+
+async function connectorsPage(main) {
+  const [{ connectors }, settings, { groups: allGroups }] = await Promise.all([api("GET", "/connectors"), api("GET", "/settings"), api("GET", "/groups")])
+  const domains = settings.collaboration.connectorDomains
+  const who = (c) => c.access.orgWide ? "everyone" : [...c.access.teamIds.map((id) => `group ${allGroups.find((g) => g.id === id)?.name ?? ""}`), ...(c.access.memberIds.length ? [`${c.access.memberIds.length} people`] : [])].join(", ") || "nobody"
+  add(main,
+    el("p", { class: "muted" }, domains.length
+      ? `Connectors are MCP servers inside your network. They must be in your connector domains (${domains.join(", ")}). The console holds their keys and passes each agent's calls through.`
+      : "No connector domains are listed, so no connectors can be added. List your internal domains under Data & compliance › Connectors."),
+    el("table", {},
+      el("tr", {}, ["Connector", "Address", "Key", "Who can use it", "State", ""].map((h) => el("th", {}, h))),
+      connectors.map((c) => el("tr", {},
+        el("td", {}, c.name, c.description ? el("div", { class: "muted" }, c.description) : null),
+        el("td", { class: "muted" }, c.url),
+        el("td", {}, c.authType === "none" ? "none" : c.credentialMode === "per_member" ? "each person's own" : c.sharedKey ? "shared, set" : el("span", { class: "chip warn" }, "shared, missing")),
+        el("td", {}, who(c)),
+        el("td", {}, c.enabled ? el("span", { class: "chip ok" }, "on") : el("span", { class: "chip" }, "off")),
+        el("td", { class: "row" },
+          c.authType === "apikey" && c.credentialMode === "shared" ? el("button", { onclick: () => { const key = prompt(`New shared key for ${c.name}`); if (key) void act(() => api("PUT", `/connectors/${c.id}/shared-key`, { apiKey: key }), "Key saved") } }, "Set key") : null,
+          el("button", { onclick: () => act(() => api("POST", `/connectors/${c.id}/${c.enabled ? "disable" : "enable"}`), c.enabled ? "Turned off" : "Turned on") }, c.enabled ? "Turn off" : "Turn on"),
+          el("button", { class: "danger", onclick: () => confirm(`Remove ${c.name}?`) && act(() => api("DELETE", `/connectors/${c.id}`), "Connector removed") }, "Remove"),
+        ),
+      )),
+    ),
+  )
+  if (!domains.length) return
+  const name = el("input", { placeholder: "e.g. Internal wiki" })
+  const url = el("input", { placeholder: `e.g. https://wiki.${domains[0]}/mcp` })
+  const auth = el("select", {}, el("option", { value: "none" }, "No key"), el("option", { value: "shared" }, "One shared key"), el("option", { value: "per_member" }, "Each person's own key"))
+  const key = el("input", { type: "password", placeholder: "Shared key (for one shared key)" })
+  const audience = el("select", {}, el("option", { value: "" }, "Everyone"), allGroups.map((g) => el("option", { value: g.id }, `Group: ${g.name}`)))
+  add(main,
+    el("h2", {}, "Add a connector"),
+    field("Name", name), field("MCP address", url), field("Authentication", auth), field("Key", key), field("Who can use it", audience),
+    el("button", { class: "primary", onclick: () => act(() => api("POST", "/connectors", {
+      name: name.value.trim(),
+      url: url.value.trim(),
+      authType: auth.value === "none" ? "none" : "apikey",
+      credentialMode: auth.value === "per_member" ? "per_member" : "shared",
+      ...(auth.value === "shared" && key.value ? { apiKey: key.value } : {}),
+      access: audience.value ? { orgWide: false, teamIds: [audience.value], memberIds: [] } : { orgWide: true, teamIds: [], memberIds: [] },
+    }), "Connector added") }, "Add connector"),
   )
 }
 

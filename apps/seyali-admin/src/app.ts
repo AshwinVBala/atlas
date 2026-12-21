@@ -40,7 +40,7 @@ export function createApp(db: Db, options: GuardOptions = {}) {
   })
   app.route("/", desktopWebRoutes(db))
   app.route("/api/den", denCompatibleRoutes(db, options.fetcher))
-  app.route("/mcp", mcpRoutes(db))
+  app.route("/mcp", mcpRoutes(db, options.fetcher))
   app.route("/v1", guardRoutes(db, options))
   app.route("/seyali/v1", memberRoutes(db))
   app.route("/api/v1", adminRoutes(db, options.fetcher))
