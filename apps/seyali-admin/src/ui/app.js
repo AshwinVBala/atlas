@@ -96,7 +96,7 @@ const PAGES = [
   { id: "spend", label: "Spend", permission: "spend.manage", render: spend },
   { id: "security", label: "Security", permission: "members.read", render: security },
   { id: "data", label: "Data & compliance", permission: "audit.read", render: data },
-  { id: "endpoint", label: "Model endpoint", permission: "owners.manage", render: endpoint },
+  { id: "providers", label: "Model providers", permission: "models.manage", render: providers },
   { id: "keys", label: "My CLI keys", permission: null, render: myKeys },
 ]
 
@@ -513,15 +513,64 @@ async function data(main) {
   )
 }
 
-async function endpoint(main) {
-  const s = await api("GET", "/settings")
-  const url = el("input", { value: s.upstream.baseURL ?? "", placeholder: "e.g. https://den-gateway.company.com/api/v1" })
-  const key = el("input", { type: "password", placeholder: s.upstream.apiKey ? "set (leave empty to keep)" : "" })
-  add(main, 
-    field("Upstream OpenAI-compatible URL", url),
-    field("Upstream API key", key),
-    el("button", { class: "primary", onclick: () => act(() => api("PATCH", "/settings", { upstream: { baseURL: url.value.trim() || null, apiKey: key.value || undefined } }), "Model endpoint saved") }, "Save model endpoint"),
-    el("p", { class: "muted" }, `Seyali clients use ${location.origin}/v1 with their own key.`),
+async function providers(main) {
+  const [{ providers: list }, { models, failures }] = await Promise.all([api("GET", "/providers"), api("GET", "/providers/catalog")])
+  const editable = can("owners.manage")
+  add(main,
+    el("p", { class: "muted" }, `Seyali clients use ${location.origin}/v1 with their own key. Each request goes to the first provider below that offers the model.`),
+    lock("owners.manage"),
+    el("table", {},
+      el("tr", {}, ["Provider", "Kind", "Endpoint", "Prefix", "Models", "State", ""].map((h) => el("th", {}, h))),
+      list.map((p) => el("tr", {},
+        el("td", {}, p.name),
+        el("td", {}, p.kind === "vertex" ? "Vertex AI" : "OpenAI-compatible"),
+        el("td", { class: "muted" }, p.kind === "vertex" ? `${p.vertex.project} · ${p.vertex.location}` : p.baseURL),
+        el("td", {}, p.prefix ? `${p.prefix}/` : ""),
+        el("td", {}, p.models.length ? p.models.join(", ") : el("span", { class: "muted" }, "listed by the provider")),
+        el("td", {}, p.enabled ? el("span", { class: "chip ok" }, "on") : el("span", { class: "chip" }, "off")),
+        el("td", { class: "row" },
+          el("button", { onclick: () => act(async () => {
+            const result = await api("POST", `/providers/${p.id}/test`)
+            toast(result.ok ? `${p.name}: ${result.models.length} models` : `${p.name}: ${result.message}`, !result.ok)
+          }) }, "Test"),
+          editable ? el("button", { onclick: () => act(() => api("PATCH", `/providers/${p.id}`, { enabled: !p.enabled }), p.enabled ? "Provider turned off" : "Provider turned on") }, p.enabled ? "Turn off" : "Turn on") : null,
+          editable ? el("button", { class: "danger", onclick: () => confirm(`Remove ${p.name}?`) && act(() => api("DELETE", `/providers/${p.id}`), "Provider removed") }, "Remove") : null,
+        ),
+      )),
+    ),
+    failures.length ? el("p", { class: "muted" }, failures.map((f) => `${f.provider}: ${f.message}`).join(" · ")) : null,
+    el("h2", {}, "Models people can choose from"),
+    el("p", { class: "muted" }, models.length ? models.map((m) => m.id).join(", ") : "None yet. Add a provider below."),
+  )
+  if (!editable) return
+  const kind = el("select", {}, el("option", { value: "openai" }, "OpenAI-compatible (vLLM, OpenAI, Gemini API, Together, Fireworks, Groq)"), el("option", { value: "vertex" }, "Google Vertex AI (service account)"))
+  const name = el("input", { placeholder: "e.g. OpenAI" })
+  const baseURL = el("input", { placeholder: "e.g. https://api.openai.com/v1" })
+  const apiKey = el("input", { type: "password" })
+  const project = el("input", { placeholder: "e.g. paraframes-ai" })
+  const vertexLocation = el("input", { value: "global" })
+  const serviceAccount = el("textarea", { placeholder: "Paste the service account's JSON key" })
+  const prefix = el("input", { placeholder: "e.g. openai (optional)" })
+  const modelList = el("textarea", { placeholder: "One model per line. Leave empty to use the provider's own list (not for Vertex AI)." })
+  const openaiFields = el("div", {}, field("Base URL", baseURL), field("API key", apiKey))
+  const vertexFields = el("div", { hidden: true }, field("Google Cloud project ID", project), field("Location", vertexLocation), field("Service account key", serviceAccount))
+  kind.addEventListener("change", () => {
+    openaiFields.hidden = kind.value !== "openai"
+    vertexFields.hidden = kind.value !== "vertex"
+  })
+  add(main,
+    el("h2", {}, "Add a provider"),
+    field("Kind", kind), field("Name", name), openaiFields, vertexFields,
+    field("Model name prefix", prefix), field("Models", modelList),
+    el("button", { class: "primary", onclick: () => act(() => api("POST", "/providers", {
+      name: name.value.trim(),
+      kind: kind.value,
+      baseURL: kind.value === "openai" ? baseURL.value.trim() || null : null,
+      apiKey: kind.value === "openai" ? apiKey.value || null : null,
+      vertex: kind.value === "vertex" ? { project: project.value.trim(), location: vertexLocation.value.trim() || "global", serviceAccount: serviceAccount.value } : null,
+      prefix: prefix.value.trim() || null,
+      models: lines(modelList.value),
+    }), "Provider added") }, "Add provider"),
   )
 }
 

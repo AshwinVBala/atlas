@@ -36,7 +36,7 @@ test("admins cannot change owners, and the last owner stays", async () => {
   assert.equal((await t.admin("PATCH", `/members/${t.owner.id}`, { role: "member" }, adminKey)).status, 403)
   assert.equal((await t.admin("DELETE", `/members/${t.owner.id}`, undefined, adminKey)).status, 403)
   assert.equal((await t.admin("PATCH", `/members/${t.owner.id}`, { role: "admin" })).status, 409, "last owner")
-  assert.equal((await t.admin("PATCH", "/settings", { upstream: { apiKey: "x" } }, adminKey)).status, 403, "upstream is owner-only")
+  assert.equal((await t.admin("POST", "/providers", { name: "Rogue", kind: "openai", baseURL: "https://rogue.test/v1" }, adminKey)).status, 403, "model providers are owner-only")
 })
 
 test("domain capture limits who can join", async () => {
@@ -50,7 +50,7 @@ test("domain capture limits who can join", async () => {
 test("secrets are never returned", async () => {
   const t = setup()
   await t.admin("PATCH", "/settings", { dlp: { url: "http://dlp.test/x", secret: "s3cret" } })
-  const body = JSON.stringify(await (await t.admin("GET", "/settings")).json())
+  const body = JSON.stringify(await (await t.admin("GET", "/settings")).json()) + JSON.stringify(await (await t.admin("GET", "/providers")).json())
   assert.ok(!body.includes("s3cret") && !body.includes("upstream-secret"))
   assert.match(body, /"secret":"set"/)
 })

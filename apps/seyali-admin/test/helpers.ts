@@ -2,6 +2,7 @@ import { createApp } from "../src/app.ts"
 import { record } from "../src/json.ts"
 import { openDb } from "../src/db.ts"
 import { createMember, issueKey, type Member } from "../src/identity.ts"
+import { createProvider } from "../src/providers.ts"
 import { updateSettings } from "../src/settings.ts"
 
 export const UPSTREAM = "http://upstream.test/v1"
@@ -62,7 +63,8 @@ export function fakeNetwork() {
 
 export function setup() {
   const db = openDb(":memory:")
-  updateSettings(db, { domains: ["paraframes.org"], upstream: { baseURL: UPSTREAM, apiKey: "upstream-secret" } })
+  updateSettings(db, { domains: ["paraframes.org"] })
+  createProvider(db, { name: "Upstream", kind: "openai", baseURL: UPSTREAM, apiKey: "upstream-secret" })
   const owner = createMember(db, { email: "owner@paraframes.org", role: "owner" }, [])
   const ownerKey = issueKey(db, { memberId: owner.id, kind: "admin", name: "test" }).secret
   const network = fakeNetwork()

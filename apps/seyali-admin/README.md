@@ -30,7 +30,7 @@ HTTPS and set Security › Proxies in front of the console to the number of prox
 ## Identity and access
 
 - **Roles.** Owners hold every permission. Admins hold every permission except `owners.manage`, which covers the
-  upstream model endpoint and owner changes. Members hold what custom roles grant them, directly or through a
+  model providers and owner changes. Members hold what custom roles grant them, directly or through a
   group. The organization always keeps at least one owner.
 - **Keys.** Personal keys (`sey_`) for the CLI, admin API keys (`sey_adm_`), SCIM tokens (`sey_scim_`), and console
   sessions (`sey_ses_`). Only SHA-256 hashes are stored. An admin key acts with the permissions of the member who
@@ -76,9 +76,22 @@ Patterns use `*` for any run of characters, across folders too, so `*.env*` matc
 
 For every request: the member's key, the IP allowlist, model access, the default model and effort, budgets, then
 the DLP service, in that order. A refusal is an OpenAI-style error with `type: "seyali_guard"` and is recorded in
-usage with its reason. The upstream sees the organization's key, never the member's. Streaming replies pass
-through unchanged while Guard collects text, tool calls, and token usage. Only `/v1/models` and
+usage with its reason. A provider sees the organization's key for that provider, never the member's. Streaming
+replies pass through unchanged while Guard collects text, tool calls, and token usage. Only `/v1/models` and
 `/v1/chat/completions` are served.
+
+### Model providers
+
+Owners add providers under **Model providers**: any OpenAI-compatible endpoint (vLLM, OpenAI, the Gemini API,
+Together, Fireworks, Groq) with its key, or Google Vertex AI with a project, a location, and a service account key.
+Guard mints Vertex AI access tokens from the key and reuses each one until shortly before it expires.
+
+A provider lists its models, or Guard asks its `/models` endpoint and keeps the answer for a minute. An optional
+prefix keeps names apart: with prefix `openai`, the provider's `gpt-5` is offered as `openai/gpt-5` and forwarded as
+`gpt-5`. `/v1/models` merges every enabled provider's list, filtered by model access, and a request goes to the
+first provider in the list that offers the model. A provider that cannot be reached does not hide the others.
+
+Upgrading from a console with a single model endpoint turns it into the first provider, key included.
 
 ### Budgets
 

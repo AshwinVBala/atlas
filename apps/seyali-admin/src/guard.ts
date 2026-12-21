@@ -9,6 +9,7 @@ import { effectiveModelAccess, resolveEffort } from "./policy.ts"
 import { budgetStates, recordUsage, type UsageRecord } from "./spend.ts"
 import { storeTranscript } from "./compliance.ts"
 import { ipAllowed, readSettings, type Settings } from "./settings.ts"
+import { catalog, listProviders, ProviderError, providerBase, providerHeaders, route } from "./providers.ts"
 import { isRecord, one, parseJson, record, records, text, type Json } from "./json.ts"
 import { NameRow } from "./rows.ts"
 import { clientIp, type NodeBindings } from "./http.ts"
@@ -35,7 +36,7 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
       recordRefusal(db, auth, "", c, 403, "blocked_network")
       return error(c, 403, "network_blocked", `Requests from ${ip} are not allowed by your organization`)
     }
-    if (!settings.upstream.baseURL) return error(c, 503, "not_configured", "No model endpoint is configured in the Seyali Admin Console")
+    if (!listProviders(db).some((provider) => provider.enabled)) return error(c, 503, "not_configured", "No model provider is configured in the Seyali Admin Console")
     c.set("auth", auth)
     c.set("settings", settings)
     await next()
@@ -43,12 +44,12 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
 
   app.get("/models", async (c) => {
     const auth = c.get("auth")
-    const settings = c.get("settings")
-    const upstream = await fetcher(`${base(settings)}/models`, { headers: upstreamHeaders(settings) })
-    if (!upstream.ok) return passError(upstream)
-    const listed = record(await upstream.json())
+    const { entries, failures } = await catalog(db, fetcher)
+    if (!entries.length && failures.length) return error(c, 502, "providers_unavailable", failures.map((failure) => failure.message).join("; "))
     const access = effectiveModelAccess(db, auth.member)
-    const data = records(listed.data).filter((model) => access.allowed(String(model.id)).ok)
+    const data = entries
+      .filter((entry) => access.allowed(entry.id).ok)
+      .map((entry) => ({ id: entry.id, object: "model", owned_by: entry.provider.name }))
     return c.json({ object: "list", data })
   })
 
@@ -107,13 +108,27 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
       audit(db, { actor: auth.member.email, action: "guard.dlp_redacted", target: model, detail: { requestId, reason: dlp.reason } })
     }
 
+    let target
+    try {
+      target = await route(db, model, fetcher)
+    } catch (failure) {
+      if (!(failure instanceof ProviderError)) throw failure
+      recordRefusal(db, auth, model, c, failure.status, "upstream_error")
+      return error(c, failure.status, failure.status === 404 ? "model_not_found" : "provider_unavailable", failure.message)
+    }
     const stream = body.stream === true
     if (stream) body.stream_options = { ...record(body.stream_options), include_usage: true }
-    const upstream = await fetcher(`${base(settings)}/chat/completions`, {
-      method: "POST",
-      headers: { ...upstreamHeaders(settings), "content-type": "application/json" },
-      body: JSON.stringify(body),
-    })
+    let upstream: Response
+    try {
+      upstream = await fetcher(`${providerBase(target.provider)}/chat/completions`, {
+        method: "POST",
+        headers: { ...(await providerHeaders(target.provider, fetcher)), "content-type": "application/json" },
+        body: JSON.stringify({ ...body, model: target.upstream }),
+      })
+    } catch (failure) {
+      recordRefusal(db, auth, model, c, 502, "upstream_error")
+      return error(c, 502, "provider_unavailable", failure instanceof Error ? failure.message : `${target.provider.name} could not be reached`)
+    }
     const headers = new Headers({ "x-seyali-request-id": requestId })
     if (soft.length) headers.set("x-seyali-budget-warning", soft.map((state) => `${state.budget.scope_type}:${state.budget.period}`).join(","))
     if (!upstream.ok) {
@@ -160,14 +175,6 @@ function bearer(c: Context) {
   const header = c.req.header("authorization")
   if (header?.toLowerCase().startsWith("bearer ")) return header.slice(7).trim()
   return c.req.header("x-api-key")?.trim()
-}
-
-function base(settings: Settings) {
-  return (settings.upstream.baseURL ?? "").replace(/\/+$/, "")
-}
-
-function upstreamHeaders(settings: Settings): Record<string, string> {
-  return settings.upstream.apiKey ? { authorization: `Bearer ${settings.upstream.apiKey}` } : {}
 }
 
 function client(c: Context) {

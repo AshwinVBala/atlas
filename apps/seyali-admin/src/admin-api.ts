@@ -42,6 +42,7 @@ import {
 import { deletePolicy, effectiveAgentPolicy, effectiveModelAccess, effectiveRetention, readPolicy, writePolicy } from "./policy.ts"
 import { ipAllowed, readSettings, redactSettings, updateSettings } from "./settings.ts"
 import { budgetStates, createBudget, deleteBudget, listBudgets } from "./spend.ts"
+import { catalog, createProvider, deleteProvider, getProvider, listProviders, ProviderError, providerCatalog, redactProvider, updateProvider } from "./providers.ts"
 import { SESSION_COOKIE } from "./sso.ts"
 
 type Env = { Bindings: NodeBindings; Variables: { auth: Authenticated; ip: string } }
@@ -60,14 +61,13 @@ const SETTINGS_PERMISSION: Record<string, Permission> = {
   keyLifetimeDays: "security.manage",
   dlp: "security.manage",
   siem: "security.manage",
-  upstream: "owners.manage",
   modelPrices: "spend.manage",
   zeroDataRetention: "retention.manage",
   retentionDays: "retention.manage",
   collaboration: "settings.manage",
 }
 
-export function adminRoutes(db: Db) {
+export function adminRoutes(db: Db, fetcher: typeof fetch = fetch) {
   const app = new Hono<Env>()
 
   app.onError((error, c) => {
@@ -75,6 +75,7 @@ export function adminRoutes(db: Db) {
     if (error instanceof IdentityError) return c.json({ error: error.message }, error.status)
     if (error instanceof SyntaxError) return c.json({ error: "The request body is not JSON" }, 400)
     if (error instanceof RequestError) return c.json({ error: error.message }, error.status)
+    if (error instanceof ProviderError) return c.json({ error: error.message }, error.status)
     console.error(error)
     return c.json({ error: "Internal error" }, 500)
   })
@@ -136,6 +137,38 @@ export function adminRoutes(db: Db) {
     const next = updateSettings(db, patch)
     log(c, "settings.updated", "", { keys: Object.keys(patch) })
     return c.json(redactSettings(next))
+  })
+
+  app.get("/providers", can("models.manage"), (c) => c.json({ providers: listProviders(db).map(redactProvider) }))
+  app.get("/providers/catalog", can("models.manage"), async (c) => {
+    const { entries, failures } = await catalog(db, fetcher)
+    return c.json({ models: entries.map((entry) => ({ id: entry.id, provider: entry.provider.name })), failures })
+  })
+  app.post("/providers", can("owners.manage"), async (c) => {
+    const provider = createProvider(db, await c.req.json())
+    log(c, "provider.created", provider.name, { id: provider.id, kind: provider.kind, baseURL: provider.baseURL, prefix: provider.prefix })
+    return c.json({ provider: redactProvider(provider) }, 201)
+  })
+  app.patch("/providers/:id", can("owners.manage"), async (c) => {
+    const provider = updateProvider(db, c.req.param("id"), await c.req.json())
+    log(c, "provider.updated", provider.name, { id: provider.id, enabled: provider.enabled })
+    return c.json({ provider: redactProvider(provider) })
+  })
+  app.delete("/providers/:id", can("owners.manage"), (c) => {
+    const provider = getProvider(db, c.req.param("id"))
+    if (!provider || !deleteProvider(db, provider.id)) return c.json({ error: "No such provider" }, 404)
+    log(c, "provider.deleted", provider.name, { id: provider.id })
+    return c.body(null, 204)
+  })
+  app.post("/providers/:id/test", can("models.manage"), async (c) => {
+    const provider = getProvider(db, c.req.param("id"))
+    if (!provider) return c.json({ error: "No such provider" }, 404)
+    try {
+      const entries = await providerCatalog(provider, fetcher)
+      return c.json({ ok: true, models: entries.map((entry) => entry.id) })
+    } catch (failure) {
+      return c.json({ ok: false, message: failure instanceof Error ? failure.message : String(failure) })
+    }
   })
 
   app.get("/members", can("members.read"), (c) =>

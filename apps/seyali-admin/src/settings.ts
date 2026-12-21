@@ -29,12 +29,6 @@ export const SettingsSchema = z.object({
       publicUrl: z.string().url().nullable().default(null),
     })
     .default({ issuer: null, clientId: null, clientSecret: null, publicUrl: null }),
-  upstream: z
-    .object({
-      baseURL: z.string().url().nullable().default(null),
-      apiKey: z.string().nullable().default(null),
-    })
-    .default({ baseURL: null, apiKey: null }),
   modelPrices: z.record(z.string(), z.object({ input: z.number().min(0), output: z.number().min(0) })).default({}),
   dlp: z
     .object({
@@ -91,7 +85,6 @@ export function redactSettings(settings: Settings) {
   return {
     ...settings,
     sso: { ...settings.sso, clientSecret: set(settings.sso.clientSecret) },
-    upstream: { ...settings.upstream, apiKey: set(settings.upstream.apiKey) },
     dlp: { ...settings.dlp, secret: set(settings.dlp.secret) },
     siem: { ...settings.siem, secret: set(settings.siem.secret) },
   }

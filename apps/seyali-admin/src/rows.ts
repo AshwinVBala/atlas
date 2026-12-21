@@ -91,3 +91,5 @@ export const VersionRow = z.object({ version: z.number() })
 export const MemberIdRow = z.object({ member_id: z.string() })
 export const GroupIdRow = z.object({ group_id: z.string() })
 export const OutboxRow = z.object({ seq: z.number(), event: z.string() })
+
+export const ProviderRow = z.object({ id: z.string(), position: z.number(), config: z.string(), updated_at: z.number() })

@@ -32,7 +32,7 @@ export function createApp(db: Db, options: GuardOptions = {}) {
   })
   app.route("/v1", guardRoutes(db, options))
   app.route("/seyali/v1", memberRoutes(db))
-  app.route("/api/v1", adminRoutes(db))
+  app.route("/api/v1", adminRoutes(db, options.fetcher))
   app.route("/auth", ssoRoutes(db, options.fetcher))
   app.route("/scim/v2", scimRoutes(db))
   return app

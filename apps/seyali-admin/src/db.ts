@@ -168,18 +168,43 @@ const migrations: readonly string[] = [
     created_at INTEGER NOT NULL
   );
   `,
+  `
+  CREATE TABLE providers (
+    id TEXT PRIMARY KEY,
+    position INTEGER NOT NULL,
+    config TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+
+  INSERT INTO providers (id, position, config, created_at, updated_at)
+  SELECT 'prv_model_endpoint', 0,
+         json_object('name', 'Model endpoint', 'kind', 'openai',
+                     'baseURL', json_extract(value, '$.upstream.baseURL'),
+                     'apiKey', json_extract(value, '$.upstream.apiKey'),
+                     'vertex', NULL, 'prefix', NULL, 'models', json('[]'), 'enabled', json('true')),
+         CAST(strftime('%s', 'now') AS INTEGER) * 1000, CAST(strftime('%s', 'now') AS INTEGER) * 1000
+  FROM settings
+  WHERE key = 'org' AND json_extract(value, '$.upstream.baseURL') IS NOT NULL;
+
+  UPDATE settings SET value = json_remove(value, '$.upstream') WHERE key = 'org';
+  `,
 ]
 
 export function openDb(path: string): Db {
   const db = new DatabaseSync(path)
   db.exec("PRAGMA foreign_keys = ON")
   if (path !== ":memory:") db.exec("PRAGMA journal_mode = WAL")
+  return migrate(db)
+}
+
+export function migrate(db: Db, through = migrations.length): Db {
   db.exec("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)")
   const row = one(VersionRow, db.prepare("SELECT version FROM schema_version").get())
   if (!row) db.prepare("INSERT INTO schema_version (version) VALUES (0)").run()
   const applied = row?.version ?? 0
   for (const [index, sql] of migrations.entries()) {
-    if (index < applied) continue
+    if (index < applied || index >= through) continue
     transaction(db, () => {
       db.exec(sql)
       db.prepare("UPDATE schema_version SET version = ?").run(index + 1)
