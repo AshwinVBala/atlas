@@ -1,18 +1,22 @@
 import { serve } from "@hono/node-server"
 import { parseArgs } from "node:util"
 import { createApp } from "./app.ts"
+import { tickAutomations } from "./automations.ts"
 import { applyRetention } from "./compliance.ts"
 import { openDb, type Db } from "./db.ts"
 import { audit, flushSiem } from "./events.ts"
 import { createMember, findMemberByEmail, issueKey, listMembers } from "./identity.ts"
 import { readSettings } from "./settings.ts"
+import { startCloudWorker } from "./worker.ts"
 
 const USAGE = `seyali-admin: Seyali Admin Console and Seyali Guard
 
   seyali-admin bootstrap --owner you@paraframes.org   create the first owner and print an admin API key
   seyali-admin serve                                   run the console, the admin API, and Seyali Guard
 
-Environment: SEYALI_ADMIN_DB (default ./seyali-admin.db), HOST (default 127.0.0.1), PORT (default 8787)`
+Environment: SEYALI_ADMIN_DB (default ./seyali-admin.db), HOST (default 127.0.0.1), PORT (default 8787)
+Cloud worker (optional): SEYALI_WORKER_BIN (the seyali CLI), SEYALI_WORKER_ROOT (a private, writable folder),
+  SEYALI_WORKER_CONCURRENCY (default 2), SEYALI_WORKER_CONSOLE_URL (default: the console's public address)`
 
 export async function main(argv: string[]) {
   const [command, ...rest] = argv
@@ -49,14 +53,40 @@ async function run(db: Db) {
   const siem = setInterval(() => void flushSiem(db).catch((error: unknown) => console.error("SIEM delivery failed", error)), 30_000)
   const retention = setInterval(() => applyRetention(db), 60 * 60_000)
   applyRetention(db)
+  const scheduler = setInterval(() => {
+    try {
+      tickAutomations(db)
+    } catch (error) {
+      console.error("Automation scheduling failed", error)
+    }
+  }, 15_000)
+  const worker = cloudWorker(db)
   await new Promise<void>((resolve) => {
     const stop = () => {
       clearInterval(siem)
       clearInterval(retention)
-      server.close(() => resolve())
+      clearInterval(scheduler)
+      void (worker?.stop() ?? Promise.resolve()).finally(() => server.close(() => resolve()))
     }
     process.once("SIGINT", stop)
     process.once("SIGTERM", stop)
   })
   return 0
+}
+
+function cloudWorker(db: Db) {
+  const bin = process.env.SEYALI_WORKER_BIN?.trim()
+  const root = process.env.SEYALI_WORKER_ROOT?.trim()
+  if (!bin || !root) return null
+  const concurrency = Number(process.env.SEYALI_WORKER_CONCURRENCY ?? 2)
+  const consoleUrl = process.env.SEYALI_WORKER_CONSOLE_URL?.trim()
+  const worker = startCloudWorker(db, {
+    bin,
+    root,
+    concurrency: Number.isInteger(concurrency) && concurrency > 0 ? concurrency : 2,
+    ...(consoleUrl ? { consoleUrl } : {}),
+    onError: (error) => console.error("Cloud worker", error),
+  })
+  console.log(`Cloud worker ${worker.workerId} runs Automations with ${bin} in ${root}`)
+  return worker
 }

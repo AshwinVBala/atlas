@@ -62,7 +62,7 @@ export function listLegalHolds(db: Db) {
 export function applyRetention(db: Db, at = now()) {
   const settings = readSettings(db)
   const holds = listLegalHolds(db).filter((hold) => hold.released_at === null)
-  if (holds.some((hold) => hold.member_id === null)) return { transcripts: 0, usage: 0, audit: 0, held: true }
+  if (holds.some((hold) => hold.member_id === null)) return { transcripts: 0, usage: 0, audit: 0, automationTexts: 0, held: true }
   const held = holds.flatMap((hold) => (hold.member_id ? [hold.member_id] : []))
   const placeholders = held.map(() => "?").join(", ")
   const notHeld = held.length ? `AND member_id NOT IN (${placeholders})` : ""
@@ -73,6 +73,12 @@ export function applyRetention(db: Db, at = now()) {
       db.prepare(`DELETE FROM usage WHERE ts < ? ${notHeld}`).run(at - settings.retentionDays.usage * DAY, ...held).changes,
     )
     const audit = Number(db.prepare("DELETE FROM audit WHERE ts < ?").run(at - settings.retentionDays.audit * DAY).changes)
-    return { transcripts, usage, audit, held: false }
+    const ownedRuns = `SELECT r.id FROM automation_runs r JOIN automations a ON a.id = r.automation_id WHERE r.finished_at IS NOT NULL ${held.length ? `AND a.owner_member_id NOT IN (${placeholders})` : ""}`
+    const expired = settings.zeroDataRetention ? "" : "AND r.finished_at < ?"
+    const cutoff = settings.zeroDataRetention ? [] : [at - settings.retentionDays.transcripts * DAY]
+    const automationTexts =
+      Number(db.prepare(`DELETE FROM automation_run_events WHERE type != 'usage' AND run_id IN (${ownedRuns} ${expired})`).run(...held, ...cutoff).changes) +
+      Number(db.prepare(`UPDATE automation_runs SET result_summary = NULL WHERE result_summary IS NOT NULL AND id IN (${ownedRuns} ${expired})`).run(...held, ...cutoff).changes)
+    return { transcripts, usage, audit, automationTexts, held: false }
   })
 }

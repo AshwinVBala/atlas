@@ -23,6 +23,7 @@ export const PERMISSIONS = [
   "settings.manage",
   "library.manage",
   "connectors.manage",
+  "automations.read",
   "owners.manage",
 ] as const
 

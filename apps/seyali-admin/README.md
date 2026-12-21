@@ -180,6 +180,51 @@ Keys stay in the console. Engines find the connectors a member may use, and has 
 `/mcp/connections/<id>`, where the console checks access and the domain again and adds the connector's key. The
 desktop engine's rules allow these servers (`openwork-direct-*`).
 
+## Automations and cloud worker
+
+Members create Automations in the desktop app: instructions, a model, and a schedule. Supported schedules are once,
+daily, weekly, and every few hours within a daily window, on chosen weekdays, all in the schedule's own time zone.
+Times that daylight saving skips run when the clock jumps; times that repeat run once. Meeting triggers (`calendar`)
+are accepted but marked as needing attention, since the console does not connect to Google Calendar, and `event`
+schedules run only when started by hand. The console checks every 15 seconds for due Automations and queues one
+run per due time. The model must be one the owner may use; if the owner loses access, the run fails with
+`model_access_lost` and the Automation needs attention until access returns. Suspended members' Automations do not
+run. Owners and admins see every Automation and recent run on the **Automations** page (`automations.read`) and
+can turn one off or cancel a run.
+
+Runs execute in one of two places:
+
+- **Desktop**: on the owner's computer while Seyali Agent is open and signed in. The app exchanges the member's key
+  for a runner credential at `/api/den/v1/automation-runners/token`: an hour-long token signed by the console
+  (HMAC-SHA256 with a secret generated on first use and kept in the database), bound to the console's address,
+  the member, the computer and the member's desktop key. Signing out, signing out everywhere, or suspension ends
+  it. The app polls for work every minute, claims a run, and holds a 60 second lease that its heartbeat renews. A
+  run whose computer goes quiet is retried once after 30 seconds, then fails with `lease_lost`. A run no computer
+  claims within 15 minutes is skipped with `runner_unavailable`.
+- **Cloud**: on the console's own host, when the worker is configured. For each run it issues the owner a personal
+  key that lasts the run's time limit plus 5 minutes, runs `seyali run --standalone --format json --model
+  paraframes/<model> --title <name>` with the instructions on stdin in a new private folder, and revokes the key
+  and deletes the folder afterwards. The engine sees only `PATH`, `HOME`, `TMPDIR`, `XDG_*` (all inside that
+  folder), `PARAFRAMES_MODEL_BASE_URL` (the console's public address plus `/v1`) and `PARAFRAMES_MODEL_API_KEY`,
+  so Guard applies the owner's models, budgets and DLP, and the engine fetches the owner's agent rules. Runs stop at
+  their time limit or when cancelled. The worker needs the `seyali` CLI on the same host:
+
+| Variable | Meaning |
+| --- | --- |
+| `SEYALI_WORKER_BIN` | Path to the `seyali` CLI. With `SEYALI_WORKER_ROOT`, turns the worker on |
+| `SEYALI_WORKER_ROOT` | A folder only the console's user can write to; runs use `<root>/runs/<run id>` |
+| `SEYALI_WORKER_CONCURRENCY` | Runs at once, default 2 |
+| `SEYALI_WORKER_CONSOLE_URL` | Address the engine uses to reach Guard, default the public address in Security |
+
+The desktop app offers cloud Automations only while a worker has checked in within the last 2 minutes. Remote
+sessions, push notifications to the desktop, saved scripts as Automations, and calendar or event triggers are not
+available. Headless cloud runs cannot answer the engine's permission questions, so anything your agent rules set
+to ask is refused there.
+
+Run results and event text follow the owner's retention: under zero data retention they are not stored (token
+counts still are), and the retention run clears them once the transcript period has passed, except for members
+under a legal hold.
+
 ## Compliance
 
 - **Transcripts** are stored per request unless zero data retention applies, and deleted after their retention

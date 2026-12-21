@@ -45,6 +45,7 @@ import { budgetStates, createBudget, deleteBudget, listBudgets } from "./spend.t
 import { adminConnectionJson, ConnectorError, createConnection, deleteConnection, listConnections, setEnabled, setSharedSecret } from "./connectors.ts"
 import { accessJson, addGrant, createPlugin, LibraryError, objectJson, objectsOf, pluginJson, removeGrant, setStatus, updateObject, visiblePlugins } from "./library.ts"
 import { catalog, createProvider, deleteProvider, getProvider, listProviders, ProviderError, providerCatalog, redactProvider, updateProvider } from "./providers.ts"
+import { adminAutomation, adminOverview, AutomationRequestError, cancelRun, getAutomation, getRun, setActive } from "./automations.ts"
 import { SESSION_COOKIE } from "./sso.ts"
 
 type Env = { Bindings: NodeBindings; Variables: { auth: Authenticated; ip: string } }
@@ -80,6 +81,7 @@ export function adminRoutes(db: Db, fetcher: typeof fetch = fetch) {
     if (error instanceof ProviderError) return c.json({ error: error.message }, error.status)
     if (error instanceof LibraryError) return c.json({ error: error.message }, error.status)
     if (error instanceof ConnectorError) return c.json({ error: error.message }, error.status)
+    if (error instanceof AutomationRequestError) return c.json({ error: error.message }, error.status)
     console.error(error)
     return c.json({ error: "Internal error" }, 500)
   })
@@ -473,6 +475,26 @@ export function adminRoutes(db: Db, fetcher: typeof fetch = fetch) {
     return c.json(result)
   })
   app.post("/siem/flush", can("security.manage"), async (c) => c.json(await flushSiem(db)))
+
+  const ownerOrAdmin: MiddlewareHandler<Env> = async (c, next) => {
+    const { member } = c.get("auth")
+    if (member.role !== "owner" && member.role !== "admin") return c.json({ error: "Only owners and admins can stop Automations" }, 403)
+    await next()
+  }
+  app.get("/automations", can("automations.read"), (c) => c.json(adminOverview(db)))
+  app.post("/automations/:id/deactivate", ownerOrAdmin, (c) => {
+    const automation = setActive(db, adminAutomation(db, c.req.param("id")), false)
+    log(c, "automation.deactivated", automation.name, { automationId: automation.id, ownerMemberId: automation.owner_member_id })
+    return c.json({ id: automation.id, state: automation.state })
+  })
+  app.post("/automation-runs/:id/cancel", ownerOrAdmin, (c) => {
+    const run = getRun(db, c.req.param("id"))
+    const automation = run ? getAutomation(db, run.automation_id) : undefined
+    if (!run || !automation) return c.json({ error: "No such run" }, 404)
+    const cancelled = cancelRun(db, run)
+    log(c, "automation.run_cancelled", automation.name, { automationId: automation.id, runId: run.id })
+    return c.json({ id: cancelled.id, status: cancelled.status, cancelRequested: cancelled.cancel_requested === 1 })
+  })
 
   return app
 }

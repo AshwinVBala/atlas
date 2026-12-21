@@ -106,3 +106,42 @@ export function chat(model: string, extra: Record<string, unknown> = {}) {
 
 export type Setup = ReturnType<typeof setup>
 export type { Member }
+
+export const PUBLIC_URL = "https://seyali-admin.internal.paraframes.org"
+
+export function automationSetup() {
+  const t = setup()
+  updateSettings(t.db, { sso: { issuer: "https://accounts.google.com", clientId: "id", clientSecret: "secret", publicUrl: PUBLIC_URL } })
+  const den = async (path: string, token: string, init: { method?: string; body?: unknown } = {}) => {
+    const response = await t.app.request(`/api/den${path}`, {
+      method: init.method ?? (init.body === undefined ? "GET" : "POST"),
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+        "x-openwork-org-id": "org_seyali",
+        "x-openwork-automation-model-attention": "model_attention_v1",
+        "x-openwork-automation-schedule-kinds": "once,daily,weekly,interval,calendar",
+      },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    })
+    const text = await response.text()
+    return { status: response.status, body: text ? JSON.parse(text) : null }
+  }
+  const registration = (runnerId = "runner-dev-laptop-1") => ({
+    runnerId,
+    protocolVersion: 1,
+    supportedExecutionTargets: ["desktop"],
+    capabilities: ["model_attention_v1", "remote_session_v1", "remote_session_control_v1"],
+    appVersion: "0.1.0",
+    platform: "darwin",
+    concurrency: 1,
+  })
+  const desktopBody = (extra: Record<string, unknown> = {}) => ({
+    name: "Morning summary",
+    instructions: "Summarize yesterday's commits in the payments repo",
+    schedule: { kind: "daily", timezone: "Asia/Kolkata", hour: 9, minute: 0 },
+    model: { providerId: "lpr_seyali", modelId: "qwen-coder" },
+    ...extra,
+  })
+  return { ...t, den, registration, desktopBody }
+}

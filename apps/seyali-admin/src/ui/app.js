@@ -99,6 +99,7 @@ const PAGES = [
   { id: "providers", label: "Model providers", permission: "models.manage", render: providers },
   { id: "library", label: "Library", permission: "library.manage", render: libraryPage },
   { id: "connectors", label: "Connectors", permission: "connectors.manage", render: connectorsPage },
+  { id: "automations", label: "Automations", permission: "automations.read", render: automationsPage },
   { id: "keys", label: "My CLI keys", permission: null, render: myKeys },
 ]
 
@@ -658,6 +659,68 @@ async function connectorsPage(main) {
       ...(auth.value === "shared" && key.value ? { apiKey: key.value } : {}),
       access: audience.value ? { orgWide: false, teamIds: [audience.value], memberIds: [] } : { orgWide: true, teamIds: [], memberIds: [] },
     }), "Connector added") }, "Add connector"),
+  )
+}
+
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+const clock = (hour, minute = 0) => `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`
+
+function scheduleSummary(schedule) {
+  const zone = schedule.timezone ? ` (${schedule.timezone})` : ""
+  const days = (list) => (list.length === 7 ? "every day" : list.map((day) => WEEKDAYS[day]).join(", "))
+  if (schedule.kind === "once") return `Once, ${date(schedule.at)}`
+  if (schedule.kind === "daily") return `Daily at ${clock(schedule.hour, schedule.minute)}${zone}`
+  if (schedule.kind === "weekly") return `${days(schedule.daysOfWeek)} at ${clock(schedule.hour, schedule.minute)}${zone}`
+  if (schedule.kind === "interval") return `Every ${schedule.everyHours} h from ${clock(schedule.startHour)} to ${clock(schedule.endHour % 24)}, ${days(schedule.daysOfWeek)}${zone}`
+  if (schedule.kind === "calendar") return "Around meetings (not available)"
+  return "Only when started"
+}
+
+const RUN_CHIP = { succeeded: "chip ok", failed: "chip bad", skipped: "chip warn" }
+const STATE_CHIP = { active: "chip ok", needs_attention: "chip warn" }
+const STATE_LABEL = { active: "on", inactive: "off", needs_attention: "needs attention", archived: "archived" }
+
+async function automationsPage(main) {
+  const { automations, runs, cloudWorker } = await api("GET", "/automations")
+  const manage = state.me.role === "owner" || state.me.role === "admin"
+  const who = (owner) => owner.name || owner.email
+  add(main,
+    el("p", { class: "muted" }, "People create Automations in Seyali Agent. Desktop Automations run on the owner's computer while Seyali Agent is open and signed in. Cloud Automations run on this console's worker with the owner's own access."),
+    el("div", { class: "row" }, "Cloud worker:", cloudWorker.available ? el("span", { class: "chip ok" }, "running") : el("span", { class: "chip" }, "not running"), cloudWorker.lastSeenAt ? el("span", { class: "muted" }, `last seen ${date(cloudWorker.lastSeenAt)}`) : null),
+    automations.length
+      ? el("table", {},
+          el("tr", {}, ["Automation", "Owner", "Schedule", "Runs on", "State", "Next run", "Last run", ""].map((h) => el("th", {}, h))),
+          automations.map((a) => el("tr", {},
+            el("td", {}, a.name, el("div", { class: "muted" }, a.model.modelId)),
+            el("td", {}, who(a.owner)),
+            el("td", {}, scheduleSummary(a.schedule)),
+            el("td", {}, a.executionTarget === "cloud" ? "cloud" : "desktop"),
+            el("td", {}, el("span", { class: STATE_CHIP[a.state] ?? "chip" }, STATE_LABEL[a.state] ?? a.state), a.attention ? el("div", { class: "muted" }, a.attention.message) : null),
+            el("td", {}, date(a.nextDueAt)),
+            el("td", {}, a.latestRun ? el("span", { class: RUN_CHIP[a.latestRun.status] ?? "chip" }, a.latestRun.status) : el("span", { class: "muted" }, "never"), a.latestRun?.error ? el("div", { class: "muted" }, a.latestRun.error.message) : null),
+            el("td", {}, manage && (a.state === "active" || a.state === "needs_attention")
+              ? el("button", { class: "danger", onclick: () => confirm(`Turn off ${a.name} for ${who(a.owner)}?`) && act(() => api("POST", `/automations/${a.id}/deactivate`), "Automation turned off") }, "Turn off")
+              : null),
+          )),
+        )
+      : el("p", { class: "muted" }, "No Automations yet."),
+    el("h2", {}, "Recent runs"),
+    runs.length
+      ? el("table", {},
+          el("tr", {}, ["Started", "Automation", "Owner", "Runs on", "Status", "Problem", ""].map((h) => el("th", {}, h))),
+          runs.map((r) => el("tr", {},
+            el("td", {}, date(r.startedAt ?? r.createdAt)),
+            el("td", {}, r.automationName, r.oneOff ? el("div", { class: "muted" }, "one-off") : null),
+            el("td", {}, who(r.owner)),
+            el("td", {}, r.executionTarget),
+            el("td", {}, el("span", { class: RUN_CHIP[r.status] ?? "chip" }, r.status), r.attemptCount > 1 ? el("div", { class: "muted" }, `attempt ${r.attemptCount}`) : null),
+            el("td", { class: "muted" }, r.error ? r.error.message : ""),
+            el("td", {}, manage && ["queued", "claimed", "running"].includes(r.status)
+              ? el("button", { onclick: () => act(() => api("POST", `/automation-runs/${r.id}/cancel`), "Cancel requested") }, "Cancel")
+              : null),
+          )),
+        )
+      : el("p", { class: "muted" }, "No runs yet."),
   )
 }
 

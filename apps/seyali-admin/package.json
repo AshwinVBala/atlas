@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@hono/node-server": "2.1.6",
+    "@openwork/types": "workspace:*",
     "hono": "4.13.16",
     "zod": "^4.6.6"
   },

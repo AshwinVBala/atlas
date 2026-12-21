@@ -7,8 +7,11 @@ import type { Db } from "./db.ts"
 import { canManageConnectors, canUse, clearMemberSecret, connectionJson, ConnectorError, createConnection, listConnections, setMemberSecret, setSharedSecret } from "./connectors.ts"
 import { memberEnginePolicy } from "./engine-policy.ts"
 import { audit } from "./events.ts"
+import { AutomationRequestError, canShareOrgWide, cloudWorkerAvailable } from "./automations.ts"
+import { registerAutomationRoutes, registerAutomationRunnerRoutes } from "./automation-api.ts"
+import { DEN_API_PATH, ORG_ID, PROVIDER_ID, publicUrl, type DenEnv } from "./den.ts"
 import { clientIp, type NodeBindings } from "./http.ts"
-import { authenticate, issueKey, listGroups, listMembers, memberGroupIds, permissionsOf, revokeKey, type Authenticated, type Member } from "./identity.ts"
+import { authenticate, issueKey, listGroups, listMembers, memberGroupIds, permissionsOf, revokeKey, type Member } from "./identity.ts"
 import {
   accessJson,
   addGrant,
@@ -34,16 +37,9 @@ import { SESSION_COOKIE } from "./sso.ts"
 
 const GRANT_LIFETIME_MS = 5 * 60_000
 const DAY = 86_400_000
-const ORG_ID = "org_seyali"
-const PROVIDER_ID = "lpr_seyali"
-const DEN_API_PATH = "/api/den"
 
 const GrantRow = z.object({ member_id: z.string(), created_at: z.number(), expires_at: z.number(), used_at: z.number().nullable() })
 const UpdatedRow = z.object({ at: z.number().nullable() })
-
-function publicUrl(settings: Settings) {
-  return settings.sso.publicUrl?.replace(/\/+$/, "") ?? null
-}
 
 function orgSlug(settings: Settings) {
   return settings.orgName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "seyali"
@@ -108,14 +104,13 @@ export function desktopWebRoutes(db: Db) {
   return app
 }
 
-type DenEnv = { Bindings: NodeBindings; Variables: { auth: Authenticated } }
-
 export function denCompatibleRoutes(db: Db, fetcher: typeof fetch = fetch) {
   const app = new Hono<DenEnv>()
 
   app.onError((failure, c) => {
     if (failure instanceof LibraryError) return c.json({ error: "library_error", message: failure.message }, failure.status)
     if (failure instanceof ConnectorError) return c.json({ error: "connector_error", message: failure.message }, failure.status)
+    if (failure instanceof AutomationRequestError) return c.json({ error: failure.code, message: failure.message }, failure.status)
     if (failure instanceof z.ZodError) return c.json({ error: "invalid_request", message: failure.issues.map((issue) => issue.message).join("; ") }, 400)
     throw failure
   })
@@ -139,6 +134,8 @@ export function denCompatibleRoutes(db: Db, fetcher: typeof fetch = fetch) {
     audit(db, { actor: auth.member.email, action: "desktop.signed_in", target: auth.member.email, ip: clientIp(c, settings.trustedProxyHops) })
     return c.json({ token: secret, user: user(auth.member), organization: organization(settings), connectEnabled: true })
   })
+
+  registerAutomationRunnerRoutes(app, db)
 
   app.use("*", async (c, next) => {
     const header = c.req.header("authorization")
@@ -303,6 +300,8 @@ export function denCompatibleRoutes(db: Db, fetcher: typeof fetch = fetch) {
     return c.body(null, 204)
   })
 
+  registerAutomationRoutes(app, db)
+
   app.post("/api/auth/sign-out", (c) => {
     const { key, member } = c.get("auth")
     revokeKey(db, key.id)
@@ -334,6 +333,9 @@ function desktopConfig(db: Db, member: Member) {
     },
     ...(policy.defaultModel ? { defaultModel: { providerID: PROVIDER_ID, modelID: policy.defaultModel, source: "organization" } } : {}),
     connectEnabled: true,
+    automationsEnabled: true,
+    desktopAutomationsEnabled: true,
+    cloudAutomationsEnabled: cloudWorkerAvailable(db),
   }
 }
 
@@ -365,7 +367,11 @@ function orgDirectory(db: Db, member: Member) {
     organization: { ...organization(settings), ...(owner ? { owner: { memberId: owner.id, name: owner.name || owner.email } } : {}) },
     currentMember: {
       id: member.id,
-      permissions: [...permissionsOf(db, member), ...(canManageConnectors(db, member) ? ["connections.manage", "connections.view"] : [])],
+      permissions: [
+        ...permissionsOf(db, member),
+        ...(canManageConnectors(db, member) ? ["connections.manage", "connections.view"] : []),
+        ...(canShareOrgWide(member) ? ["sharing.share_org_wide"] : []),
+      ],
     },
     members: listMembers(db)
       .filter((person) => person.status === "active")

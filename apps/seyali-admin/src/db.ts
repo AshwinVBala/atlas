@@ -263,6 +263,99 @@ const migrations: readonly string[] = [
     PRIMARY KEY (connection_id, member_id)
   );
   `,
+  `
+  CREATE TABLE automations (
+    id TEXT PRIMARY KEY,
+    owner_member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    origin TEXT NOT NULL DEFAULT 'automation' CHECK (origin IN ('automation', 'one_off')),
+    state TEXT NOT NULL CHECK (state IN ('active', 'inactive', 'needs_attention', 'archived')),
+    current_revision_id TEXT NOT NULL,
+    next_due_at INTEGER,
+    latest_run_at INTEGER,
+    latest_successful_run_id TEXT,
+    attention TEXT,
+    sharing TEXT NOT NULL DEFAULT '{"orgWide":false,"memberIds":[],"teamIds":[]}',
+    shared_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    archived_at INTEGER
+  );
+  CREATE INDEX automations_owner ON automations (owner_member_id, created_at);
+  CREATE INDEX automations_due ON automations (state, next_due_at);
+
+  CREATE TABLE automation_revisions (
+    id TEXT PRIMARY KEY,
+    automation_id TEXT NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL,
+    instructions TEXT NOT NULL,
+    schedule TEXT NOT NULL,
+    provider_id TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    model_variant TEXT,
+    execution_target TEXT NOT NULL CHECK (execution_target IN ('desktop', 'cloud')),
+    workspace_id TEXT,
+    maximum_runtime_ms INTEGER NOT NULL,
+    digest TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE (automation_id, version)
+  );
+
+  CREATE TABLE automation_runs (
+    id TEXT PRIMARY KEY,
+    automation_id TEXT NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
+    revision_id TEXT NOT NULL REFERENCES automation_revisions(id) ON DELETE CASCADE,
+    trigger TEXT NOT NULL CHECK (trigger IN ('scheduled', 'recovery', 'manual')),
+    scheduled_for INTEGER,
+    idempotency_key TEXT NOT NULL UNIQUE,
+    status TEXT NOT NULL CHECK (status IN ('queued', 'claimed', 'running', 'succeeded', 'failed', 'cancelled', 'skipped')),
+    execution_target TEXT NOT NULL CHECK (execution_target IN ('desktop', 'cloud')),
+    provider_id TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    model_variant TEXT,
+    available_at INTEGER NOT NULL,
+    lease_owner TEXT,
+    lease_expires_at INTEGER,
+    heartbeat_at INTEGER,
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    cancel_requested INTEGER NOT NULL DEFAULT 0,
+    started_at INTEGER,
+    finished_at INTEGER,
+    error TEXT,
+    result_summary TEXT,
+    session_id TEXT,
+    workspace_id TEXT,
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    cost_micros INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX automation_runs_status ON automation_runs (status, execution_target, available_at);
+  CREATE INDEX automation_runs_automation ON automation_runs (automation_id, created_at);
+
+  CREATE TABLE automation_run_events (
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES automation_runs(id) ON DELETE CASCADE,
+    attempt INTEGER NOT NULL,
+    sequence INTEGER NOT NULL,
+    type TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE (run_id, attempt, sequence)
+  );
+
+  CREATE TABLE automation_runners (
+    id TEXT PRIMARY KEY,
+    member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    platform TEXT NOT NULL,
+    app_version TEXT NOT NULL,
+    capabilities TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL
+  );
+  CREATE INDEX automation_runners_member ON automation_runners (member_id, last_seen_at);
+  `,
 ]
 
 export function openDb(path: string): Db {
