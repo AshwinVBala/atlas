@@ -5,10 +5,11 @@ import { newId, now } from "./ids.ts"
 import type { Member } from "./identity.ts"
 import { effectiveRetention } from "./policy.ts"
 import { readSettings } from "./settings.ts"
+import { many, parseJson } from "./json.ts"
+import { LegalHoldRow, TranscriptRow } from "./rows.ts"
 
 const DAY = 86_400_000
 
-/** Stores a prompt and its reply unless zero data retention applies to the member. Returns whether it was stored. */
 export function storeTranscript(db: Db, input: { usageId: string; member: Member; model: string; request: unknown; response: string }) {
   const retention = effectiveRetention(db, input.member)
   if (retention.zeroDataRetention) return false
@@ -21,7 +22,7 @@ export function storeTranscript(db: Db, input: { usageId: string; member: Member
   return true
 }
 
-export interface TranscriptRow {
+export interface Transcript {
   id: string
   usage_id: string
   ts: number
@@ -31,21 +32,17 @@ export interface TranscriptRow {
   response: string
 }
 
-/** Transcripts for eDiscovery and compliance review, oldest first, paged by `after` (the last ID's timestamp). */
 export function listTranscripts(db: Db, options: { memberId?: string; since?: number; until?: number; limit?: number }) {
-  const rows = db
-    .prepare(
-      `SELECT id, usage_id, ts, member_id, model, request, response FROM transcripts
-       WHERE ts >= ? AND ts < ? AND (? IS NULL OR member_id = ?) ORDER BY ts, id LIMIT ?`,
-    )
-    .all(
-      options.since ?? 0,
-      options.until ?? Number.MAX_SAFE_INTEGER,
-      options.memberId ?? null,
-      options.memberId ?? null,
-      Math.min(options.limit ?? 200, 2_000),
-    ) as (Omit<TranscriptRow, "request"> & { request: string })[]
-  return rows.map((row): TranscriptRow => ({ ...row, request: JSON.parse(row.request) as unknown }))
+  const rows = many(
+    TranscriptRow,
+    db
+      .prepare(
+        `SELECT id, usage_id, ts, member_id, model, request, response FROM transcripts
+         WHERE ts >= ? AND ts < ? AND (? IS NULL OR member_id = ?) ORDER BY ts, id LIMIT ?`,
+      )
+      .all(options.since ?? 0, options.until ?? Number.MAX_SAFE_INTEGER, options.memberId ?? null, options.memberId ?? null, Math.min(options.limit ?? 200, 2_000)),
+  )
+  return rows.map((row): Transcript => ({ ...row, request: parseJson(row.request) }))
 }
 
 export function placeLegalHold(db: Db, input: { memberId: string | null; reason: string }) {
@@ -59,25 +56,14 @@ export function releaseLegalHold(db: Db, id: string) {
 }
 
 export function listLegalHolds(db: Db) {
-  return db.prepare("SELECT * FROM legal_holds ORDER BY created_at DESC").all() as {
-    id: string
-    member_id: string | null
-    reason: string
-    created_at: number
-    released_at: number | null
-  }[]
+  return many(LegalHoldRow, db.prepare("SELECT * FROM legal_holds ORDER BY created_at DESC").all())
 }
 
-/**
- * Deletes what the retention schedule says is due: transcripts past their deletion date (unless a legal hold
- * covers the member or everyone), and usage and audit records older than their retention. Also drops stored
- * transcripts of members now under zero data retention.
- */
 export function applyRetention(db: Db, at = now()) {
   const settings = readSettings(db)
   const holds = listLegalHolds(db).filter((hold) => hold.released_at === null)
   if (holds.some((hold) => hold.member_id === null)) return { transcripts: 0, usage: 0, audit: 0, held: true }
-  const held = holds.map((hold) => hold.member_id as string)
+  const held = holds.flatMap((hold) => (hold.member_id ? [hold.member_id] : []))
   const placeholders = held.map(() => "?").join(", ")
   const notHeld = held.length ? `AND member_id NOT IN (${placeholders})` : ""
   return transaction(db, () => {

@@ -1,5 +1,7 @@
 import { z } from "zod"
 import type { Db } from "./db.ts"
+import { many } from "./json.ts"
+import { CountRow } from "./rows.ts"
 import { newId, now } from "./ids.ts"
 import type { Member } from "./identity.ts"
 
@@ -14,21 +16,32 @@ const KEY: Record<GroupBy, string> = {
   client: "u.client",
 }
 
-export interface UsageRow {
-  key: string
-  requests: number
-  members: number
-  inputTokens: number
-  outputTokens: number
-  costUsd: number
-  blocked: number
-}
+const UsageRow = z.object({
+  key: z.string(),
+  requests: z.number(),
+  members: z.number(),
+  inputTokens: z.number(),
+  outputTokens: z.number(),
+  costUsd: z.number(),
+  blocked: z.number(),
+})
+export type UsageRow = z.infer<typeof UsageRow>
+const AdoptionRow = z.object({ day: z.string(), activeMembers: z.number() })
+const CodingRow = z.object({
+  member: z.string(),
+  linesAdded: z.number(),
+  linesRemoved: z.number(),
+  linesAccepted: z.number(),
+  commits: z.number(),
+  costUsd: z.number(),
+  costPerCommit: z.number().nullable(),
+  costPerAcceptedLine: z.number().nullable(),
+})
 
-/** Requests, people, tokens, and spend over a period, grouped by day, member, group, model, or client. */
 export function usageReport(db: Db, options: { since: number; until: number; groupBy: GroupBy }) {
   const joinGroups =
     options.groupBy === "group" ? "LEFT JOIN usage_groups ug ON ug.usage_id = u.id LEFT JOIN groups g ON g.id = ug.group_id" : ""
-  return db
+  const rows = db
     .prepare(
       `SELECT ${KEY[options.groupBy]} AS key, count(*) AS requests, count(DISTINCT u.member_id) AS members,
               sum(u.input_tokens) AS inputTokens, sum(u.output_tokens) AS outputTokens, round(sum(u.cost_usd), 6) AS costUsd,
@@ -36,18 +49,18 @@ export function usageReport(db: Db, options: { since: number; until: number; gro
        FROM usage u LEFT JOIN members m ON m.id = u.member_id ${joinGroups}
        WHERE u.ts >= ? AND u.ts < ? GROUP BY key ORDER BY key`,
     )
-    .all(options.since, options.until) as unknown as UsageRow[]
+    .all(options.since, options.until)
+  return many(UsageRow, rows)
 }
 
-/** Adoption: members with any request per day, against all active members. */
 export function adoption(db: Db, options: { since: number; until: number }) {
-  const total = (db.prepare("SELECT count(*) AS n FROM members WHERE status = 'active'").get() as { n: number }).n
-  const days = db
+  const total = CountRow.parse(db.prepare("SELECT count(*) AS n FROM members WHERE status = 'active'").get()).n
+  const days = many(AdoptionRow, db
     .prepare(
       `SELECT strftime('%Y-%m-%d', ts / 1000, 'unixepoch') AS day, count(DISTINCT member_id) AS activeMembers
        FROM usage WHERE ts >= ? AND ts < ? GROUP BY day ORDER BY day`,
     )
-    .all(options.since, options.until) as { day: string; activeMembers: number }[]
+    .all(options.since, options.until))
   return { activeSeats: total, days }
 }
 
@@ -59,7 +72,6 @@ export const CodingEventSchema = z.object({
   commits: z.number().int().min(0).max(10_000).default(0),
 })
 
-/** Coding activity reported by the Atlas CLI for the signed-in member. */
 export function recordCodingEvent(db: Db, member: Member, input: unknown) {
   const event = CodingEventSchema.parse(input)
   db.prepare(
@@ -67,9 +79,8 @@ export function recordCodingEvent(db: Db, member: Member, input: unknown) {
   ).run(newId("cev"), now(), member.id, event.sessionId, event.linesAdded, event.linesRemoved, event.linesAccepted, event.commits)
 }
 
-/** Lines accepted, commits, and cost per commit and per accepted line, per member. */
 export function codingReport(db: Db, options: { since: number; until: number }) {
-  return db
+  const rows = db
     .prepare(
       `SELECT m.email AS member,
               coalesce(c.lines_added, 0) AS linesAdded, coalesce(c.lines_removed, 0) AS linesRemoved,
@@ -84,17 +95,21 @@ export function codingReport(db: Db, options: { since: number; until: number }) 
        LEFT JOIN (SELECT member_id, sum(cost_usd) AS cost FROM usage WHERE ts >= ? AND ts < ? GROUP BY member_id) s ON s.member_id = m.id
        WHERE c.member_id IS NOT NULL OR s.member_id IS NOT NULL ORDER BY m.email`,
     )
-    .all(options.since, options.until, options.since, options.until) as unknown as Record<string, number | string | null>[]
+    .all(options.since, options.until, options.since, options.until)
+  return many(CodingRow, rows)
 }
 
-export function toCsv(rows: readonly Record<string, unknown>[]) {
-  if (!rows.length) return ""
-  const columns = Object.keys(rows[0] as Record<string, unknown>)
+export function toCsv(rows: readonly object[]) {
+  const first = rows[0]
+  if (!first) return ""
+  const columns = Object.keys(first)
   const cell = (value: unknown) => {
     let text = value === null || value === undefined ? "" : typeof value === "object" ? JSON.stringify(value) : String(value)
-    // A text cell starting like a formula opens as one in spreadsheet apps; the apostrophe keeps it text.
     if (typeof value !== "number" && /^[=+\-@\t\r]/.test(text)) text = `'${text}`
     return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
   }
-  return [columns.join(","), ...rows.map((row) => columns.map((column) => cell(row[column])).join(","))].join("\n") + "\n"
+  return [columns.join(","), ...rows.map((row) => {
+      const values = new Map(Object.entries(row))
+      return columns.map((column) => cell(values.get(column))).join(",")
+    })].join("\n") + "\n"
 }

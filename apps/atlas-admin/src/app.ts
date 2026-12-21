@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises"
 import { Hono } from "hono"
 import { adminRoutes } from "./admin-api.ts"
 import type { Db } from "./db.ts"
@@ -6,14 +7,6 @@ import { memberRoutes } from "./member-api.ts"
 import { scimRoutes } from "./scim.ts"
 import { SsoError, ssoRoutes } from "./sso.ts"
 
-/**
- * One service:
- * - `/v1/*`: Atlas Guard, the model endpoint Atlas clients use.
- * - `/atlas/v1/*`: policy and activity for Atlas clients, with the member's key.
- * - `/api/v1/*`: the admin API, with an admin key or a console session.
- * - `/auth/*`: console sign-in with OpenID Connect.
- * - `/scim/v2/*`: provisioning from the identity provider.
- */
 export function createApp(db: Db, options: GuardOptions = {}) {
   const app = new Hono()
   app.onError((error, c) => {
@@ -22,6 +15,21 @@ export function createApp(db: Db, options: GuardOptions = {}) {
     return c.text("Internal error", 500)
   })
   app.get("/healthz", (c) => c.json({ ok: true }))
+
+  app.use("*", async (c, next) => {
+    await next()
+    c.header("x-content-type-options", "nosniff")
+    c.header("referrer-policy", "same-origin")
+    c.header("x-frame-options", "DENY")
+    if (c.res.headers.get("content-type")?.startsWith("text/html"))
+      c.header("content-security-policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+  })
+  app.get("/", async (c) => c.html(await readFile(UI.index, "utf8")))
+  app.get("/ui/:file", async (c) => {
+    const file = UI_FILES[c.req.param("file")]
+    if (!file) return c.notFound()
+    return c.body(await readFile(file.path, "utf8"), 200, { "content-type": file.type, "cache-control": "no-cache" })
+  })
   app.route("/v1", guardRoutes(db, options))
   app.route("/atlas/v1", memberRoutes(db))
   app.route("/api/v1", adminRoutes(db))
@@ -29,3 +37,10 @@ export function createApp(db: Db, options: GuardOptions = {}) {
   app.route("/scim/v2", scimRoutes(db))
   return app
 }
+
+const UI = { index: new URL("./ui/index.html", import.meta.url) }
+const UI_FILES: Record<string, { path: URL; type: string }> = {
+  "app.js": { path: new URL("./ui/app.js", import.meta.url), type: "text/javascript; charset=utf-8" },
+  "app.css": { path: new URL("./ui/app.css", import.meta.url), type: "text/css; charset=utf-8" },
+}
+

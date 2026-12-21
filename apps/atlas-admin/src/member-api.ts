@@ -8,7 +8,6 @@ import { ipAllowed, readSettings } from "./settings.ts"
 
 type Env = { Bindings: NodeBindings; Variables: { auth: Authenticated } }
 
-/** Endpoints the Atlas CLI and desktop engine call with the member's own key. */
 export function memberRoutes(db: Db) {
   const app = new Hono<Env>()
   app.use("*", async (c, next) => {

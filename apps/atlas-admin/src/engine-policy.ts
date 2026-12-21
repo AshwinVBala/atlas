@@ -3,18 +3,12 @@ import type { Member } from "./identity.ts"
 import { effectiveAgentPolicy, effectiveModelAccess, type AgentPolicy, type Effect } from "./policy.ts"
 import { readSettings } from "./settings.ts"
 
-/** A statement in the Atlas engine's policy language (`vendor/opencode/packages/schema/src/config/policy.ts`). */
 export interface Statement {
   action: "tool.use" | "experimental.tool.auto" | "mcp.use"
   resource: string
   effect: "allow" | "deny"
 }
 
-/**
- * Turns one member's agent policy into engine statements. Within a document the last matching statement wins, so
- * defaults come first and specific rules after them. `deny` blocks; `ask` is expressed as an
- * `experimental.tool.auto` deny, which makes the agent ask every time and never remember the answer.
- */
 export function engineStatements(policy: AgentPolicy): Statement[] {
   const statements: Statement[] = []
   const add = (resource: string, effect: Effect) => {
@@ -49,7 +43,6 @@ export function engineStatements(policy: AgentPolicy): Statement[] {
   return statements
 }
 
-/** What `GET /atlas/v1/policy` returns to the Atlas CLI and desktop engine for the signed-in member. */
 export function memberEnginePolicy(db: Db, member: Member) {
   const settings = readSettings(db)
   const agent = effectiveAgentPolicy(db, member)

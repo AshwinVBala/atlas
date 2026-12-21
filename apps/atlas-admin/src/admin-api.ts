@@ -48,7 +48,6 @@ type Env = { Bindings: NodeBindings; Variables: { auth: Authenticated; ip: strin
 
 const DAY = 86_400_000
 
-/** Which permission each settings section needs, so a security admin cannot change retention, and so on. */
 const SETTINGS_PERMISSION: Record<string, Permission> = {
   orgName: "settings.manage",
   sso: "security.manage",
@@ -87,7 +86,6 @@ export function adminRoutes(db: Db) {
     const header = c.req.header("authorization")
     const bearer = header?.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : c.req.header("x-api-key")?.trim()
     const cookie = bearer ? undefined : getCookie(c, SESSION_COOKIE)
-    // A browser session may only change things from the console itself: other sites cannot send this header.
     if (cookie && c.req.method !== "GET" && c.req.header("x-atlas-csrf") !== "1") return c.json({ error: "Missing x-atlas-csrf header" }, 403)
     const secret = bearer ?? cookie
     const auth = secret ? authenticate(db, secret, bearer ? ["admin", "session"] : ["session"]) : undefined
@@ -111,7 +109,6 @@ export function adminRoutes(db: Db) {
 
   app.get("/permissions", (c) => c.json({ permissions: PERMISSIONS }))
 
-  // Self-service: a member's own keys for the Atlas CLI.
   app.get("/me/keys", (c) => c.json({ keys: listKeys(db, c.get("auth").member.id).filter((key) => key.kind === "personal") }))
   app.post("/me/keys", async (c) => {
     const { member } = c.get("auth")
@@ -130,7 +127,6 @@ export function adminRoutes(db: Db) {
     return c.body(null, 204)
   })
 
-  // Settings
   app.get("/settings", can("members.read"), (c) => c.json(redactSettings(readSettings(db))))
   app.patch("/settings", async (c) => {
     const patch = z.record(z.string(), z.unknown()).parse(await c.req.json())
@@ -142,7 +138,6 @@ export function adminRoutes(db: Db) {
     return c.json(redactSettings(next))
   })
 
-  // Members
   app.get("/members", can("members.read"), (c) =>
     c.json({ members: listMembers(db).map((member) => ({ ...member, groups: memberGroupIds(db, member.id) })) }),
   )
@@ -200,7 +195,6 @@ export function adminRoutes(db: Db) {
     })
   })
 
-  // Admin API keys act with the issuing member's permissions.
   app.get("/admin-keys", can("settings.manage"), (c) => c.json({ keys: listKeys(db).filter((key) => key.kind === "admin") }))
   app.post("/admin-keys", can("settings.manage"), async (c) => {
     const input = z.object({ name: z.string().min(1).max(80), days: z.number().int().min(1).max(365).default(90) }).parse(await c.req.json())
@@ -209,7 +203,6 @@ export function adminRoutes(db: Db) {
     return c.json({ key: record, secret }, 201)
   })
 
-  // SCIM tokens let the identity provider manage people and groups. They act as the admin who issued them.
   app.get("/scim-tokens", can("security.manage"), (c) => c.json({ keys: listKeys(db).filter((key) => key.kind === "scim") }))
   app.post("/scim-tokens", can("security.manage"), async (c) => {
     const input = z.object({ name: z.string().min(1).max(80).default("Identity provider") }).parse(await c.req.json().catch(() => ({})))
@@ -218,7 +211,6 @@ export function adminRoutes(db: Db) {
     return c.json({ key: record, secret }, 201)
   })
 
-  // Groups
   app.get("/groups", can("members.read"), (c) =>
     c.json({ groups: listGroups(db).map((group) => ({ ...group, members: groupMemberIds(db, group.id) })) }),
   )
@@ -247,7 +239,6 @@ export function adminRoutes(db: Db) {
     return c.json({ members: groupMemberIds(db, c.req.param("id")) })
   })
 
-  // Custom roles
   app.get("/roles", can("members.read"), (c) => c.json({ roles: listRoles(db), assignments: roleAssignments(db) }))
   app.post("/roles", can("roles.manage"), async (c) => {
     const input = z.object({ name: z.string().min(1).max(80), permissions: z.array(z.string()) }).parse(await c.req.json())
@@ -279,7 +270,6 @@ export function adminRoutes(db: Db) {
     return c.body(null, 204)
   })
 
-  // Policies: agent (tools, files, browser, MCP), models (entitlements, defaults, effort), retention (ZDR, days)
   const Kind = z.enum(["agent", "models", "retention"])
   const policyPermission = (kind: z.infer<typeof Kind>): Permission =>
     kind === "agent" ? "policies.manage" : kind === "models" ? "models.manage" : "retention.manage"
@@ -321,7 +311,6 @@ export function adminRoutes(db: Db) {
     return c.body(null, 204)
   })
 
-  // Spend
   app.get("/budgets", can("spend.manage"), (c) => c.json({ budgets: listBudgets(db) }))
   app.post("/budgets", can("spend.manage"), async (c) => {
     const id = createBudget(db, await c.req.json())
@@ -334,9 +323,7 @@ export function adminRoutes(db: Db) {
     return c.body(null, 204)
   })
 
-  // Analytics
   const range = (c: Context<Env>) => {
-    // `until` is exclusive; by default it includes everything recorded up to this moment.
     const until = Number(c.req.query("until") ?? Date.now() + 1)
     const since = Number(c.req.query("since") ?? until - 30 * DAY)
     if (!Number.isFinite(since) || !Number.isFinite(until) || since >= until) throw new RequestError(400, "since must be before until (epoch milliseconds)")
@@ -349,14 +336,12 @@ export function adminRoutes(db: Db) {
   app.get("/analytics/adoption", can("analytics.read"), (c) => c.json(adoption(db, range(c))))
   app.get("/analytics/coding", can("analytics.read"), (c) => respond(c, codingReport(db, range(c))))
 
-  // Audit
   app.get("/audit", can("audit.read"), (c) => {
     const { since, until } = range(c)
     const rows = listAudit(db, { since, until, after: Number(c.req.query("after") ?? 0), limit: Number(c.req.query("limit") ?? 500) })
     return respond(c, rows)
   })
 
-  // Compliance
   app.get("/compliance/transcripts", can("compliance.read"), (c) => {
     const { since, until } = range(c)
     const rows = listTranscripts(db, { since, until, memberId: c.req.query("member") || undefined, limit: Number(c.req.query("limit") ?? 200) })
@@ -406,10 +391,9 @@ function mustMember(db: Db, id: string) {
   return member
 }
 
-/** JSON by default; `format=csv` or `format=ndjson` for exports. */
 function respond(c: Context<Env>, rows: readonly object[]) {
   const format = c.req.query("format") ?? "json"
-  if (format === "csv") return c.body(toCsv(rows as Record<string, unknown>[]), 200, { "content-type": "text/csv; charset=utf-8" })
+  if (format === "csv") return c.body(toCsv(rows), 200, { "content-type": "text/csv; charset=utf-8" })
   if (format === "ndjson")
     return c.body(rows.map((row) => JSON.stringify(row)).join("\n") + (rows.length ? "\n" : ""), 200, { "content-type": "application/x-ndjson" })
   return c.json({ data: rows })

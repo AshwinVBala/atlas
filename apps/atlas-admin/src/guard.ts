@@ -9,21 +9,17 @@ import { effectiveModelAccess, resolveEffort } from "./policy.ts"
 import { budgetStates, recordUsage, type UsageRecord } from "./spend.ts"
 import { storeTranscript } from "./compliance.ts"
 import { ipAllowed, readSettings, type Settings } from "./settings.ts"
+import { isRecord, one, parseJson, record, records, text, type Json } from "./json.ts"
+import { NameRow } from "./rows.ts"
 import { clientIp, type NodeBindings } from "./http.ts"
 
 const MAX_BODY_BYTES = 32 * 1024 * 1024
 
-type Json = Record<string, unknown>
 
 export interface GuardOptions {
   fetcher?: typeof fetch
 }
 
-/**
- * Atlas Guard: the OpenAI-compatible endpoint every Atlas client calls (`PARAFRAMES_MODEL_BASE_URL`). It
- * authenticates the member's own key, applies network, model, effort, budget, and data protection policy, then
- * forwards to the upstream (the Den AI Gateway or a self-hosted server) and records usage and the transcript.
- */
 export function guardRoutes(db: Db, options: GuardOptions = {}) {
   const fetcher = options.fetcher ?? fetch
   const app = new Hono<GuardEnv>()
@@ -36,7 +32,7 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
     const ip = clientIp(c, settings.trustedProxyHops)
     if (!ipAllowed(ip, settings.ipAllowlist)) {
       audit(db, { actor: auth.member.email, action: "guard.network_blocked", detail: { ip }, ip })
-      record(db, auth, "", c, 403, "blocked_network")
+      recordRefusal(db, auth, "", c, 403, "blocked_network")
       return error(c, 403, "network_blocked", `Requests from ${ip} are not allowed by your organization`)
     }
     if (!settings.upstream.baseURL) return error(c, 503, "not_configured", "No model endpoint is configured in the Atlas Admin Console")
@@ -50,9 +46,9 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
     const settings = c.get("settings")
     const upstream = await fetcher(`${base(settings)}/models`, { headers: upstreamHeaders(settings) })
     if (!upstream.ok) return passError(upstream)
-    const body = (await upstream.json()) as { data?: Json[] }
+    const listed = record(await upstream.json())
     const access = effectiveModelAccess(db, auth.member)
-    const data = (body.data ?? []).filter((model) => access.allowed(String(model.id)).ok)
+    const data = records(listed.data).filter((model) => access.allowed(String(model.id)).ok)
     return c.json({ object: "list", data })
   })
 
@@ -63,20 +59,23 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
     if (length > MAX_BODY_BYTES) return error(c, 413, "too_large", "The request is too large")
     let body: Json
     try {
-      body = (await c.req.json()) as Json
+      const parsed: unknown = await c.req.json()
+      if (!isRecord(parsed)) return error(c, 400, "invalid_json", "The request body must be a JSON object")
+      body = parsed
     } catch {
       return error(c, 400, "invalid_json", "The request body is not JSON")
     }
 
     const access = effectiveModelAccess(db, auth.member)
-    if (typeof body.model !== "string" || body.model === "" || body.model === "default") {
+    let model = text(body.model) ?? ""
+    if (model === "" || model === "default") {
       if (!access.defaultModel) return error(c, 400, "no_model", "Name a model; your organization has no default model")
-      body.model = access.defaultModel
+      model = access.defaultModel
     }
-    const model = body.model as string
+    body.model = model
     const allowed = access.allowed(model)
     if (!allowed.ok) {
-      record(db, auth, model, c, 403, "blocked_policy")
+      recordRefusal(db, auth, model, c, 403, "blocked_policy")
       return error(c, 403, "model_not_allowed", allowed.reason)
     }
     const effort = resolveEffort(typeof body.reasoning_effort === "string" ? body.reasoning_effort : undefined, access)
@@ -85,7 +84,7 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
     const budgets = budgetStates(db, auth.member)
     const hard = budgets.find((state) => state.exceeded && state.budget.mode === "hard")
     if (hard) {
-      record(db, auth, model, c, 429, "blocked_budget")
+      recordRefusal(db, auth, model, c, 429, "blocked_budget")
       return error(c, 429, "budget_exceeded", `The ${describeBudget(db, hard.budget)} ${PERIOD[hard.budget.period]} budget of $${hard.budget.limit_usd} is used up`)
     }
     const soft = budgets.filter((state) => state.exceeded && state.budget.mode === "soft")
@@ -99,7 +98,7 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
     let verdict: UsageRecord["verdict"] = "allowed"
     if (dlp.action === "block") {
       audit(db, { actor: auth.member.email, action: "guard.dlp_blocked", target: model, detail: { requestId, reason: dlp.reason } })
-      record(db, auth, model, c, 403, "blocked_dlp")
+      recordRefusal(db, auth, model, c, 403, "blocked_dlp")
       return error(c, 403, "blocked_by_dlp", dlp.reason)
     }
     if (dlp.action === "redact") {
@@ -109,7 +108,7 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
     }
 
     const stream = body.stream === true
-    if (stream) body.stream_options = { ...((body.stream_options as Json | undefined) ?? {}), include_usage: true }
+    if (stream) body.stream_options = { ...record(body.stream_options), include_usage: true }
     const upstream = await fetcher(`${base(settings)}/chat/completions`, {
       method: "POST",
       headers: { ...upstreamHeaders(settings), "content-type": "application/json" },
@@ -118,7 +117,7 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
     const headers = new Headers({ "x-atlas-request-id": requestId })
     if (soft.length) headers.set("x-atlas-budget-warning", soft.map((state) => `${state.budget.scope_type}:${state.budget.period}`).join(","))
     if (!upstream.ok) {
-      record(db, auth, model, c, upstream.status, "upstream_error")
+      recordRefusal(db, auth, model, c, upstream.status, "upstream_error")
       return passError(upstream)
     }
 
@@ -127,8 +126,17 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
       storeTranscript(db, { usageId: id, member: auth.member, model, request: body, response: text })
     }
 
-    if (!stream) {
-      const reply = (await upstream.json()) as Json
+    const streamed = upstream.headers.get("content-type")?.includes("text/event-stream") ?? stream
+    if (!streamed) {
+      let reply: Json
+      try {
+        const parsed: unknown = await upstream.json()
+        if (!isRecord(parsed)) throw new TypeError("not an object")
+        reply = parsed
+      } catch {
+        recordRefusal(db, auth, model, c, 502, "upstream_error")
+        return error(c, 502, "bad_upstream_reply", "The model endpoint sent a reply that is not JSON")
+      }
       finish(usageOf(reply), replyText(reply))
       headers.set("content-type", "application/json")
       return new Response(JSON.stringify(reply), { status: 200, headers })
@@ -155,7 +163,7 @@ function bearer(c: Context) {
 }
 
 function base(settings: Settings) {
-  return (settings.upstream.baseURL as string).replace(/\/+$/, "")
+  return (settings.upstream.baseURL ?? "").replace(/\/+$/, "")
 }
 
 function upstreamHeaders(settings: Settings): Record<string, string> {
@@ -168,7 +176,7 @@ function client(c: Context) {
   return c.req.header("user-agent")?.toLowerCase().startsWith("atlas/") ? "atlas" : "other"
 }
 
-function record(db: Db, auth: Authenticated, model: string, c: Context, status: number, verdict: UsageRecord["verdict"]) {
+function recordRefusal(db: Db, auth: Authenticated, model: string, c: Context, status: number, verdict: UsageRecord["verdict"]) {
   recordUsage(db, { member: auth.member, model: model || "(none)", client: client(c), inputTokens: 0, outputTokens: 0, status, verdict })
 }
 
@@ -176,13 +184,13 @@ function describeBudget(db: Db, budget: { scope_type: string; scope_id: string }
   if (budget.scope_type === "org") return "organization's"
   if (budget.scope_type === "tier") return `${budget.scope_id} seat`
   if (budget.scope_type === "group") {
-    const group = db.prepare("SELECT name FROM groups WHERE id = ?").get(budget.scope_id) as { name: string } | undefined
+    const group = one(NameRow, db.prepare("SELECT name FROM groups WHERE id = ?").get(budget.scope_id))
     return `${group?.name ?? "group"} group`
   }
   return "personal"
 }
 
-function error(c: Context, status: 400 | 401 | 403 | 404 | 413 | 429 | 503, code: string, message: string) {
+function error(c: Context, status: 400 | 401 | 403 | 404 | 413 | 429 | 502 | 503, code: string, message: string) {
   return c.json({ error: { message, type: "atlas_guard", code } }, status)
 }
 
@@ -192,22 +200,21 @@ async function passError(upstream: Response) {
 }
 
 function usageOf(reply: Json) {
-  const usage = (reply.usage ?? {}) as Json
+  const usage = record(reply.usage)
   return { input: Number(usage.prompt_tokens ?? 0), output: Number(usage.completion_tokens ?? 0) }
 }
 
 function replyText(reply: Json) {
-  const choices = Array.isArray(reply.choices) ? (reply.choices as Json[]) : []
+  const choices = records(reply.choices)
   return choices
     .map((choice) => {
-      const message = (choice.message ?? {}) as Json
+      const message = record(choice.message)
       const calls = Array.isArray(message.tool_calls) ? `\n${JSON.stringify(message.tool_calls)}` : ""
       return `${typeof message.content === "string" ? message.content : ""}${calls}`
     })
     .join("\n")
 }
 
-/** Passes the event stream through unchanged while collecting the reply text, tool calls, and token usage. */
 export function sseCollector(finish: (usage: { input: number; output: number }, text: string) => void) {
   const decoder = new TextDecoder()
   let buffer = ""
@@ -220,7 +227,7 @@ export function sseCollector(finish: (usage: { input: number; output: number }, 
     if (!data || data === "[DONE]") return
     let chunk: Json
     try {
-      chunk = JSON.parse(data) as Json
+      chunk = record(parseJson(data))
     } catch {
       return
     }
@@ -229,12 +236,12 @@ export function sseCollector(finish: (usage: { input: number; output: number }, 
       usage.input = next.input || usage.input
       usage.output = next.output || usage.output
     }
-    for (const choice of Array.isArray(chunk.choices) ? (chunk.choices as Json[]) : []) {
-      const delta = (choice.delta ?? {}) as Json
+    for (const choice of records(chunk.choices)) {
+      const delta = record(choice.delta)
       if (typeof delta.content === "string") text += delta.content
-      for (const call of Array.isArray(delta.tool_calls) ? (delta.tool_calls as Json[]) : []) {
+      for (const call of records(delta.tool_calls)) {
         const index = Number(call.index ?? 0)
-        const fn = (call.function ?? {}) as Json
+        const fn = record(call.function)
         const entry = toolCalls.get(index) ?? { name: "", arguments: "" }
         if (typeof fn.name === "string") entry.name += fn.name
         if (typeof fn.arguments === "string") entry.arguments += fn.arguments

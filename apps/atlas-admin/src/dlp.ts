@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto"
 import { z } from "zod"
 import type { Settings } from "./settings.ts"
+import { record, records } from "./json.ts"
 
 export interface Inspection {
   requestId: string
@@ -15,16 +16,14 @@ export interface Inspection {
 const Verdict = z.object({
   action: z.enum(["allow", "block", "redact"]),
   reason: z.string().max(2_000).optional(),
-  /** For `redact`: the messages to send instead, in the same chat format. */
   messages: z.array(z.record(z.string(), z.unknown())).optional(),
 })
 export type Verdict = z.infer<typeof Verdict>
 
 type Message = Record<string, unknown>
 
-/** What a DLP service is shown from an OpenAI-style chat request, limited to what the settings ask to inspect. */
 export function inspectionOf(body: { model?: unknown; messages?: unknown }, meta: Omit<Inspection, "model" | "prompts" | "files" | "toolCalls" | "toolResults">, inspect: Settings["dlp"]["inspect"]): Inspection {
-  const messages = Array.isArray(body.messages) ? (body.messages as Message[]) : []
+  const messages = records(body.messages)
   const inspection: Inspection = { ...meta, model: String(body.model ?? ""), prompts: [], files: [], toolCalls: [], toolResults: [] }
   for (const message of messages) {
     const role = String(message.role ?? "")
@@ -39,8 +38,8 @@ export function inspectionOf(body: { model?: unknown; messages?: unknown }, meta
     }
     if (inspect.files) inspection.files.push(...filesOf(message.content))
     if (inspect.toolCalls && Array.isArray(message.tool_calls))
-      for (const call of message.tool_calls as Message[]) {
-        const fn = (call.function ?? {}) as Message
+      for (const call of records(message.tool_calls)) {
+        const fn = record(call.function)
         inspection.toolCalls.push({ name: String(fn.name ?? ""), arguments: typeof fn.arguments === "string" ? fn.arguments : JSON.stringify(fn.arguments ?? {}) })
       }
   }
@@ -50,28 +49,27 @@ export function inspectionOf(body: { model?: unknown; messages?: unknown }, meta
 function textOf(content: unknown): string {
   if (typeof content === "string") return content
   if (!Array.isArray(content)) return ""
-  return (content as Message[])
-    .filter((part) => part.type === "text" && typeof part.text === "string")
-    .map((part) => part.text as string)
+  return records(content)
+    .flatMap((part) => (part.type === "text" && typeof part.text === "string" ? [part.text] : []))
     .join("\n")
 }
 
 function filesOf(content: unknown): Inspection["files"] {
   if (!Array.isArray(content)) return []
-  return (content as Message[]).flatMap((part): Inspection["files"] => {
+  return records(content).flatMap((part): Inspection["files"] => {
     if (part.type === "image_url") {
-      const url = String((part.image_url as Message | undefined)?.url ?? "")
+      const url = String(record(part.image_url).url ?? "")
       const inline = url.match(/^data:([^;,]+)?(?:;base64)?,(.*)$/s)
       return [{ name: null, mediaType: inline?.[1] ?? null, data: inline ? (inline[2] ?? "") : null, url: inline ? null : url }]
     }
     if (part.type === "file") {
-      const file = (part.file ?? {}) as Message
+      const file = record(part.file)
       const data = typeof file.file_data === "string" ? file.file_data : null
       const inline = data?.match(/^data:([^;,]+)?(?:;base64)?,(.*)$/s)
       return [{ name: typeof file.filename === "string" ? file.filename : null, mediaType: inline?.[1] ?? null, data: inline ? (inline[2] ?? "") : data, url: null }]
     }
     if (part.type === "input_audio") {
-      const audio = (part.input_audio ?? {}) as Message
+      const audio = record(part.input_audio)
       return [{ name: null, mediaType: `audio/${String(audio.format ?? "")}`, data: typeof audio.data === "string" ? audio.data : null, url: null }]
     }
     return []
@@ -80,10 +78,6 @@ function filesOf(content: unknown): Inspection["files"] {
 
 export type DlpOutcome = { action: "allow" } | { action: "block"; reason: string } | { action: "redact"; messages: Message[]; reason: string }
 
-/**
- * Asks the DLP service for a verdict. The request is signed with `X-Atlas-Signature: sha256=<hex HMAC>` when a
- * secret is set. When the service fails or times out, the request is refused if `failClosed`, else allowed.
- */
 export async function consultDlp(settings: Settings["dlp"], inspection: Inspection, fetcher: typeof fetch = fetch): Promise<DlpOutcome> {
   if (!settings.url) return { action: "allow" }
   const body = JSON.stringify(inspection)

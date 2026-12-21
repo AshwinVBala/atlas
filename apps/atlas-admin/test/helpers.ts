@@ -1,4 +1,5 @@
 import { createApp } from "../src/app.ts"
+import { record } from "../src/json.ts"
 import { openDb } from "../src/db.ts"
 import { createMember, issueKey, type Member } from "../src/identity.ts"
 import { updateSettings } from "../src/settings.ts"
@@ -15,11 +16,10 @@ export interface Call {
 
 export type Respond = (url: string, init: RequestInit, body: unknown) => Response | Promise<Response> | undefined
 
-/** A fake upstream (OpenAI-compatible), DLP service, and SIEM, recording every call. */
 export function fakeNetwork() {
   const calls: Call[] = []
   const handlers: Respond[] = []
-  const fetcher = (async (input: string | URL | Request, init: RequestInit = {}) => {
+  const fetcher: typeof fetch = async (input, init = {}) => {
     const url = String(input instanceof Request ? input.url : input)
     const text = typeof init.body === "string" ? init.body : ""
     let body: unknown = text
@@ -36,8 +36,8 @@ export function fakeNetwork() {
     if (url === `${UPSTREAM}/models`)
       return Response.json({ object: "list", data: ["qwen-coder", "gpt-5", "claude-opus"].map((id) => ({ id, object: "model" })) })
     if (url === `${UPSTREAM}/chat/completions`) {
-      const request = body as { model: string; stream?: boolean }
-      if (request.stream) {
+      const request = record(body)
+      if (request.stream === true) {
         const chunks = [
           { choices: [{ index: 0, delta: { role: "assistant", content: "Hello " } }] },
           { choices: [{ index: 0, delta: { content: "world" } }] },
@@ -56,7 +56,7 @@ export function fakeNetwork() {
       })
     }
     return new Response("not found", { status: 404 })
-  }) as typeof fetch
+  }
   return { calls, handlers, fetcher, upstreamCalls: () => calls.filter((call) => call.url.startsWith(UPSTREAM)) }
 }
 

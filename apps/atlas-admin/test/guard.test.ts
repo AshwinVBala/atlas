@@ -201,3 +201,19 @@ test("refuses endpoints Guard does not govern", async () => {
   const dev = t.member("dev@paraframes.org")
   assert.equal((await t.guard(dev.key, "/embeddings", { input: "x" })).status, 404)
 })
+
+test("follows the upstream's content type, and answers 502 for a reply it cannot read", async () => {
+  const t = setup()
+  const dev = t.member("dev@paraframes.org")
+  let reply = () => new Response("data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1}}\n\ndata: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } })
+  t.network.handlers.push((url) => (url.endsWith("/chat/completions") ? reply() : undefined))
+  const streamed = await t.guard(dev.key, "/chat/completions", chat("qwen-coder"))
+  assert.equal(streamed.status, 200)
+  assert.match(await streamed.text(), /\[DONE\]/)
+  assert.deepEqual({ ...(t.db.prepare("SELECT input_tokens, output_tokens FROM usage").get() as object) }, { input_tokens: 3, output_tokens: 1 })
+  reply = () => new Response("<html>gateway error</html>", { headers: { "content-type": "text/html" } })
+  const broken = await t.guard(dev.key, "/chat/completions", chat("qwen-coder"))
+  assert.equal(broken.status, 502)
+  assert.equal((t.db.prepare("SELECT verdict FROM usage ORDER BY ts DESC LIMIT 1").get() as { verdict: string }).verdict, "upstream_error")
+})
+

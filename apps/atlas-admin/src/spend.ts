@@ -5,34 +5,26 @@ import { enqueue } from "./events.ts"
 import { newId, now } from "./ids.ts"
 import { memberGroupIds, type Member } from "./identity.ts"
 import { readSettings } from "./settings.ts"
+import { many } from "./json.ts"
+import { BudgetRow, SumRow } from "./rows.ts"
 
 export const BudgetSchema = z
   .object({
     scopeType: z.enum(["org", "group", "member", "tier"]),
-    /** Group or member ID, or `standard` / `premium` for a seat tier. Empty for the organization. */
     scopeId: z.string().default(""),
     period: z.enum(["day", "week", "month"]),
     limitUsd: z.number().min(0),
     mode: z.enum(["hard", "soft"]).default("hard"),
-    /** For a group: one budget the whole group shares, or the same budget for each member. */
     pooled: z.boolean().default(true),
   })
   .refine((budget) => budget.scopeType !== "tier" || ["standard", "premium"].includes(budget.scopeId), "A seat tier is standard or premium")
   .refine((budget) => budget.scopeType === "org" || budget.scopeId !== "", "Name the group, member, or tier")
 export type BudgetInput = z.infer<typeof BudgetSchema>
 
-export interface Budget {
-  id: string
-  scope_type: "org" | "group" | "member" | "tier"
-  scope_id: string
-  period: "day" | "week" | "month"
-  limit_usd: number
-  mode: "hard" | "soft"
-  pooled: number
-}
+export type Budget = z.infer<typeof BudgetRow>
 
 export function listBudgets(db: Db) {
-  return db.prepare("SELECT id, scope_type, scope_id, period, limit_usd, mode, pooled FROM budgets ORDER BY scope_type, scope_id").all() as unknown as Budget[]
+  return many(BudgetRow, db.prepare("SELECT id, scope_type, scope_id, period, limit_usd, mode, pooled FROM budgets ORDER BY scope_type, scope_id").all())
 }
 
 export function createBudget(db: Db, input: unknown) {
@@ -55,7 +47,6 @@ export function deleteBudget(db: Db, id: string) {
   db.prepare("DELETE FROM budgets WHERE id = ?").run(id)
 }
 
-/** Start of the current UTC day, ISO week (Monday), or month. */
 export function periodStart(period: Budget["period"], at = now()) {
   const date = new Date(at)
   date.setUTCHours(0, 0, 0, 0)
@@ -70,7 +61,6 @@ export interface BudgetState {
   exceeded: boolean
 }
 
-/** Every budget that applies to this member, with what has been spent against it this period. */
 export function budgetStates(db: Db, member: Member, at = now()): BudgetState[] {
   const groups = new Set(memberGroupIds(db, member.id))
   return listBudgets(db)
@@ -99,7 +89,7 @@ export function budgetStates(db: Db, member: Member, at = now()): BudgetState[] 
 }
 
 function sum(db: Db, sql: string, ...params: (string | number)[]) {
-  return (db.prepare(sql).get(...params) as { s: number }).s
+  return SumRow.parse(db.prepare(sql).get(...params)).s
 }
 
 export function costOf(db: Db, model: string, inputTokens: number, outputTokens: number) {
@@ -119,7 +109,6 @@ export interface UsageRecord {
   verdict: "allowed" | "blocked_dlp" | "blocked_policy" | "blocked_budget" | "blocked_network" | "redacted_dlp" | "upstream_error"
 }
 
-/** Records one request, attributed to the member and each group they belong to now, so pooled budgets add up. */
 export function recordUsage(db: Db, record: UsageRecord) {
   const id = newId("use")
   const ts = now()

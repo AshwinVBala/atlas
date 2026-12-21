@@ -1,12 +1,10 @@
+import { z } from "zod"
 import type { Db } from "./db.ts"
 import { transaction } from "./db.ts"
 import { hashSecret, KEY_PREFIX, newId, newSecret, now, type KeyKind } from "./ids.ts"
+import { many, one } from "./json.ts"
+import { CountRow, GroupIdRow, GroupRow, KeyRow, MemberIdRow, MemberRow, PermissionsRow, RoleAssignmentRow, RoleRow } from "./rows.ts"
 
-/**
- * Admin permissions. Owners hold every permission and are the only ones who can manage owners, keys for the
- * upstream, and organization deletion. Admins hold every permission except `owners.manage`. Members hold none
- * unless a custom role grants some, directly or through a group.
- */
 export const PERMISSIONS = [
   "members.read",
   "members.manage",
@@ -27,29 +25,13 @@ export const PERMISSIONS = [
 ] as const
 
 export type Permission = (typeof PERMISSIONS)[number]
+const PermissionList = z.array(z.enum(PERMISSIONS))
+const isPermission = (value: string): value is Permission => PERMISSIONS.some((permission) => permission === value)
 export type Role = "owner" | "admin" | "member"
 export type SeatTier = "standard" | "premium"
 
-export interface Member {
-  id: string
-  email: string
-  name: string
-  role: Role
-  seat_tier: SeatTier
-  status: "active" | "suspended"
-  source: "manual" | "scim" | "sso"
-  external_id: string | null
-  signed_out_at: number
-  created_at: number
-}
-
-export interface Group {
-  id: string
-  name: string
-  source: "manual" | "scim"
-  external_id: string | null
-  created_at: number
-}
+export type Member = z.infer<typeof MemberRow>
+export type Group = z.infer<typeof GroupRow>
 
 export class IdentityError extends Error {
   readonly status: 400 | 403 | 404 | 409
@@ -64,15 +46,15 @@ export function emailDomain(email: string) {
 }
 
 export function listMembers(db: Db) {
-  return db.prepare("SELECT * FROM members ORDER BY email").all() as unknown as Member[]
+  return many(MemberRow, db.prepare("SELECT * FROM members ORDER BY email").all())
 }
 
 export function getMember(db: Db, id: string) {
-  return db.prepare("SELECT * FROM members WHERE id = ?").get(id) as Member | undefined
+  return one(MemberRow, db.prepare("SELECT * FROM members WHERE id = ?").get(id))
 }
 
 export function findMemberByEmail(db: Db, email: string) {
-  return db.prepare("SELECT * FROM members WHERE email = ?").get(email.trim()) as Member | undefined
+  return one(MemberRow, db.prepare("SELECT * FROM members WHERE email = ?").get(email.trim()))
 }
 
 export function createMember(
@@ -128,9 +110,10 @@ export function updateMember(
     next.status,
     id,
   )
-  // Suspending someone signs them out everywhere at once.
   if (patch.status === "suspended" && member.status !== "suspended") signOutEverywhere(db, id)
-  return getMember(db, id) as Member
+  const updated = getMember(db, id)
+  if (!updated) throw new IdentityError(404, "No such member")
+  return updated
 }
 
 export function removeMember(db: Db, id: string, actor: Member) {
@@ -143,13 +126,9 @@ export function removeMember(db: Db, id: string, actor: Member) {
 }
 
 function countOwners(db: Db) {
-  return (db.prepare("SELECT count(*) AS n FROM members WHERE role = 'owner'").get() as { n: number }).n
+  return CountRow.parse(db.prepare("SELECT count(*) AS n FROM members WHERE role = 'owner'").get()).n
 }
 
-/**
- * Signs a member out of the console, the desktop app, and the CLI at once without removing them: every key and
- * console session issued so far stops working on its next request. They can sign in again and get new ones.
- */
 export function signOutEverywhere(db: Db, memberId: string) {
   const at = now()
   transaction(db, () => {
@@ -163,11 +142,11 @@ export function signOutEverywhere(db: Db, memberId: string) {
 }
 
 export function listGroups(db: Db) {
-  return db.prepare("SELECT * FROM groups ORDER BY name").all() as unknown as Group[]
+  return many(GroupRow, db.prepare("SELECT * FROM groups ORDER BY name").all())
 }
 
 export function getGroup(db: Db, id: string) {
-  return db.prepare("SELECT * FROM groups WHERE id = ?").get(id) as Group | undefined
+  return one(GroupRow, db.prepare("SELECT * FROM groups WHERE id = ?").get(id))
 }
 
 export function createGroup(db: Db, input: { name: string; source?: Group["source"]; externalId?: string | null }) {
@@ -217,14 +196,14 @@ export function removeGroupMember(db: Db, groupId: string, memberId: string) {
 }
 
 export function groupMemberIds(db: Db, groupId: string) {
-  return (db.prepare("SELECT member_id FROM group_members WHERE group_id = ?").all(groupId) as { member_id: string }[]).map(
+  return many(MemberIdRow, db.prepare("SELECT member_id FROM group_members WHERE group_id = ?").all(groupId)).map(
     (row) => row.member_id,
   )
 }
 
 export function memberGroupIds(db: Db, memberId: string) {
   return (
-    db.prepare("SELECT group_id FROM group_members WHERE member_id = ? ORDER BY group_id").all(memberId) as { group_id: string }[]
+    many(GroupIdRow, db.prepare("SELECT group_id FROM group_members WHERE member_id = ? ORDER BY group_id").all(memberId))
   ).map((row) => row.group_id)
 }
 
@@ -235,13 +214,15 @@ export interface CustomRole {
 }
 
 export function listRoles(db: Db): CustomRole[] {
-  return (db.prepare("SELECT id, name, permissions FROM roles ORDER BY name").all() as { id: string; name: string; permissions: string }[]).map(
-    (row) => ({ id: row.id, name: row.name, permissions: JSON.parse(row.permissions) as Permission[] }),
-  )
+  return many(RoleRow, db.prepare("SELECT id, name, permissions FROM roles ORDER BY name").all()).map((row) => ({
+    id: row.id,
+    name: row.name,
+    permissions: PermissionList.parse(JSON.parse(row.permissions)),
+  }))
 }
 
 export function saveRole(db: Db, input: { id?: string; name: string; permissions: readonly string[] }) {
-  const unknown = input.permissions.filter((permission) => !(PERMISSIONS as readonly string[]).includes(permission))
+  const unknown = input.permissions.filter((permission) => !isPermission(permission))
   if (unknown.length) throw new IdentityError(400, `Unknown permissions: ${unknown.join(", ")}`)
   if (input.permissions.includes("owners.manage")) throw new IdentityError(400, "Only owners can manage owners")
   const permissions = JSON.stringify([...new Set(input.permissions)].sort())
@@ -271,11 +252,7 @@ export function unassignRole(db: Db, roleId: string, subjectType: "member" | "gr
 }
 
 export function roleAssignments(db: Db) {
-  return db.prepare("SELECT role_id, subject_type, subject_id FROM role_assignments").all() as {
-    role_id: string
-    subject_type: "member" | "group"
-    subject_id: string
-  }[]
+  return many(RoleAssignmentRow, db.prepare("SELECT role_id, subject_type, subject_id FROM role_assignments").all())
 }
 
 export function permissionsOf(db: Db, member: Member): ReadonlySet<Permission> {
@@ -288,21 +265,11 @@ export function permissionsOf(db: Db, member: Member): ReadonlySet<Permission> {
        WHERE (a.subject_type = 'member' AND a.subject_id = ?)
           OR (a.subject_type = 'group' AND a.subject_id IN (SELECT group_id FROM group_members WHERE member_id = ?))`,
     )
-    .all(member.id, member.id) as { permissions: string }[]
-  return new Set(rows.flatMap((row) => JSON.parse(row.permissions) as Permission[]))
+    .all(member.id, member.id)
+  return new Set(many(PermissionsRow, rows).flatMap((row) => PermissionList.parse(JSON.parse(row.permissions))))
 }
 
-export interface KeyRecord {
-  id: string
-  member_id: string
-  kind: KeyKind
-  name: string
-  prefix: string
-  created_at: number
-  expires_at: number | null
-  revoked_at: number | null
-  last_used_at: number | null
-}
+export type KeyRecord = z.infer<typeof KeyRow>
 
 export function issueKey(db: Db, input: { memberId: string; kind: KeyKind; name: string; lifetimeMs?: number | null }) {
   const secret = newSecret(input.kind)
@@ -325,9 +292,10 @@ export function issueKey(db: Db, input: { memberId: string; kind: KeyKind; name:
 
 export function listKeys(db: Db, memberId?: string) {
   const sql = "SELECT id, member_id, kind, name, prefix, created_at, expires_at, revoked_at, last_used_at FROM keys"
-  return (memberId
-    ? db.prepare(`${sql} WHERE member_id = ? ORDER BY created_at DESC`).all(memberId)
-    : db.prepare(`${sql} ORDER BY created_at DESC`).all()) as unknown as KeyRecord[]
+  return many(
+    KeyRow,
+    memberId ? db.prepare(`${sql} WHERE member_id = ? ORDER BY created_at DESC`).all(memberId) : db.prepare(`${sql} ORDER BY created_at DESC`).all(),
+  )
 }
 
 export function revokeKey(db: Db, id: string) {
@@ -336,11 +304,11 @@ export function revokeKey(db: Db, id: string) {
 
 export type Authenticated = { member: Member; key: KeyRecord }
 
-/** The member a secret belongs to, if the secret is live: not revoked, not expired, member active, not signed out since. */
 export function authenticate(db: Db, secret: string, kinds: readonly KeyKind[]): Authenticated | undefined {
-  const key = db
-    .prepare("SELECT id, member_id, kind, name, prefix, created_at, expires_at, revoked_at, last_used_at FROM keys WHERE hash = ?")
-    .get(hashSecret(secret)) as KeyRecord | undefined
+  const key = one(
+    KeyRow,
+    db.prepare("SELECT id, member_id, kind, name, prefix, created_at, expires_at, revoked_at, last_used_at FROM keys WHERE hash = ?").get(hashSecret(secret)),
+  )
   if (!key || !kinds.includes(key.kind) || key.revoked_at !== null) return undefined
   const at = now()
   if (key.expires_at !== null && key.expires_at <= at) return undefined

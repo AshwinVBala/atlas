@@ -6,7 +6,6 @@ export function newId(prefix: string) {
   return `${prefix}_${randomBytes(12).toString("base64url")}`
 }
 
-/** Key prefixes say what a secret is when it shows up in a log or a leak scanner. */
 export const KEY_PREFIX = {
   personal: "atl_",
   admin: "atl_adm_",

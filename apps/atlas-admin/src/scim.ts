@@ -24,6 +24,7 @@ import {
   type Member,
 } from "./identity.ts"
 import { readSettings } from "./settings.ts"
+import { record, records, type Json } from "./json.ts"
 
 const USER = "urn:ietf:params:scim:schemas:core:2.0:User"
 const GROUP = "urn:ietf:params:scim:schemas:core:2.0:Group"
@@ -31,14 +32,8 @@ const LIST = "urn:ietf:params:scim:api:messages:2.0:ListResponse"
 const ERROR = "urn:ietf:params:scim:api:messages:2.0:Error"
 const PATCH = "urn:ietf:params:scim:api:messages:2.0:PatchOp"
 
-type Json = Record<string, unknown>
 type Env = { Variables: { actor: Member } }
 
-/**
- * SCIM 2.0 provisioning (RFC 7643/7644) for Okta, Microsoft Entra ID, and Google Workspace: people and groups are
- * created, updated, deactivated, and removed by the identity provider. Deactivating someone suspends them and signs
- * them out everywhere.
- */
 export function scimRoutes(db: Db) {
   const app = new Hono<Env>()
 
@@ -70,7 +65,6 @@ export function scimRoutes(db: Db) {
     }),
   )
 
-  // People
   app.get("/Users", (c) => {
     const filter = parseFilter(c.req.query("filter"))
     const all = listMembers(db).filter((member) => {
@@ -86,7 +80,7 @@ export function scimRoutes(db: Db) {
     return member ? c.json(toUser(member)) : scimError(c, 404, "No such user")
   })
   app.post("/Users", async (c) => {
-    const body = (await c.req.json()) as Json
+    const body = record(await c.req.json())
     const email = userEmail(body)
     if (!email) return scimError(c, 400, "userName must be an email address", "invalidValue")
     if (findMemberByEmail(db, email)) return scimError(c, 409, `${email} already exists`, "uniqueness")
@@ -98,12 +92,13 @@ export function scimRoutes(db: Db) {
     if (body.active === false || body.active === "False" || body.active === "false")
       updateMember(db, member.id, { status: "suspended" }, c.get("actor"))
     log(c, db, "scim.user.created", email)
-    return c.json(toUser(getMember(db, member.id) as Member), 201)
+    const created = getMember(db, member.id)
+    return created ? c.json(toUser(created), 201) : scimError(c, 404, "No such user")
   })
   app.put("/Users/:id", async (c) => {
     const member = getMember(db, c.req.param("id"))
     if (!member) return scimError(c, 404, "No such user")
-    const body = (await c.req.json()) as Json
+    const body = record(await c.req.json())
     const active = parseBoolean(body.active)
     const updated = updateMember(db, member.id, { name: displayName(body) || member.name, ...(active === undefined ? {} : { status: active ? "active" : "suspended" }) }, c.get("actor"))
     log(c, db, "scim.user.replaced", member.email, { active: updated.status === "active" })
@@ -115,7 +110,7 @@ export function scimRoutes(db: Db) {
     const operations = patchOperations(await c.req.json())
     const patch: { name?: string; status?: Member["status"] } = {}
     for (const operation of operations) {
-      const values = operation.path ? { [operation.path]: operation.value } : (operation.value as Json)
+      const values = operation.path ? { [operation.path]: operation.value } : record(operation.value)
       for (const [path, value] of Object.entries(values ?? {})) {
         const key = path.toLowerCase()
         if (key === "active") {
@@ -138,7 +133,6 @@ export function scimRoutes(db: Db) {
     return c.body(null, 204)
   })
 
-  // Groups
   app.get("/Groups", (c) => {
     const filter = parseFilter(c.req.query("filter"))
     const all = listGroups(db).filter((group) => {
@@ -155,7 +149,7 @@ export function scimRoutes(db: Db) {
     return group ? c.json(toGroup(db, group)) : scimError(c, 404, "No such group")
   })
   app.post("/Groups", async (c) => {
-    const body = (await c.req.json()) as Json
+    const body = record(await c.req.json())
     const group = createGroup(db, { name: String(body.displayName ?? ""), source: "scim", externalId: typeof body.externalId === "string" ? body.externalId : null })
     setGroupMembers(db, group.id, memberValues(body.members))
     log(c, db, "scim.group.created", group.name)
@@ -164,24 +158,24 @@ export function scimRoutes(db: Db) {
   app.put("/Groups/:id", async (c) => {
     const group = getGroup(db, c.req.param("id"))
     if (!group) return scimError(c, 404, "No such group")
-    const body = (await c.req.json()) as Json
+    const body = record(await c.req.json())
     if (typeof body.displayName === "string") renameGroup(db, group.id, body.displayName)
     setGroupMembers(db, group.id, memberValues(body.members))
     log(c, db, "scim.group.replaced", group.name)
-    return c.json(toGroup(db, getGroup(db, group.id) as Group))
+    const current = getGroup(db, group.id)
+    return current ? c.json(toGroup(db, current)) : scimError(c, 404, "No such group")
   })
   app.patch("/Groups/:id", async (c) => {
     const group = getGroup(db, c.req.param("id"))
     if (!group) return scimError(c, 404, "No such group")
     for (const operation of patchOperations(await c.req.json())) {
       const path = operation.path?.toLowerCase() ?? ""
-      if (path === "displayname" || (!path && typeof (operation.value as Json | undefined)?.displayName === "string")) {
-        renameGroup(db, group.id, String(path ? operation.value : (operation.value as Json).displayName))
+      if (path === "displayname" || (!path && typeof record(operation.value).displayName === "string")) {
+        renameGroup(db, group.id, String(path ? operation.value : record(operation.value).displayName))
         continue
       }
-      // Entra removes one member with `members[value eq "id"]`.
       const single = operation.path?.match(/^members\[value eq "([^"]+)"\]$/i)?.[1]
-      const ids = single ? [single] : memberValues(path === "members" ? operation.value : (operation.value as Json | undefined)?.members)
+      const ids = single ? [single] : memberValues(path === "members" ? operation.value : record(operation.value).members)
       if (operation.op === "add") for (const id of ids) addGroupMember(db, group.id, id)
       else if (operation.op === "remove") {
         if (path === "members" && !single && operation.value === undefined) setGroupMembers(db, group.id, [])
@@ -189,7 +183,8 @@ export function scimRoutes(db: Db) {
       } else if (operation.op === "replace" && (path === "members" || ids.length)) setGroupMembers(db, group.id, ids)
     }
     log(c, db, "scim.group.updated", group.name)
-    return c.json(toGroup(db, getGroup(db, group.id) as Group))
+    const current = getGroup(db, group.id)
+    return current ? c.json(toGroup(db, current)) : scimError(c, 404, "No such group")
   })
   app.delete("/Groups/:id", (c) => {
     const group = getGroup(db, c.req.param("id"))
@@ -238,23 +233,23 @@ function page<T>(c: Context<Env>, all: T[]) {
   return { schemas: [LIST], totalResults: all.length, startIndex, itemsPerPage: Math.min(count, Math.max(0, all.length - startIndex + 1)), Resources: all.slice(startIndex - 1, startIndex - 1 + count) }
 }
 
-/** Only `attribute eq "value"` filters, which is what Okta, Entra, and Google send. */
 function parseFilter(filter: string | undefined) {
   if (!filter) return undefined
   const match = filter.match(/^\s*([\w.]+)\s+eq\s+"((?:[^"\\]|\\.)*)"\s*$/i)
   if (!match) return { attribute: "unsupported", value: "" }
-  return { attribute: (match[1] as string).toLowerCase(), value: (match[2] as string).replace(/\\(.)/g, "$1") }
+  return { attribute: (match[1] ?? "").toLowerCase(), value: (match[2] ?? "").replace(/\\(.)/g, "$1") }
 }
 
 function userEmail(body: Json) {
-  const primary = Array.isArray(body.emails) ? (body.emails as Json[]).find((email) => email.primary) ?? (body.emails as Json[])[0] : undefined
+  const emails = records(body.emails)
+  const primary = emails.find((email) => email.primary) ?? emails[0]
   const candidate = typeof body.userName === "string" && body.userName.includes("@") ? body.userName : primary?.value
   return typeof candidate === "string" ? candidate.trim().toLowerCase() : undefined
 }
 
 function displayName(body: Json) {
   if (typeof body.displayName === "string" && body.displayName.trim()) return body.displayName.trim()
-  const name = (body.name ?? {}) as Json
+  const name = record(body.name)
   if (typeof name.formatted === "string" && name.formatted.trim()) return name.formatted.trim()
   return [name.givenName, name.familyName].filter((part) => typeof part === "string" && part).join(" ")
 }
@@ -266,19 +261,21 @@ function parseBoolean(value: unknown) {
 }
 
 function memberValues(members: unknown) {
-  return Array.isArray(members) ? (members as Json[]).map((member) => String(member.value ?? "")).filter(Boolean) : []
+  return records(members)
+    .map((member) => String(member.value ?? ""))
+    .filter(Boolean)
 }
 
 function patchOperations(body: unknown) {
-  const operations = (body as { Operations?: unknown }).Operations
+  const operations = record(body).Operations
   if (!Array.isArray(operations)) throw new IdentityError(400, `A SCIM PATCH needs Operations (${PATCH})`)
-  return (operations as Json[]).map((operation) => ({
+  return records(operations).map((operation) => ({
     op: String(operation.op ?? "").toLowerCase(),
     path: typeof operation.path === "string" ? operation.path : undefined,
     value: operation.value,
   }))
 }
 
-function scimError(c: Context, status: number, detail: string, scimType?: string) {
-  return c.json({ schemas: [ERROR], status: String(status), detail, ...(scimType ? { scimType } : {}) }, status as 400)
+function scimError(c: Context, status: 400 | 401 | 403 | 404 | 409 | 500, detail: string, scimType?: string) {
+  return c.json({ schemas: [ERROR], status: String(status), detail, ...(scimType ? { scimType } : {}) }, status)
 }

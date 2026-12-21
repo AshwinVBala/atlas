@@ -1,11 +1,9 @@
 import { DatabaseSync } from "node:sqlite"
+import { one } from "./json.ts"
+import { VersionRow } from "./rows.ts"
 
 export type Db = DatabaseSync
 
-/**
- * Each entry runs once, in order, inside a transaction. Append only: a shipped migration never changes, so a
- * database created by any release upgrades the same way.
- */
 const migrations: readonly string[] = [
   `
   CREATE TABLE settings (
@@ -177,13 +175,14 @@ export function openDb(path: string): Db {
   db.exec("PRAGMA foreign_keys = ON")
   if (path !== ":memory:") db.exec("PRAGMA journal_mode = WAL")
   db.exec("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)")
-  const row = db.prepare("SELECT version FROM schema_version").get() as { version: number } | undefined
-  let version = row?.version ?? 0
+  const row = one(VersionRow, db.prepare("SELECT version FROM schema_version").get())
   if (!row) db.prepare("INSERT INTO schema_version (version) VALUES (0)").run()
-  for (; version < migrations.length; version++) {
+  const applied = row?.version ?? 0
+  for (const [index, sql] of migrations.entries()) {
+    if (index < applied) continue
     transaction(db, () => {
-      db.exec(migrations[version] as string)
-      db.prepare("UPDATE schema_version SET version = ?").run(version + 1)
+      db.exec(sql)
+      db.prepare("UPDATE schema_version SET version = ?").run(index + 1)
     })
   }
   return db
