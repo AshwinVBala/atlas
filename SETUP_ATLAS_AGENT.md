@@ -1,0 +1,308 @@
+# Atlas Agent: build, distribute, and operate
+
+Atlas Agent is ParaFrames' replacement for Claude Code and Codex. It ships as two programs built from this repository:
+
+| Program | Who uses it | Built from |
+|---|---|---|
+| **`atlas`**, a terminal agent (`atlas`, `atlas run "…"`, `atlas models`) | developers | `vendor/opencode` (OpenCode v2.4.6, MIT, vendored) |
+| **Atlas Agent**, a desktop app (`.dmg`, `.exe`, `.AppImage`) | developers and interns | `apps/desktop`, `apps/app`, `apps/server` (OpenWork, MIT) |
+
+The desktop app runs the same `atlas` binary as its engine, and it can install `atlas` on the user's PATH.
+
+```
+ laptop                                           ParaFrames network
+┌───────────────────────────────┐               ┌───────────────────────────────────────────┐
+│ Atlas Agent (desktop)         │  per-user     │ Den (sign-in, org, members, usage)        │
+│   └─ atlas engine (sidecar)   │──token───────▶│ AI Gateway  ── vendor keys live here ──┐  │
+│ atlas (terminal)              │               │   ├─ self-hosted model (A100 40GB)     │  │
+└───────────────────────────────┘               │   ├─ OpenAI API                        │  │
+  only hosts in ATLAS_MODEL_HOSTS               │   ├─ Gemini (Vertex AI)                │  │
+                                                │   └─ open-weight hosts (Together, …) ◀─┘  │
+                                                └───────────────────────────────────────────┘
+```
+
+Laptops never hold a vendor API key. They hold a personal `@paraframes.org` token, and the gateway decides which models that token may use.
+
+---
+
+## 1. What the build locks down, and where
+
+| Requirement | How it is enforced | Where |
+|---|---|---|
+| Models only through ParaFrames | Model providers are denied except `paraframes` and the Den gateway's `ipr_*` providers. A model whose request URL is not on `ATLAS_MODEL_HOSTS`, or that has no URL and would fall back to a vendor's public API, is removed before anyone can select it. | `vendor/opencode/packages/core/src/paraframes.ts`, `…/config/plugin/policy.ts` |
+| Users cannot undo it | The baseline policy is compiled into the binary and ranks above `~/.config/atlas/opencode.json` and project `.opencode/` files. Only the administrator-only system directory (`/etc/atlas`, `/Library/Application Support/atlas`, `%ProgramData%\atlas`) or the MDM profile `org.paraframes.atlas.managed` can relax it. | `…/core/src/config.ts` |
+| No vendor sign-ins | `integration.connect` / `integration.use` are denied except the ParaFrames gateway (`ATLAS_GATEWAY_ORIGIN`): no Anthropic, OpenAI or ChatGPT, GitHub Copilot, OpenCode Zen, Go or Console, OpenWork Cloud. | `paraframes.ts` |
+| No public model catalog | `models.dev` / `models.opencode.ai` are never fetched; the catalog snapshot compiled into the binary is used. | `…/cli/src/server-process.ts` |
+| No self-updates | `atlas upgrade` and background update checks never contact opencode.ai, npm or Homebrew. The desktop app runs in "managed updates" mode. | `…/cli/src/services/updater.ts`, `apps/desktop/electron/main.mjs` |
+| No telemetry | The engine has no analytics. OTLP export (opt-in through `OTEL_EXPORTER_OTLP_ENDPOINT`) is honoured only for a ParaFrames host. The desktop app is an enterprise build, so it sends no product analytics and no error reports. | `…/cli/src/index.ts`, `apps/desktop/electron/desktop-distribution.mjs` |
+| No external MCP | Remote MCP servers are removed unless they are on `ATLAS_MODEL_HOSTS` or this machine. None are configured by default. Add your internal MCP gateway's host when it exists. | `policy.ts` |
+| No web leakage | Hosted web search and the `webfetch` tool are denied. | `paraframes.ts` |
+| No remote access | Device pairing and the remote access tunnel are denied. That also stops a browser from signing in to `atlas`'s local web UI with a pairing code (password sign-in still works). The terminal UI and the desktop app are unaffected. | `paraframes.ts` |
+
+**Verified end to end** with a mock model server and a logging proxy on every other host:
+- With only `PARAFRAMES_MODEL_BASE_URL` and a personal key set, `atlas models` listed exactly the models the endpoint offered that key.
+- `atlas run -m paraframes/<model>` answered through the private endpoint with the user's token.
+- `openai/*` was unavailable despite `OPENAI_API_KEY`, a key in the user config, and a user policy that tried to allow every provider.
+- A user-configured provider pointed at an allowed host under another name was refused.
+- A model whose own `baseURL` pointed elsewhere was removed.
+- **Zero** requests left for any other host.
+
+### What a binary cannot enforce on its own
+
+Read this before telling anyone "nothing can leave".
+
+1. **The agent can run shell commands.** Approving `curl`, `git push` or `scp` sends data wherever that command points. Treat the engine lockdown as one layer, and enforce egress at the network too: an MDM-managed firewall or proxy allowlist on laptops (`*.paraframes.org`, your Git host, package registries).
+2. **The desktop app still bundles the upstream OpenCode v1 engine.** It is pinned and hash-verified, and the app uses it only to start up and migrate older chats before moving to the hardened v2 engine (`atlas`). In Den, turn on *Run every chat on OpenCode v2*. Removing v1 from the desktop is the top follow-up (`apps/server/src/engine-v2-preview.ts`).
+3. **Local plugins and local (stdio) MCP servers are code the user installs.** They run with the user's rights, like any program.
+4. **Some UI text still says "OpenWork".** The installer, app name, bundle ID, URL scheme, menus, first-run sign-in screen, CLI, TUI and window icons are Atlas Agent. In Den, set the organization's branding (app name *Atlas Agent*, ParaFrames logo, icon, accent color) to brand the sidebar, window title and dock. The remaining hard-coded copy (≈236 English strings, plus translations in `apps/app/src/i18n/locales`) needs a separate pass.
+
+---
+
+## 2. Prerequisites (build machines)
+
+| Tool | Version | Why |
+|---|---|---|
+| Bun | 1.4.4 (`vendor/opencode/package.json` → `packageManager`) | builds `atlas` |
+| Node.js | 24.x (`.nvmrc`) | builds the desktop app |
+| pnpm | 11.x | desktop app dependencies |
+| macOS + Xcode CLT | for the `.dmg` | signing and notarization |
+| Windows 10/11 + Git Bash | for the `.exe` | NSIS installer, `make` |
+| Linux x64 | for the `.AppImage` | |
+
+The build downloads packages from npm and GitHub (release assets for Bun, ripgrep and the pinned OpenCode v1 archive, plus one dependency, `ghostty-web`, fetched straight from GitHub). Run it on a CI runner with that access, not on developer laptops.
+
+### One-time values
+
+Set these for every build (defaults are in the `Makefile`):
+
+```bash
+export ATLAS_VERSION=0.1.0                                  # bump for every release
+export ATLAS_MODEL_HOSTS='ai.paraframes.org,*.paraframes.org'  # every host atlas may send prompts or code to
+export ATLAS_GATEWAY_ORIGIN=https://ai.paraframes.org       # your Den AI Gateway
+```
+
+Put the logo at `branding/paraframes-logo.png`: a 1024×1024 square PNG with a transparent background.
+
+---
+
+## 3. Build
+
+### The `atlas` CLI
+
+```bash
+make cli          # this machine only  → dist/atlas/cli/<os>-<arch>/atlas
+```
+
+```bash
+make cli-all      # macOS, Linux, Windows (x64 and arm64), cross-compiled  → dist/atlas/cli/*/atlas[.exe] + SHA256SUMS
+```
+
+Check a build:
+
+```bash
+dist/atlas/cli/linux-x64/atlas --version    # atlas v0.1.0
+```
+
+`x64` builds need AVX2, which almost every machine from 2015 on has. For older CPUs, build the `-baseline` variant (`TARGET=linux-x64-baseline`).
+
+### The Atlas Agent desktop installer
+
+Run on each OS for its installer:
+
+```bash
+make desktop      # → apps/desktop/dist-electron/atlas-agent-<os>-<arch>-<version>.{dmg,exe,AppImage}
+```
+
+`make desktop` does the following:
+1. `pnpm install`.
+2. Copies the logo into the installer and window icons (`make unbrand` restores the stock icons in the checkout).
+3. Builds `atlas` for this OS and installs it as the app's engine (`apps/desktop/scripts/prepare-sidecar.mjs` with `ATLAS_ENGINE_BINARY`) instead of downloading upstream OpenCode v2.
+4. Packages with `apps/desktop/electron-builder.atlas.yml`:
+   - app name **Atlas Agent**
+   - bundle ID `org.paraframes.atlas-agent`
+   - URL scheme `atlas-agent://` (`openwork://` is also registered, because Den's sign-in hands off on it)
+   - Linux executable `atlas-agent`
+   - no public update feed
+
+**Signing.** Unsigned installers trigger Gatekeeper and SmartScreen warnings. Set electron-builder's standard variables before `make desktop`:
+- macOS: `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`
+- Windows: `CSC_LINK`, `CSC_KEY_PASSWORD`, or your signing service
+
+### Tests
+
+```bash
+make test
+```
+
+This runs the engine's config and policy tests (including `core/test/config/paraframes.test.ts`), the engine typechecks, and the desktop brand and CLI-install tests. Run `pnpm check` before opening a pull request.
+
+---
+
+## 4. Distribute
+
+1. Put the signed installers and `dist/atlas/cli/*` (with `SHA256SUMS`) on an internal share or MDM.
+2. **Desktop users:**
+   - Install Atlas Agent and sign in with their `@paraframes.org` account.
+   - Developers: **Atlas Agent → Install "atlas" Command in PATH** (macOS app menu; **File** menu on Windows and Linux) links the app's engine as `atlas`:
+     - macOS: `/usr/local/bin/atlas`, after an administrator prompt
+     - Linux: `~/.local/bin/atlas`
+     - Windows: `%LOCALAPPDATA%\Programs\Atlas Agent\bin\atlas.cmd`, added to the user's PATH
+3. **Terminal-only developers:** copy `atlas` onto their PATH, or install it with your MDM.
+4. **Push a system policy with MDM** (recommended). It ranks above the baseline, so this is also where IT relaxes or tightens rules:
+
+```jsonc
+// /etc/atlas/opencode.json   (macOS: /Library/Application Support/atlas/opencode.json, Windows: %ProgramData%\atlas\opencode.json)
+{
+  "policies": [
+    // Example: allow web fetches only to internal docs
+    { "action": "tool.use", "resource": "webfetch:https://docs.paraframes.org/*", "effect": "allow" }
+  ]
+}
+```
+
+5. **Updates:** ship a new installer through the same channel. Neither program updates itself.
+
+---
+
+## 5. Models
+
+### Recommended setup: everything through the Den AI Gateway
+
+Choices this follows:
+- Vendor APIs are reached directly from the gateway: OpenAI, Gemini, and hosted open-weight models.
+- The team also self-hosts on one A100 40GB.
+
+In Den → **AI Gateway**, add each provider with ParaFrames' key. The keys stay on the server:
+
+| Provider in the gateway | Use it for |
+|---|---|
+| **Self-hosted (custom OpenAI-compatible)**, pointing at the A100 server | Default, cheapest, most private. Day-to-day coding for everyone. |
+| **OpenAI** (API key, with zero-data-retention requested from OpenAI) | Hard reasoning and large refactors |
+| **Google Gemini** (Vertex AI; see below) | Long-context work, second opinion |
+| **Together, Fireworks or Groq** (open-weight: Qwen3-Coder, DeepSeek, Llama) | Bigger open models than one A100 can hold |
+
+Use the gateway's per-person model grants and usage-limit policies to keep interns on the self-hosted and open-weight tiers if you want.
+
+### The self-hosted model on one A100 40GB
+
+One 40 GB A100 limits model size and how many people one card can serve at once. Starting points (test them on your own repos):
+
+| Model | Weights on the card | Notes |
+|---|---|---|
+| **Qwen3-Coder-30B-A3B-Instruct** (AWQ 4-bit) | ≈ 17 GB | Mixture-of-experts with only ≈3B active parameters, so it is fast. Strong at agentic coding and tool calls. Leaves ≈ 18 GB for context. **Recommended default.** |
+| **gpt-oss-20b** (MXFP4) | ≈ 13 GB | Good tool use and reasoning, very fast. Leaves the most room for long contexts. Check vLLM's gpt-oss guide for Ampere (A100) kernel support in your vLLM version. |
+| Devstral Small (24B, AWQ) | ≈ 14 GB | Built for coding agents |
+
+The A100 has no FP8 tensor cores. Use BF16 or 4-bit (AWQ/GPTQ/MXFP4) checkpoints, not FP8 ones.
+
+Serve with vLLM's OpenAI-compatible server, on the private network only:
+
+```bash
+# MODEL: a 4-bit AWQ build of Qwen/Qwen3-Coder-30B-A3B-Instruct from Hugging Face (pick one and pin its revision)
+vllm serve "$MODEL" \
+  --host 10.0.0.20 --port 8000 \
+  --max-model-len 65536 --gpu-memory-utilization 0.92 \
+  --enable-auto-tool-choice --tool-call-parser qwen3_coder \
+  --enable-prefix-caching
+```
+
+Agent prompts are long: system prompt and tool definitions alone are 10–20k tokens. Expect roughly **4–8 people working at once** before responses slow noticeably. That is why the frontier tier above matters for a whole team. Register the server in the gateway as a custom OpenAI-compatible provider (`http://10.0.0.20:8000/v1`). Never expose it to laptops directly.
+
+### Gemini Enterprise and Google Workspace sign-in
+
+Short answer: **yes, people can sign in with their Google Workspace accounts, but not by sending their own Google credentials to Gemini from the laptop.** The setup that fits this lockdown:
+
+1. **Sign-in:** people sign in to Den (and so to Atlas Agent and `atlas`) with Google Workspace, limited to `paraframes.org`. Their identity is their Google account; their Atlas token is issued and revoked by Den.
+2. **Model access:** the gateway calls Gemini through **Vertex AI** (renamed *Gemini Enterprise Agent Platform* in April 2026) with a Google Cloud **service account** in your project. No Google key or token reaches a laptop.
+
+Why not per-user Google OAuth straight to Vertex:
+- **It bypasses the gateway.** You lose per-person usage tracking, model limits and one-click revocation in Den.
+- **It needs a broader allowlist.** Google API hosts would have to go on `ATLAS_MODEL_HOSTS`, and every laptop could then reach them.
+- **A Gemini Enterprise seat doesn't grant API calls.** Programmatic calls need IAM roles (`roles/aiplatform.user`) and are billed pay-as-you-go to the Cloud project. Ask your Google account team whether your Gemini Enterprise agreement includes Vertex AI usage or credits before counting on it.
+
+Sources:
+- [Vertex AI (Wikipedia)](https://en.wikipedia.org/wiki/Vertex_AI)
+- [Gemini Enterprise Agent Platform (Wikipedia)](https://en.wikipedia.org/wiki/Gemini_Enterprise_Agent_Platform)
+- [Gemini CLI authentication](https://geminicli.com/docs/get-started/authentication/)
+- [Integrate Gemini Enterprise agents with Workspace (Google Codelabs)](https://codelabs.developers.google.com/ge-gws-agents)
+- [Google Agent Platform in OpenWork's AI Gateway](https://openworklabs.com/docs/ai-gateway/google-agent-platform)
+
+---
+
+## 6. People and tokens (`@paraframes.org`)
+
+Den already does per-person identity, tokens, usage and revocation. Atlas uses it as is; nothing in `ee/` is modified.
+
+### One-time setup in Den (admin)
+
+1. **Google Workspace sign-in.** Set `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` on den-api (Google sign-in), and set the organization's **allowed email domains** to `paraframes.org`, so only company accounts can join. For a hard lock, configure Google Workspace as the org's SSO identity provider (OIDC or SAML), with *require SSO* and *restrict domain to SSO*.
+2. **AI Gateway → Providers:** add the self-hosted model, OpenAI, Gemini (Vertex AI) and open-weight hosts (section 5). Grant models to people or groups.
+3. **AI Gateway → Settings:** turn on **member API keys**. They are off by default and are what `atlas` in a terminal uses.
+4. **Engine:** turn on *Run every chat on OpenCode v2* for the organization.
+
+### Desktop users (devs and interns)
+
+They install Atlas Agent and sign in with Google. Den gives the app a per-member gateway credential automatically. Nobody handles a key.
+
+### Terminal users (`atlas`)
+
+1. In Den Web, open **Library → Models** (`/dashboard/library?show=models`) and create a personal Gateway API key. It looks like `ow_gw_…`, is shown once, and expires after 7, 30, 90 (default) or 365 days, or never. A person can hold up to 20 keys.
+2. Put it in the shell profile, or a password manager's shell integration:
+
+```bash
+export PARAFRAMES_MODEL_BASE_URL=https://ai.paraframes.org/api/v1   # your gateway's public URL + /api/v1
+export PARAFRAMES_MODEL_API_KEY=ow_gw_...                           # personal key
+```
+
+3. Run `atlas models`. `atlas` asks the gateway which models this person may use (`GET /api/v1/models` with their own key) and lists exactly those. Then `atlas` or `atlas run "…"` works.
+
+The same two values can go in `~/.config/atlas/opencode.json` instead of the environment:
+
+```jsonc
+{ "providers": { "paraframes": { "settings": { "baseURL": "https://ai.paraframes.org/api/v1", "apiKey": "{env:PARAFRAMES_MODEL_API_KEY}" } } } }
+```
+
+### Revoking and tracking
+
+| To… | Do this in Den |
+|---|---|
+| Cut off one key | **AI Gateway → API Keys** → revoke. Effective on the next request. |
+| Cut off a person entirely | Remove them from the organization. All their keys and desktop credentials stop working. Suspending their Google account also stops new sign-ins. |
+| Cut off every terminal key at once | **AI Gateway → Settings** → turn member API keys off |
+| See usage | **AI Gateway → People → *person*** (per member and per key). Each person sees their own under **My usage**. |
+| Cap spend | Gateway usage-limit policies, per member or group |
+
+A revoked key lists no models in `atlas`, and the gateway refuses its requests.
+
+### Not built yet: one-command terminal sign-in
+
+`atlas auth login https://ai.paraframes.org` will work once a small ParaFrames service (MIT, outside `ee/`) serves `/.well-known/opencode` with a browser sign-in flow that hands back the person's key. The engine already supports this flow and allows only `ATLAS_GATEWAY_ORIGIN` for it. Until then, use the personal key above.
+
+---
+
+## 7. Licensing
+
+| Part | License | Cost |
+|---|---|---|
+| `vendor/opencode` (the `atlas` engine) | MIT | free; keep `vendor/opencode/LICENSE` in what you ship |
+| `apps/*`, `packages/*` (desktop app) | MIT | free; keep `LICENSE` |
+| `ee/*` (Den, AI Gateway) | OpenWork EE License | free only for development and testing, evaluation (30 days), or production by an organization of **≤ 5 total users** without the Enterprise Features. Changes you make inside `ee/` belong to Different AI under that license. |
+
+ParaFrames is treating this deployment as research and testing. If Atlas Agent becomes the everyday tool for more than five people, that is production use and needs an OpenWork subscription, or Den and the gateway need replacing with your own MIT service. Build ParaFrames-specific enterprise features as a separate service outside `ee/`, so you own them. "OpenWork" and "OpenCode" are trademarks; the Atlas branding above avoids presenting the product as either.
+
+---
+
+## 8. Updating from upstream
+
+```bash
+git subtree pull --prefix vendor/opencode https://github.com/anomalyco/opencode.git v2.x.y --squash
+```
+
+Then run `make test` and the end-to-end check in section 1. ParaFrames changes in the engine are marked `ParaFrames:` and kept small:
+- `core/src/paraframes.ts`, `util/src/paraframes-hosts.ts`
+- `core/src/config.ts`, `core/src/config/plugin/policy.ts`, `core/src/config/discovery.ts`
+- `util/src/global.ts`
+- `cli/script/build.ts`, `cli/src/server-process.ts`, `cli/src/services/updater.ts`, `cli/src/index.ts`
+- user-visible strings in `cli/src` and `tui/src`
+
+Bump `constants.json` → `opencodeV2Version` to match the vendored version.

@@ -53,9 +53,6 @@ packaging/docker/workspace/
 # OS
 .DS_Store
 
-# OpenCode mirror
-vendor/opencode/
-
 # OpenCode local deps
 .opencode/node_modules/
 .opencode/bun.lock
@@ -92,3 +89,7 @@ evals/results/
 
 # Written and removed by .github/scripts/typecheck-shipped.mjs while it runs.
 .tsconfig.shipped.json
+
+# Atlas Agent build outputs (see Makefile)
+/dist/atlas/
+apps/desktop/branding/atlas/
