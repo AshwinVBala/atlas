@@ -1,0 +1,36 @@
+# Atlas Agent by ParaFrames: an enterprise build with the ParaFrames brand.
+# Build it with `make desktop` from the repository root (see SETUP_ATLAS_AGENT.md), which compiles the `atlas`
+# engine, bundles it as the app's engine, and copies the ParaFrames logo into branding/.
+extends: ./electron-builder.base.yml
+appId: org.paraframes.atlas-agent
+productName: Atlas Agent
+copyright: Copyright © ParaFrames. Built on OpenWork and OpenCode (MIT).
+extraMetadata:
+  # Enterprise: Den sign-in and activation required, no analytics, no error reports.
+  openworkDistribution: enterprise
+  # Read by electron/desktop-distribution.mjs.
+  openworkBrand:
+    appName: Atlas Agent
+    appIdentifier: org.paraframes.atlas-agent
+    protocolScheme: atlas-agent
+    cliCommand: atlas
+protocols:
+  - name: Atlas Agent
+    schemes:
+      - atlas-agent
+      # Den's sign-in hands off to openwork://den-auth; the app rewrites atlas-agent:// links to it internally.
+      - openwork
+# ParaFrames IT distributes updates; the app never reads a public release feed.
+publish: null
+mac:
+  icon: branding/atlas/icon.png
+  extendInfo:
+    NSMicrophoneUsageDescription: Atlas Agent uses the microphone when you allow a page to access audio input.
+    NSAppleEventsUsageDescription: Atlas Agent controls this app with a script when you approve a computer use task.
+    NSSpeechRecognitionUsageDescription: Atlas Agent turns your speech into text on this Mac when you dictate a message.
+win:
+  icon: branding/atlas/icon.png
+linux:
+  icon: branding/atlas/icon.png
+  executableName: atlas-agent
+artifactName: atlas-agent-${os}-${arch}-${version}.${ext}

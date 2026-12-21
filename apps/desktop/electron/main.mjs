@@ -28,7 +28,8 @@ import { registerMigrationIpc } from "./migration.mjs";
 import { createSystemProxyRelay, systemProxyRelayEnv } from "./system-proxy-relay.mjs";
 import { pickRemoteDebugPort, remoteDebugMenuItems, remoteDebugRelaunchArgs, resolveRemoteDebugPort } from "./remote-debug-port.mjs";
 import { registerSessionPins } from "./session-pins.mjs";
-import { createRuntimeManager, createSystemCaCertificateVerifyProc, enrichedPath, resolveOpenworkServerConfigPath, sandboxFeatureDenOrigin } from "./runtime.mjs";
+import { bundledEngineEnv, createRuntimeManager, createSystemCaCertificateVerifyProc, enrichedPath, resolveOpenworkServerConfigPath, sandboxFeatureDenOrigin } from "./runtime.mjs";
+import { cliInstallPlan, installCli } from "./cli-install.mjs";
 import { MANAGED_UPDATES_MESSAGE, readManagedUpdatePolicy } from "./managed-updates.mjs";
 import { createUpdatePolicyReader, readDesktopUpdateMode, UPDATE_POLICY_PENDING_MESSAGE } from "./update-policy.mjs";
 import { createUpdateGraceStore, UPDATE_GRACE_FILENAME } from "./update-grace.mjs";
@@ -98,6 +99,7 @@ import {
   desktopActivationRequired,
   enterpriseActivationComplete,
   enterprisePreactivationCommandAllowed,
+  normalizeBrandDeepLink,
   resolveDesktopDistribution,
 } from "./desktop-distribution.mjs";
 import {
@@ -205,6 +207,7 @@ const DESKTOP_DISTRIBUTION = resolveDesktopDistribution({
   isPackaged: app.isPackaged,
   packageFlavor: Reflect.get(desktopPackageMetadata, "openworkDistribution"),
   environmentFlavor: process.env.OPENWORK_DESKTOP_DISTRIBUTION,
+  packageBrand: Reflect.get(desktopPackageMetadata, "openworkBrand"),
 });
 const TAURI_APP_IDENTIFIER = DESKTOP_DISTRIBUTION.appIdentifier;
 const DEV_APP_IDENTIFIER = `${DESKTOP_DISTRIBUTION.appIdentifier}.dev`;
@@ -251,9 +254,39 @@ if (BLANK_SLATE_LAUNCH.enabled || process.env.OPENWORK_ELECTRON_USE_MOCK_KEYCHAI
 const RELEASE_DOWNLOAD_BASE_URL = "https://github.com/different-ai/openwork/releases/latest/download";
 const RELEASE_PAGE_URL = "https://github.com/different-ai/openwork/releases/latest";
 const DOCS_PAGE_URL = "https://openworklabs.com/docs";
+// A branded build can put its engine on the user's PATH (Atlas Agent: `atlas`), like an editor's `code` command.
+async function installCommandLineTool() {
+  const command = DESKTOP_DISTRIBUTION.cliCommand;
+  try {
+    const sidecars = process.resourcesPath ? [path.join(process.resourcesPath, "sidecars")] : [];
+    const plan = cliInstallPlan({
+      platform: process.platform,
+      command,
+      engineBinary: bundledEngineEnv(sidecars).OPENWORK_OPENCODE2_BIN,
+      home: app.getPath("home"),
+      localAppData: process.env.LOCALAPPDATA,
+      appName: APP_NAME,
+    });
+    const message = await installCli(plan);
+    await dialog.showMessageBox({ type: "info", message: `"${command}" command installed`, detail: message });
+  } catch (error) {
+    await dialog.showMessageBox({
+      type: "error",
+      message: `Could not install the "${command}" command`,
+      detail: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
 const applicationMenu = createApplicationMenu({
   appName: APP_NAME,
   docsUrl: DOCS_PAGE_URL,
+  commandLineItems: () => DESKTOP_DISTRIBUTION.cliCommand && app.isPackaged
+    ? [{
+        label: `Install "${DESKTOP_DISTRIBUTION.cliCommand}" Command in PATH`,
+        click: () => runDetachedTask("install command line tool", installCommandLineTool),
+      }]
+    : [],
   getWindow: () => createMainWindow(),
   closeBrowserTab: (host) => browserPanel?.closeFocusedBrowserTab(host) ?? false,
   // Read when the menu is installed, after the launch's debug port is known.
@@ -484,6 +517,7 @@ if (
   && !(process.platform === "linux" && process.env.APPIMAGE)
 ) {
   app.setAsDefaultProtocolClient(DESKTOP_PROTOCOL_SCHEME);
+  if (DESKTOP_DISTRIBUTION.sharedProtocolScheme) app.setAsDefaultProtocolClient(DESKTOP_DISTRIBUTION.sharedProtocolScheme);
 }
 const userDataPath = BLANK_SLATE_LAUNCH.userDataPath ?? resolveUserDataPath({
   appDataPath: app.getPath("appData"),
@@ -1671,6 +1705,7 @@ function forwardedDeepLinks(argv) {
     .filter(
       (entry) =>
         entry.startsWith(`${DESKTOP_PROTOCOL_SCHEME}://`) ||
+        (DESKTOP_DISTRIBUTION.sharedProtocolScheme && entry.startsWith(`${DESKTOP_DISTRIBUTION.sharedProtocolScheme}://`)) ||
         (!app.isPackaged && entry.startsWith("openwork-dev://")) ||
         entry.startsWith("https://") ||
         entry.startsWith("http://"),
@@ -1678,7 +1713,7 @@ function forwardedDeepLinks(argv) {
 }
 
 function queueDeepLinks(urls) {
-  const nextUrls = urls.filter(Boolean);
+  const nextUrls = urls.filter(Boolean).map((url) => normalizeBrandDeepLink(url, DESKTOP_DISTRIBUTION));
   if (nextUrls.length === 0) return;
   pendingDeepLinks.push(...nextUrls);
   if (mainWindow?.webContents) {
@@ -3075,7 +3110,7 @@ function assertDesktopActivation() {
     DESKTOP_DISTRIBUTION,
     workspaceStore.readDesktopBootstrapConfigSync(),
   )) {
-    throw new Error("OpenWork must be activated from your Den portal before this command is available.");
+    throw new Error(`${DESKTOP_DISTRIBUTION.appName} must be activated from your Den portal before this command is available.`);
   }
 }
 
@@ -3572,7 +3607,10 @@ const readDesktopUpdatePolicy = createUpdatePolicyReader({
     const bootstrap = workspaceStore.readDesktopBootstrapConfigSync();
     return updateGrace.allows(bootstrap.enterpriseActivation, sandboxFeatureDenOrigin(bootstrap.baseUrl), updatePolicyDenOrigin(bootstrap));
   },
-  readDevice: () => readManagedUpdatePolicy({ domain: DESKTOP_DISTRIBUTION.appIdentifier }),
+  // A branded build is updated by its organization's IT; it never reads OpenWork's release feed.
+  readDevice: () => DESKTOP_DISTRIBUTION.updates === "managed"
+    ? { managed: true, mode: "managed", source: null }
+    : readManagedUpdatePolicy({ domain: DESKTOP_DISTRIBUTION.appIdentifier }),
   readDen: async (refresh = false) => readDesktopUpdateMode({
     server: await runtimeManager.openworkServerInfo(),
     runtimeDb: process.env.OPENWORK_RUNTIME_DB?.trim() || path.join(path.dirname(resolveOpenworkServerConfigPath()), "runtime.sqlite"),

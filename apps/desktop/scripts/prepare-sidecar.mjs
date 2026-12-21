@@ -2,7 +2,7 @@ import { opencodeV1Pin, prepareOpencodeV1 } from "./prepare-opencode-v1.mjs";
 import { prepareOpencodeV2 } from "./prepare-opencode-v2.mjs";
 import { spawnSync } from "child_process";
 import { createHash } from "crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
 
@@ -146,7 +146,24 @@ prepareOpencodeV1({
   sign: process.platform === "darwin" && resolvedTargetTriple?.includes("apple-darwin") ? adHocSignDarwin : null,
 });
 
-const opencodeV2Path = await prepareOpencodeV2(sidecarDir, resolvedTargetTriple);
+// A white-label build ships its own engine, compiled from vendor/opencode (see the root Makefile), in place of the
+// upstream OpenCode v2 release. ATLAS_ENGINE_BINARY is that compiled binary for this target.
+const localEngine = process.env.ATLAS_ENGINE_BINARY?.trim() || null;
+const prepareLocalEngine = (source) => {
+  if (!existsSync(source)) {
+    console.error(`ATLAS_ENGINE_BINARY does not exist: ${source}`);
+    process.exit(1);
+  }
+  const target = join(sidecarDir, isWindowsTarget ? "opencode2.exe" : "opencode2");
+  mkdirSync(sidecarDir, { recursive: true });
+  copyFileSync(source, target);
+  chmodSync(target, 0o755);
+  if (process.platform === "darwin" && resolvedTargetTriple?.includes("apple-darwin")) adHocSignDarwin(target);
+  return target;
+};
+const opencodeV2Path = localEngine
+  ? prepareLocalEngine(resolve(localEngine))
+  : await prepareOpencodeV2(sidecarDir, resolvedTargetTriple);
 const opencodeV2TargetPath = join(sidecarDir, `opencode2-${resolvedTargetTriple}${isWindowsTarget ? ".exe" : ""}`);
 copyFileSync(opencodeV2Path, opencodeV2TargetPath);
 
@@ -161,7 +178,8 @@ const openworkServerVersion = (() => {
 
 const versions = {
   opencode2: {
-    version: JSON.parse(readFileSync(constantsPath, "utf8")).opencodeV2Version,
+    version: (localEngine && process.env.ATLAS_ENGINE_VERSION?.trim())
+      || JSON.parse(readFileSync(constantsPath, "utf8")).opencodeV2Version,
     sha256: sha256File(opencodeV2Path),
   },
   opencode: {

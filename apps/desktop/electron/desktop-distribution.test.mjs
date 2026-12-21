@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   desktopActivationRequired,
+  desktopBrand,
   enterpriseActivationComplete,
   ENTERPRISE_DESKTOP_DISTRIBUTION,
+  normalizeBrandDeepLink,
+  resolveDesktopDistribution,
 } from "./desktop-distribution.mjs";
 
 const activatedAt = "2026-01-01T00:00:00.000Z";
@@ -30,4 +33,61 @@ test("enterprise distribution still requires activation when the stored activati
   assert.equal(desktopActivationRequired(ENTERPRISE_DESKTOP_DISTRIBUTION, {
     enterpriseActivation: { activatedAt, denBaseUrl: "not a url" },
   }), true);
+});
+
+const atlasBrand = {
+  appName: "Atlas Agent",
+  appIdentifier: "org.paraframes.atlas-agent",
+  protocolScheme: "atlas-agent",
+  cliCommand: "atlas",
+};
+
+test("an enterprise build takes a valid brand and keeps enterprise behaviour", () => {
+  const distribution = resolveDesktopDistribution({ isPackaged: true, packageFlavor: "enterprise", packageBrand: atlasBrand });
+  assert.equal(distribution.flavor, "enterprise");
+  assert.equal(distribution.requireSignin, true);
+  assert.equal(distribution.requireActivation, true);
+  assert.equal(distribution.appName, "Atlas Agent");
+  assert.equal(distribution.appIdentifier, "org.paraframes.atlas-agent");
+  assert.equal(distribution.protocolScheme, "atlas-agent");
+  assert.equal(distribution.sharedProtocolScheme, "openwork");
+  assert.equal(distribution.updates, "managed");
+  assert.equal(distribution.cliCommand, "atlas");
+  assert.equal(distribution.branded, true);
+  assert.equal(ENTERPRISE_DESKTOP_DISTRIBUTION.branded, false);
+});
+
+test("a brand without a valid command installs none", () => {
+  assert.equal(desktopBrand({ ...atlasBrand, cliCommand: "rm -rf" }).cliCommand, null);
+  assert.equal(desktopBrand({ ...atlasBrand, cliCommand: undefined }).cliCommand, null);
+});
+
+test("public and cloud builds ignore a brand", () => {
+  for (const packageFlavor of ["public", "cloud"]) {
+    const distribution = resolveDesktopDistribution({ isPackaged: true, packageFlavor, packageBrand: atlasBrand });
+    assert.notEqual(distribution.appName, "Atlas Agent");
+  }
+});
+
+for (const [name, brand] of [
+  ["missing name", { ...atlasBrand, appName: " " }],
+  ["one-part identifier", { ...atlasBrand, appIdentifier: "atlas" }],
+  ["scheme with a colon", { ...atlasBrand, protocolScheme: "atlas:agent" }],
+  ["not an object", "Atlas Agent"],
+]) {
+  test(`an invalid brand falls back to the stock enterprise build: ${name}`, () => {
+    assert.equal(desktopBrand(brand), null);
+    assert.equal(
+      resolveDesktopDistribution({ isPackaged: true, packageFlavor: "enterprise", packageBrand: brand }),
+      ENTERPRISE_DESKTOP_DISTRIBUTION,
+    );
+  });
+}
+
+test("brand links are rewritten to the shared scheme; others are untouched", () => {
+  const distribution = resolveDesktopDistribution({ isPackaged: true, packageFlavor: "enterprise", packageBrand: atlasBrand });
+  assert.equal(normalizeBrandDeepLink("atlas-agent://connect?token=x", distribution), "openwork://connect?token=x");
+  assert.equal(normalizeBrandDeepLink("openwork://den-auth?grant=y", distribution), "openwork://den-auth?grant=y");
+  assert.equal(normalizeBrandDeepLink("https://paraframes.org", distribution), "https://paraframes.org");
+  assert.equal(normalizeBrandDeepLink("atlas-agent://x", ENTERPRISE_DESKTOP_DISTRIBUTION), "atlas-agent://x");
 });

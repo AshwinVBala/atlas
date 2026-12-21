@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import { useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 
 import {
   buildDenAuthUrl,
@@ -42,6 +42,9 @@ type SessionErrorSnapshot = {
   message: string | null;
 };
 
+/** This build's name: "OpenWork Enterprise", or a white-label build's own (see electron-builder `openworkBrand`). */
+const productName = () => readDesktopDistributionInfo().appName;
+
 let latestSessionError: SessionErrorSnapshot = { seq: 0, message: null };
 const sessionErrorListeners = new Set<() => void>();
 let sessionErrorSubscribed = false;
@@ -51,7 +54,7 @@ function handleSessionErrorEvent(event: WindowEventMap[typeof denSessionUpdatedE
   if (detail?.status !== "error") return;
   latestSessionError = {
     seq: latestSessionError.seq + 1,
-    message: detail.message || "Unable to finish OpenWork Enterprise sign-in.",
+    message: detail.message || `Unable to finish ${productName()} sign-in.`,
   };
   for (const listener of sessionErrorListeners) listener();
 }
@@ -89,6 +92,10 @@ export function useEnterpriseActivationRequired() {
 }
 
 function EnterpriseActivationPage({ bootstrap }: { bootstrap: DenBootstrapConfig }) {
+  // index.html says OpenWork; a white-label build names itself before any organization branding arrives.
+  useEffect(() => {
+    if (readDesktopDistributionInfo().branded) document.title = productName();
+  }, []);
   const seededServer = resolvePrefilledEnterpriseServer(bootstrap);
   const [userInteracted, setUserInteracted] = useState(false);
   const [serverInput, setServerInput] = useState<string | null>(seededServer ?? "");
@@ -155,12 +162,12 @@ function EnterpriseActivationPage({ bootstrap }: { bootstrap: DenBootstrapConfig
     setAuthBusy(true);
     setAuthError(null);
     setServerError(null);
-    setStatusMessage("Finishing OpenWork Enterprise sign-in…");
+    setStatusMessage(`Finishing ${productName()} sign-in…`);
     try {
       const result = await exchangeHandoffAndSignIn(grant, {
         baseUrl,
         desktopInitiated: true,
-        fallbackErrorMessage: "OpenWork Enterprise did not return a session token.",
+        fallbackErrorMessage: `${productName()} did not return a session token.`,
         bootstrap: {
           requireSignin: true,
           enterpriseActivation: {
@@ -177,11 +184,11 @@ function EnterpriseActivationPage({ bootstrap }: { bootstrap: DenBootstrapConfig
       }
       if (enterpriseActivationRequired(readDesktopDistributionInfo(), readDenBootstrapConfig())) {
         setStatusMessage(null);
-        setAuthError("Unable to activate OpenWork Enterprise for this organization.");
+        setAuthError(`Unable to activate ${productName()} for this organization.`);
       }
     } catch (error) {
       setStatusMessage(null);
-      const message = activationErrorMessage(error, "Unable to finish OpenWork Enterprise sign-in.");
+      const message = activationErrorMessage(error, `Unable to finish ${productName()} sign-in.`);
       if (message === linkingCancelledMessage) setServerInput(baseUrl);
       setAuthError(message);
     } finally {
@@ -262,16 +269,16 @@ function EnterpriseActivationPage({ bootstrap }: { bootstrap: DenBootstrapConfig
           data-testid="enterprise-activation-card"
         >
           <div className="flex items-center gap-2.5">
-            <img
+            {readDesktopDistributionInfo().branded ? null : <img
               src={resolveExtensionIconSrc("/openwork-mark.svg")}
               alt=""
               width={26}
               height={26}
               className="max-h-[26px] shrink-0 object-contain object-left dark:invert"
               aria-hidden="true"
-            />
+            />}
             <span className="text-[15px] font-semibold tracking-tight text-foreground">
-              OpenWork Enterprise
+              {productName()}
             </span>
           </div>
 
@@ -302,7 +309,7 @@ function EnterpriseActivationPage({ bootstrap }: { bootstrap: DenBootstrapConfig
                       setUserInteracted(true);
                       setServerInput(event.currentTarget.value);
                     }}
-                    placeholder={browserHandoff ? "Paste the sign-in code from your browser" : "openwork.acme.com"}
+                    placeholder={browserHandoff ? "Paste the sign-in code from your browser" : readDesktopDistributionInfo().branded ? "workspace.example.com" : "openwork.acme.com"}
                     autoCapitalize="none"
                     autoCorrect="off"
                     spellCheck={false}
@@ -343,7 +350,7 @@ function EnterpriseActivationPage({ bootstrap }: { bootstrap: DenBootstrapConfig
             {activePendingConfirmation ? (
               <section className="space-y-3 rounded-xl border border-border bg-muted/30 p-4">
                 <p className="text-sm leading-6 text-foreground">
-                  Connect this app to <strong className="break-all font-semibold">{activePendingConfirmation.baseUrl}</strong>? This signs you in with that organization and binds OpenWork Enterprise to it.
+                  Connect this app to <strong className="break-all font-semibold">{activePendingConfirmation.baseUrl}</strong>? This signs you in with that organization and binds {productName()} to it.
                 </p>
                 <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                   <Button
