@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   desktopActivationRequired,
   desktopBrand,
+  desktopDocsUrl,
   enterpriseActivationComplete,
   ENTERPRISE_DESKTOP_DISTRIBUTION,
   normalizeBrandDeepLink,
@@ -90,4 +91,34 @@ test("brand links are rewritten to the shared scheme; others are untouched", () 
   assert.equal(normalizeBrandDeepLink("openwork://den-auth?grant=y", distribution), "openwork://den-auth?grant=y");
   assert.equal(normalizeBrandDeepLink("https://paraframes.org", distribution), "https://paraframes.org");
   assert.equal(normalizeBrandDeepLink("atlas-agent://x", ENTERPRISE_DESKTOP_DISTRIBUTION), "atlas-agent://x");
+});
+
+test("a brand carries its organization's feedback and docs links", () => {
+  const distribution = resolveDesktopDistribution({
+    isPackaged: true,
+    packageFlavor: "enterprise",
+    packageBrand: { ...atlasBrand, feedbackUrl: " https://help.example.org/feedback ", docsUrl: "https://help.example.org/docs" },
+  });
+  assert.equal(distribution.feedbackUrl, "https://help.example.org/feedback");
+  assert.equal(distribution.docsUrl, "https://help.example.org/docs");
+  assert.equal(desktopDocsUrl(distribution, "https://openworklabs.com/docs"), "https://help.example.org/docs");
+});
+
+test("a brand without valid links opens no docs", () => {
+  for (const docsUrl of [undefined, "", "javascript:alert(1)", "file:///etc/passwd", "not a url"]) {
+    const brand = desktopBrand({ ...atlasBrand, docsUrl, feedbackUrl: docsUrl });
+    assert.equal(brand.docsUrl, null);
+    assert.equal(brand.feedbackUrl, null);
+    const distribution = resolveDesktopDistribution({ isPackaged: true, packageFlavor: "enterprise", packageBrand: { ...atlasBrand, docsUrl } });
+    assert.equal(desktopDocsUrl(distribution, "https://openworklabs.com/docs"), null);
+  }
+});
+
+test("unbranded builds keep OpenWork's docs and carry no brand links", () => {
+  for (const packageFlavor of ["public", "cloud", "enterprise"]) {
+    const distribution = resolveDesktopDistribution({ isPackaged: true, packageFlavor });
+    assert.equal(distribution.feedbackUrl, null);
+    assert.equal(distribution.docsUrl, null);
+    assert.equal(desktopDocsUrl(distribution, "https://openworklabs.com/docs"), "https://openworklabs.com/docs");
+  }
 });

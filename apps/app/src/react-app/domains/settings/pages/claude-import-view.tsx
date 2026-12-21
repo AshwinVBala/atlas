@@ -17,6 +17,7 @@ import {
   type ClaudeImportResult,
 } from "@/app/lib/claude-import";
 import { openDesktopUrl } from "@/app/lib/desktop";
+import { supportLinkUrl } from "@/app/lib/feedback";
 import type { OpenworkServerClient } from "@/app/lib/openwork-server";
 import { t } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -38,7 +39,7 @@ import {
   LayoutStack,
 } from "../settings-layout";
 
-export const CLAUDE_IMPORT_GUIDE_URL = "https://openworklabs.com/docs/start-here/import-claude-history";
+const claudeImportGuideUrl = (anchor = "") => supportLinkUrl({ kind: "docs", path: `/start-here/import-claude-history${anchor}` });
 
 export type ClaudeImportViewProps = {
   client: OpenworkServerClient | null;
@@ -259,6 +260,7 @@ function ClaudeExportSection(props: ClaudeImportViewProps) {
 
 function ExportHowTo() {
   const [open, setOpen] = useState(false);
+  const guideUrl = claudeImportGuideUrl();
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
       <CollapsibleTrigger
@@ -279,15 +281,18 @@ function ExportHowTo() {
           <li>{t("claude_import.how_to_step_3")}</li>
           <li>{t("claude_import.how_to_step_4")}</li>
         </ol>
-        <Button variant="link" size="xs" className="ml-6 mt-1" onClick={() => void openDesktopUrl(CLAUDE_IMPORT_GUIDE_URL)}>
-          {t("claude_import.open_guide")}
-        </Button>
+        {guideUrl ? (
+          <Button variant="link" size="xs" className="ml-6 mt-1" onClick={() => void openDesktopUrl(guideUrl)}>
+            {t("claude_import.open_guide")}
+          </Button>
+        ) : null}
       </CollapsibleContent>
     </Collapsible>
   );
 }
 
 function CoworkRow() {
+  const learnMoreUrl = claudeImportGuideUrl("#cowork-tasks");
   return (
     <SettingsListItem className="border-0 px-0 hover:bg-transparent">
       <SettingsListItemContent>
@@ -297,11 +302,13 @@ function CoworkRow() {
         </span>
         <SettingsListItemDescription className="whitespace-normal">{t("claude_import.cowork_state")}</SettingsListItemDescription>
       </SettingsListItemContent>
-      <SettingsListItemActions>
-        <Button variant="outline" size="sm" onClick={() => void openDesktopUrl(`${CLAUDE_IMPORT_GUIDE_URL}#cowork-tasks`)}>
-          {t("claude_import.learn_more")}
-        </Button>
-      </SettingsListItemActions>
+      {learnMoreUrl ? (
+        <SettingsListItemActions>
+          <Button variant="outline" size="sm" onClick={() => void openDesktopUrl(learnMoreUrl)}>
+            {t("claude_import.learn_more")}
+          </Button>
+        </SettingsListItemActions>
+      ) : null}
     </SettingsListItem>
   );
 }

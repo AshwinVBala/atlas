@@ -56,6 +56,7 @@ import { useOrganizationNavigation } from "@/react-app/infra/organization-naviga
 import { buildCommandPaletteSettingsItems } from "./command-palette-settings";
 import { assignmentLabel, buildSessionGroupActions, type AssignmentKind } from "@/react-app/domains/session/sidebar/session-menu-actions";
 import { sessionGroupActionsToPalette } from "./command-palette-session-actions";
+import { supportLinkUrl } from "@/app/lib/feedback";
 
 export type { PaletteItem } from "./command-palette-search";
 
@@ -205,6 +206,8 @@ export function CommandPalette(props: CommandPaletteProps) {
   const currentModelOption = props.modelOptions?.find((option) => option.providerID === props.selectedModel?.providerID && option.modelID === props.selectedModel.modelID);
   const currentModelTitle = currentModelOption ? publicModelTitle(currentModelOption) : undefined;
   const checkDesktopRestriction = useCheckDesktopRestriction();
+  const docsUrl = supportLinkUrl({ kind: "docs" });
+  const feedbackUrl = supportLinkUrl({ kind: "feedback", entrypoint: "command-palette" });
 
   const rootItems = useMemo<PaletteItem[]>(() => [
     {
@@ -318,29 +321,33 @@ export function CommandPalette(props: CommandPaletteProps) {
         setMode("accessible-items");
       },
     },
-    {
-      id: "open-docs",
-      title: t("session.support_docs"),
-      meta: t("session.cmd_settings_meta"),
-      keywords: ["help", "documentation", "guides", "support"],
-      group: ACTIONS_GROUP,
-      action: () => {
-        props.onClose();
-        openUrl("https://openwork.dev/docs");
-      },
-    },
-    {
-      id: "open-feedback",
-      title: t("session.support_feedback"),
-      meta: t("session.cmd_settings_meta"),
-      keywords: ["feedback", "issue", "bug", "support"],
-      group: ACTIONS_GROUP,
-      action: () => {
-        props.onClose();
-        openUrl("https://openwork.dev/feedback");
-      },
-    },
-  ], [accessibleTargetCount, canMoveCurrentSessionToGroup, hasNestedModelPicker, props, sessionGroupCount, currentModelTitle, modelControls, shortcutOs]);
+    ...(docsUrl
+      ? [{
+          id: "open-docs",
+          title: t("session.support_docs"),
+          meta: t("session.cmd_settings_meta"),
+          keywords: ["help", "documentation", "guides", "support"],
+          group: ACTIONS_GROUP,
+          action: () => {
+            props.onClose();
+            openUrl(docsUrl);
+          },
+        }]
+      : []),
+    ...(feedbackUrl
+      ? [{
+          id: "open-feedback",
+          title: t("session.support_feedback"),
+          meta: t("session.cmd_settings_meta"),
+          keywords: ["feedback", "issue", "bug", "support"],
+          group: ACTIONS_GROUP,
+          action: () => {
+            props.onClose();
+            openUrl(feedbackUrl);
+          },
+        }]
+      : []),
+  ], [accessibleTargetCount, canMoveCurrentSessionToGroup, hasNestedModelPicker, props, sessionGroupCount, currentModelTitle, modelControls, shortcutOs, docsUrl, feedbackUrl]);
 
   const organization = useOrganizationNavigation();
   const settingsItems = useMemo(

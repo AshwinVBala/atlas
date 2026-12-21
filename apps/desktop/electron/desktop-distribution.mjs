@@ -4,6 +4,8 @@ const UNBRANDED = Object.freeze({
   /** @type {string | null} */ sharedProtocolScheme: null,
   /** @type {string | null} */ cliCommand: null,
   /** @type {"managed" | null} */ updates: null,
+  /** @type {string | null} */ feedbackUrl: null,
+  /** @type {string | null} */ docsUrl: null,
 });
 
 export const PUBLIC_DESKTOP_DISTRIBUTION = Object.freeze({
@@ -42,6 +44,16 @@ const BRAND_COMMAND = /^[a-z][a-z0-9-]{0,31}$/;
 // Den's sign-in hands off to `openwork://den-auth`, so a branded build keeps answering on the shared scheme.
 const SHARED_PROTOCOL_SCHEME = "openwork";
 
+function brandLinkUrl(value) {
+  if (typeof value !== "string") return null;
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === "https:" || url.protocol === "http:" ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * A white-label overlay from package metadata (`openworkBrand`, written by electron-builder's extraMetadata).
  * Only enterprise builds take a brand: they already require Den sign-in and send no analytics or error reports.
@@ -67,7 +79,13 @@ export function desktopBrand(value) {
     sharedProtocolScheme: SHARED_PROTOCOL_SCHEME,
     // A branded build is distributed by its organization's IT, never from OpenWork's release feed.
     updates: "managed",
+    feedbackUrl: brandLinkUrl(value.feedbackUrl),
+    docsUrl: brandLinkUrl(value.docsUrl),
   });
+}
+
+export function desktopDocsUrl(distribution, defaultUrl) {
+  return distribution.branded ? distribution.docsUrl : defaultUrl;
 }
 
 /** Rewrites a link on a brand's own scheme to the shared scheme every parser in the app understands. */
