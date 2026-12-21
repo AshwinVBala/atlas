@@ -11,6 +11,7 @@ import {
   type DenDesktopHandoffExchange,
   type DenEnterpriseActivation,
 } from "./den";
+import { readDesktopDistributionInfo } from "./desktop";
 import { dispatchDenSessionUpdated } from "./den-session-events";
 import { restoreRememberedDenOrganization } from "./den-org-memory";
 import {
@@ -274,7 +275,7 @@ export async function commitDenEnrollment(input: {
           || denOriginComparisonKey(persistedBootstrap.enterpriseActivation.denBaseUrl) !== destinationKey
           || (destination.approvalToken && persistedBootstrap.enterpriseActivation.denApiBaseUrl !== apiBaseUrl))) {
         await setDenBootstrapConfig(bootstrapRestorePayload(previousBootstrap)).catch(() => undefined);
-        return fail("Unable to activate OpenWork Enterprise for this organization.", { grantConsumed: true, safe: true });
+        return fail(`Unable to activate ${readDesktopDistributionInfo().appName} for this organization.`, { grantConsumed: true, safe: true });
       }
       if (denOriginComparisonKey(persistedBootstrap.baseUrl) !== destinationKey) {
         await setDenBootstrapConfig(bootstrapRestorePayload(previousBootstrap)).catch(() => undefined);

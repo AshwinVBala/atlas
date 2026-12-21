@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { VENDORED_PATH, trackedFiles } from "./tracked-files.mjs";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,7 +38,8 @@ export function repositoryPolicyProblems(files, packageManager) {
     if (file === "packages/docs/openapi.json" || file.startsWith("packages/sdk/src/gen/")) {
       problems.push(`${file}: generated contract must not be tracked; remove it from Git, then run pnpm den:contract locally`);
     }
-    if (otherLockfiles.has(path.posix.basename(file))) {
+    // A vendored project keeps the lockfile of the package manager it is built with.
+    if (otherLockfiles.has(path.posix.basename(file)) && !VENDORED_PATH.test(file)) {
       problems.push(`${file}: use pnpm and pnpm-lock.yaml, not a second package manager's lockfile`);
     }
   }
@@ -46,7 +47,7 @@ export function repositoryPolicyProblems(files, packageManager) {
 }
 
 export function checkRepositoryPolicy(repoRoot = root) {
-  const files = execFileSync("git", ["ls-files", "-z", "--cached"], { cwd: repoRoot, env: cleanGitEnv(), encoding: "utf8" }).split("\0").filter(Boolean);
+  const files = trackedFiles(repoRoot, { env: cleanGitEnv() });
   const { packageManager } = JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8"));
   return repositoryPolicyProblems(files, packageManager);
 }

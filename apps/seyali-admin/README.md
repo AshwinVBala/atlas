@@ -1,0 +1,134 @@
+# Seyali Admin Console
+
+Identity, security, spend, and compliance for Seyali Agent (ParaFrames). One MIT-licensed service with its own
+SQLite database; it does not use or change anything under `ee/`.
+
+| Surface | Path | Who calls it |
+|---|---|---|
+| Seyali Guard | `/v1/*` | Seyali CLI and engine, with a member's own key (`PARAFRAMES_MODEL_BASE_URL=<console>/v1`) |
+| Policy for Seyali clients | `/seyali/v1/policy`, `/seyali/v1/coding-events`, `/seyali/v1/whoami` | Seyali CLI and engine, with a member's own key |
+| Admin API | `/api/v1/*` | The console UI (session cookie) and automation (admin API key) |
+| Sign-in | `/auth/login`, `/auth/callback`, `/auth/logout` | Browsers (OpenID Connect) |
+| Provisioning | `/scim/v2/*` | The identity provider (SCIM token) |
+| Console UI | `/` | Admins and members |
+
+## Run
+
+```bash
+pnpm --filter @openwork/seyali-admin exec node bin/seyali-admin.ts bootstrap --owner you@paraframes.org
+```
+
+```bash
+SEYALI_ADMIN_DB=/var/lib/seyali/seyali-admin.db HOST=0.0.0.0 PORT=8787 pnpm --filter @openwork/seyali-admin start
+```
+
+`bootstrap` creates the first owner and prints an admin API key that expires in 7 days. Sign in to the console
+with it, set up single sign-on under Security, then sign in with your company account. Put the service behind
+HTTPS and set Security › Proxies in front of the console to the number of proxies that append to
+`X-Forwarded-For`, so the IP allowlist sees real client addresses.
+
+## Identity and access
+
+- **Roles.** Owners hold every permission. Admins hold every permission except `owners.manage`, which covers the
+  upstream model endpoint and owner changes. Members hold what custom roles grant them, directly or through a
+  group. The organization always keeps at least one owner.
+- **Keys.** Personal keys (`sey_`) for the CLI, admin API keys (`sey_adm_`), SCIM tokens (`sey_scim_`), and console
+  sessions (`sey_ses_`). Only SHA-256 hashes are stored. An admin key acts with the permissions of the member who
+  created it.
+- **Sign out everywhere** stamps the member; every key and session issued before that moment stops working on its
+  next request. Suspending someone, or deactivating them through SCIM, does the same.
+- **Single sign-on.** OpenID Connect authorization code flow with PKCE, state, and nonce. The ID token signature is
+  checked against the provider's published keys (RS256, RS384, RS512, ES256, ES384), and so are the issuer,
+  audience, expiry, and nonce. The email must be verified and on a company domain; domains match exactly, so
+  each subdomain (`intern.paraframes.org`, `guest.paraframes.org`) is listed on its own. With auto-join on, company
+  accounts become members on first sign-in, and nobody new joins until at least one domain is listed. With Google
+  as the provider and personal accounts blocked, the ID token must carry a Workspace `hd` claim that is one of the
+  company domains, which refuses personal Google accounts registered with a company address. Writes made with a session cookie need the `x-seyali-csrf: 1` header,
+  which other sites cannot send.
+- **SCIM 2.0.** Users and groups, with `eq` filters and the PATCH forms Okta and Entra send. Groups pushed by the
+  identity provider are ordinary groups: policies, roles, and budgets attach to them.
+
+## Policy
+
+Agent rules, model access, and retention are set for the organization and, optionally, per group. A member's
+effective policy is the organization's, tightened by each of their groups:
+
+- **Agent rules:** the strictest effect wins for shell defaults and work outside the workspace; file deny lists
+  and blocked sites add up; the browser is on only if every level allows it; MCP servers must be allowed at every
+  level. Seyali clients receive them as engine policy statements from `/seyali/v1/policy`. `deny` blocks; `ask`
+  becomes an `experimental.tool.auto` deny, so the agent asks every time and never remembers the answer.
+- **Model access:** a model must match an organization or group `allow` pattern (an empty organization list allows
+  every model), match no `deny`, and, if it matches a Premium pattern, belong to a member with a Premium seat. The
+  default model and default effort come from the first group that sets them, else the organization. The maximum
+  effort is the lowest any level sets.
+- **Retention:** zero data retention applies if the organization or any of the member's groups turns it on. The
+  transcript period is the shortest set, and never under 30 days.
+- **Connectors:** remote MCP servers can only reach hosts compiled into `seyali`. Connector domains (Data &
+  compliance › Connectors) narrow that to the listed domains and their subdomains. MCP servers on the member's
+  own computer are not affected.
+
+Seyali has no public sharing of chats and sends no product feedback to vendors, so the console has no switch for
+either.
+
+Patterns use `*` for any run of characters, across folders too, so `*.env*` matches every `.env` file.
+
+## Seyali Guard
+
+For every request: the member's key, the IP allowlist, model access, the default model and effort, budgets, then
+the DLP service, in that order. A refusal is an OpenAI-style error with `type: "seyali_guard"` and is recorded in
+usage with its reason. The upstream sees the organization's key, never the member's. Streaming replies pass
+through unchanged while Guard collects text, tool calls, and token usage. Only `/v1/models` and
+`/v1/chat/completions` are served.
+
+### Budgets
+
+| Scope | Counts |
+|---|---|
+| Organization | Everyone's spend |
+| Group, shared | The spend of everyone in the group |
+| Group, each member | Each member's own spend |
+| Member | That member's spend |
+| Seat tier | Each Standard or Premium member's own spend |
+
+Periods are UTC days, ISO weeks starting Monday, and calendar months. A hard budget refuses requests once it is
+reached; a soft one serves them with an `x-seyali-budget-warning` header. Costs use Spend › Model prices, in USD per
+million tokens, with `*` patterns.
+
+### DLP hook
+
+Guard posts each request to the DLP service before the model sees it:
+
+```json
+{
+  "requestId": "req_…",
+  "member": { "id": "mem_…", "email": "dev@paraframes.org" },
+  "model": "qwen-coder",
+  "prompts": [{ "role": "user", "text": "…" }],
+  "files": [{ "name": "report.pdf", "mediaType": "application/pdf", "data": "<base64>", "url": null }],
+  "toolCalls": [{ "name": "shell", "arguments": "{…}" }],
+  "toolResults": [{ "toolCallId": "call_1", "content": "…" }]
+}
+```
+
+With a secret set, the request carries `X-Seyali-Signature: sha256=<hex HMAC-SHA256 of the body>`. The service
+answers `{"action": "allow"}`, `{"action": "block", "reason": "…"}`, or `{"action": "redact", "messages": [...]}`
+with replacement chat messages. When the service fails or times out, the request is refused unless "Refuse
+requests when DLP is unavailable" is off.
+
+## Compliance
+
+- **Transcripts** are stored per request unless zero data retention applies, and deleted after their retention
+  period unless a legal hold covers the member or everyone. Turning on organization zero data retention deletes
+  stored transcripts at the next retention run (hourly, or Data & compliance › Apply retention now).
+- **SIEM streaming.** Audit events, usage, and (when chosen) transcripts are queued and posted every 30 seconds
+  as NDJSON, oldest first, at least once, signed like the DLP hook. A failed batch stays queued.
+- **Audit log.** Every admin change, sign-in, refusal, compliance read, and SCIM change, kept for at least 180
+  days and exportable as CSV or NDJSON. CSV exports neutralize cells that a spreadsheet would read as formulas.
+
+## Tests
+
+```bash
+pnpm --filter @openwork/seyali-admin test
+```
+
+The tests run the whole service in memory against a fake upstream, DLP service, SIEM, and identity provider.

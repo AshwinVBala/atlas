@@ -1,0 +1,538 @@
+// Seyali Admin Console. Plain DOM, no build step: the console is served by the same process as its API.
+const root = document.getElementById("root")
+const KEY_STORAGE = "seyali-admin-key"
+const DAY = 86_400_000
+
+// ---------- helpers ----------
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag)
+  for (const [key, value] of Object.entries(attrs ?? {})) {
+    if (value === undefined || value === null || value === false) continue
+    if (key.startsWith("on")) node.addEventListener(key.slice(2), value)
+    else if (key === "value") node.value = value
+    else if (key === "checked") node.checked = Boolean(value)
+    else node.setAttribute(key, value === true ? "" : String(value))
+  }
+  return add(node, ...children)
+}
+
+function add(node, ...children) {
+  for (const child of children.flat()) {
+    if (child === null || child === undefined || child === false) continue
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)))
+  }
+  return node
+}
+
+function toast(message, error = false) {
+  const node = el("div", { class: error ? "toast error" : "toast", role: "status" }, message)
+  document.body.append(node)
+  setTimeout(() => node.remove(), error ? 6000 : 3000)
+}
+
+class ApiError extends Error {
+  constructor(status, message) {
+    super(message)
+    this.status = status
+  }
+}
+
+async function api(method, path, body) {
+  const headers = { "x-seyali-csrf": "1" }
+  const key = sessionStorage.getItem(KEY_STORAGE)
+  if (key) headers.authorization = `Bearer ${key}`
+  if (body !== undefined) headers["content-type"] = "application/json"
+  const response = await fetch(`/api/v1${path}`, { method, headers, credentials: "same-origin", body: body === undefined ? undefined : JSON.stringify(body) })
+  if (response.status === 204) return null
+  const type = response.headers.get("content-type") ?? ""
+  const data = type.includes("json") ? await response.json() : await response.text()
+  if (!response.ok) {
+    const message = typeof data === "object" ? data.error + (data.issues ? `: ${data.issues.map((i) => `${i.path} ${i.message}`).join("; ")}` : "") : data
+    throw new ApiError(response.status, message)
+  }
+  return data
+}
+
+async function act(work, done) {
+  try {
+    const result = await work()
+    if (done) toast(done)
+    await render()
+    return result
+  } catch (error) {
+    toast(error.message, true)
+  }
+}
+
+async function download(path, filename) {
+  const headers = {}
+  const key = sessionStorage.getItem(KEY_STORAGE)
+  if (key) headers.authorization = `Bearer ${key}`
+  const response = await fetch(`/api/v1${path}`, { headers, credentials: "same-origin" })
+  if (!response.ok) return toast((await response.json()).error ?? "Export failed", true)
+  const url = URL.createObjectURL(await response.blob())
+  el("a", { href: url, download: filename }).click()
+  URL.revokeObjectURL(url)
+}
+
+const lines = (text) => text.split("\n").map((line) => line.trim()).filter(Boolean)
+const date = (ms) => (ms ? new Date(ms).toLocaleString() : "")
+const usd = (value) => `$${Number(value ?? 0).toFixed(value && value < 1 ? 4 : 2)}`
+const field = (label, control) => el("label", { class: "field" }, el("span", {}, label), el("div", {}, control))
+const can = (permission) => state.permissions.has(permission)
+const lock = (permission) => (can(permission) ? null : el("div", { class: "locked" }, `Read only: changing this needs the ${permission} permission. An owner can grant it in Roles.`))
+
+// ---------- state & routing ----------
+
+const state = { me: null, permissions: new Set() }
+
+const PAGES = [
+  { id: "overview", label: "Overview", permission: "analytics.read", render: overview },
+  { id: "members", label: "Members", permission: "members.read", render: members },
+  { id: "groups", label: "Groups", permission: "members.read", render: groups },
+  { id: "roles", label: "Roles", permission: "members.read", render: roles },
+  { id: "policies", label: "Agent & models", permission: "members.read", render: policies },
+  { id: "spend", label: "Spend", permission: "spend.manage", render: spend },
+  { id: "security", label: "Security", permission: "members.read", render: security },
+  { id: "data", label: "Data & compliance", permission: "audit.read", render: data },
+  { id: "endpoint", label: "Model endpoint", permission: "owners.manage", render: endpoint },
+  { id: "keys", label: "My CLI keys", permission: null, render: myKeys },
+]
+
+window.addEventListener("hashchange", () => void render())
+
+async function render() {
+  try {
+    const me = await api("GET", "/me")
+    state.me = me.member
+    state.permissions = new Set(me.permissions)
+  } catch (error) {
+    if (error.status === 401 || error.status === 403) return signIn(error.message)
+    throw error
+  }
+  const visible = PAGES.filter((page) => !page.permission || can(page.permission))
+  const current = visible.find((page) => `#${page.id}` === location.hash) ?? visible[0]
+  const content = el("main", {}, el("h1", {}, current.label))
+  root.replaceChildren(
+    el(
+      "div",
+      { class: "shell" },
+      el(
+        "nav",
+        {},
+        el("div", { class: "brand" }, "Seyali Admin Console"),
+        visible.map((page) => el("a", { href: `#${page.id}`, class: page === current ? "active" : "" }, page.label)),
+        el("div", { class: "who" }, state.me.email, el("br"), `${state.me.role}`, el("br"), el("a", { href: "#", onclick: signOut }, "Sign out")),
+      ),
+      content,
+    ),
+  )
+  try {
+    await current.render(content)
+  } catch (error) {
+    add(content, el("p", { class: "muted" }, error.message))
+  }
+}
+
+function signIn(reason) {
+  const keyInput = el("input", { type: "password", placeholder: "sey_adm_…", autocomplete: "off" })
+  root.replaceChildren(
+    el(
+      "div",
+      { class: "signin" },
+      el("h1", {}, "Seyali Admin Console"),
+      reason && sessionStorage.getItem(KEY_STORAGE) ? el("p", { class: "muted" }, reason) : null,
+      el("a", { href: `/auth/login?return_to=${encodeURIComponent("/" + location.hash)}` }, el("button", { class: "primary", type: "button" }, "Sign in with your company account")),
+      el("details", {}, el("summary", { class: "muted" }, "Use an admin API key"), el("div", { class: "row" }, keyInput, el("button", { onclick: () => { sessionStorage.setItem(KEY_STORAGE, keyInput.value.trim()); void render() } }, "Continue"))),
+    ),
+  )
+}
+
+async function signOut(event) {
+  event.preventDefault()
+  sessionStorage.removeItem(KEY_STORAGE)
+  await fetch("/auth/logout", { method: "POST", credentials: "same-origin" })
+  location.hash = ""
+  await render()
+}
+
+// ---------- pages ----------
+
+async function overview(main) {
+  const since = Date.now() - 30 * DAY
+  const [byDay, byModel, byMember, adoption] = await Promise.all([
+    api("GET", `/analytics/usage?groupBy=day&since=${since}`),
+    api("GET", `/analytics/usage?groupBy=model&since=${since}`),
+    api("GET", `/analytics/usage?groupBy=member&since=${since}`),
+    api("GET", `/analytics/adoption?since=${since}`),
+  ])
+  const total = (rows, key) => rows.data.reduce((sum, row) => sum + Number(row[key] ?? 0), 0)
+  const active = new Set(byMember.data.map((row) => row.key)).size
+  add(main, 
+    el(
+      "div",
+      { class: "stats" },
+      el("div", {}, el("b", {}, usd(total(byDay, "costUsd"))), el("span", {}, "spend, 30 days")),
+      el("div", {}, el("b", {}, total(byDay, "requests").toLocaleString()), el("span", {}, "requests")),
+      el("div", {}, el("b", {}, `${active} / ${adoption.activeSeats}`), el("span", {}, "active members / seats")),
+      el("div", {}, el("b", {}, total(byDay, "blocked").toLocaleString()), el("span", {}, "blocked by policy, budget, or DLP")),
+    ),
+    el("div", { class: "row" }, ["usage", "coding"].map((kind) => el("button", { onclick: () => download(`/analytics/${kind}?since=${since}&format=csv${kind === "usage" ? "&groupBy=member" : ""}`, `seyali-${kind}.csv`) }, `Export ${kind} CSV`))),
+    el("h2", {}, "By model"),
+    usageTable(byModel.data, "Model"),
+    el("h2", {}, "By member"),
+    usageTable(byMember.data, "Member"),
+  )
+}
+
+function usageTable(rows, label) {
+  if (!rows.length) return el("p", { class: "muted" }, "No requests yet.")
+  return el(
+    "table",
+    {},
+    el("tr", {}, el("th", {}, label), ["Requests", "Input tokens", "Output tokens", "Spend", "Blocked"].map((h) => el("th", { class: "num" }, h))),
+    rows.map((row) => el("tr", {}, el("td", {}, row.key), [row.requests, row.inputTokens, row.outputTokens].map((v) => el("td", { class: "num" }, Number(v).toLocaleString())), el("td", { class: "num" }, usd(row.costUsd)), el("td", { class: "num" }, row.blocked))),
+  )
+}
+
+async function members(main) {
+  const [{ members: list }, { groups: allGroups }] = await Promise.all([api("GET", "/members"), api("GET", "/groups")])
+  const groupName = new Map(allGroups.map((group) => [group.id, group.name]))
+  const manage = can("members.manage")
+  const email = el("input", { type: "email", placeholder: "name@company.com" })
+  const role = el("select", {}, ["member", "admin", ...(can("owners.manage") ? ["owner"] : [])].map((value) => el("option", { value }, value)))
+  const tier = el("select", {}, ["standard", "premium"].map((value) => el("option", { value }, value)))
+  add(main, 
+    lock("members.manage") ??
+      el("div", { class: "row" }, email, role, tier, el("button", { class: "primary", onclick: () => act(() => api("POST", "/members", { email: email.value, role: role.value, seatTier: tier.value }), "Member added") }, "Add member")),
+    el(
+      "table",
+      {},
+      el("tr", {}, ["Member", "Role", "Seat", "Status", "Groups", "Source", ""].map((h) => el("th", {}, h))),
+      list.map((member) =>
+        el(
+          "tr",
+          {},
+          el("td", {}, member.email, member.name ? el("div", { class: "muted" }, member.name) : null),
+          el("td", {}, el("select", { disabled: !manage || (member.role === "owner" && !can("owners.manage")), onchange: (event) => act(() => api("PATCH", `/members/${member.id}`, { role: event.target.value }), "Role changed") }, ["member", "admin", "owner"].map((value) => el("option", { value, selected: value === member.role }, value)))),
+          el("td", {}, el("select", { disabled: !manage, onchange: (event) => act(() => api("PATCH", `/members/${member.id}`, { seatTier: event.target.value }), "Seat changed") }, ["standard", "premium"].map((value) => el("option", { value, selected: value === member.seat_tier }, value)))),
+          el("td", {}, el("span", { class: member.status === "active" ? "chip ok" : "chip bad" }, member.status)),
+          el("td", {}, member.groups.map((id) => el("span", { class: "chip" }, groupName.get(id) ?? id))),
+          el("td", { class: "muted" }, member.source),
+          el(
+            "td",
+            {},
+            el("div", { class: "row" },
+              can("members.signout") ? el("button", { onclick: () => confirm(`Sign ${member.email} out of the console, desktop app, and CLI now?`) && act(() => api("POST", `/members/${member.id}/sign-out`), "Signed out everywhere") }, "Sign out everywhere") : null,
+              manage ? el("button", { onclick: () => act(() => api("PATCH", `/members/${member.id}`, { status: member.status === "active" ? "suspended" : "active" }), "Updated") }, member.status === "active" ? "Suspend" : "Reactivate") : null,
+              manage ? el("button", { class: "danger", onclick: () => confirm(`Remove ${member.email}? Their keys stop working.`) && act(() => api("DELETE", `/members/${member.id}`), "Member removed") }, "Remove") : null,
+            ),
+          ),
+        ),
+      ),
+    ),
+  )
+}
+
+async function groups(main) {
+  const [{ groups: list }, { members: everyone }] = await Promise.all([api("GET", "/groups"), api("GET", "/members")])
+  const selected = list.find((group) => group.id === sessionStorage.getItem("seyali-group")) ?? list[0]
+  const name = el("input", { placeholder: "Group name" })
+  const side = el(
+    "div",
+    { class: "list" },
+    can("groups.manage") ? el("div", { class: "row" }, name, el("button", { onclick: () => act(() => api("POST", "/groups", { name: name.value }), "Group created") }, "Add")) : null,
+    list.map((group) => el("a", { href: "#groups", class: group === selected ? "active" : "", onclick: () => { sessionStorage.setItem("seyali-group", group.id); void render() } }, `${group.name} · ${group.members.length}`, group.source === "scim" ? el("span", { class: "chip" }, "SCIM") : null)),
+  )
+  const detail = el("div", {})
+  if (selected) {
+    const boxes = everyone.map((member) => el("label", { class: "row" }, el("input", { type: "checkbox", value: member.id, checked: selected.members.includes(member.id), disabled: !can("groups.manage") }), member.email))
+    add(detail, 
+      el("h2", {}, selected.name, selected.source === "scim" ? el("span", { class: "chip" }, "managed by your identity provider") : null),
+      el("div", {}, boxes),
+      can("groups.manage") ? el("div", { class: "row" }, el("button", { class: "primary", onclick: () => act(() => api("PUT", `/groups/${selected.id}/members`, { members: boxes.map((box) => box.querySelector("input")).filter((input) => input.checked).map((input) => input.value) }), "Members saved") }, "Save members"), el("button", { class: "danger", onclick: () => confirm(`Delete ${selected.name}? Its policies and budgets go with it.`) && act(() => api("DELETE", `/groups/${selected.id}`), "Group deleted") }, "Delete group")) : null,
+    )
+    const [agent, models, retention] = await Promise.all(["agent", "models", "retention"].map((kind) => api("GET", `/groups/${selected.id}/policies/${kind}`)))
+    add(detail, 
+      el("h2", {}, "Agent rules for this group"),
+      el("p", { class: "muted" }, "Added to the organization's rules; the strictest rule wins."),
+      agentForm(agent.group, (body) => api("PUT", `/groups/${selected.id}/policies/agent`, body), () => api("DELETE", `/groups/${selected.id}/policies/agent`)),
+      el("h2", {}, "Models for this group"),
+      modelForm(models.group, false, (body) => api("PUT", `/groups/${selected.id}/policies/models`, body), () => api("DELETE", `/groups/${selected.id}/policies/models`)),
+      el("h2", {}, "Transcript retention for this group"),
+      retentionForm(retention.group, (body) => api("PUT", `/groups/${selected.id}/policies/retention`, body), () => api("DELETE", `/groups/${selected.id}/policies/retention`)),
+    )
+  }
+  add(main, el("div", { class: "split" }, side, detail))
+}
+
+async function roles(main) {
+  const [{ roles: list, assignments }, { permissions }, { members: everyone }, { groups: allGroups }] = await Promise.all([api("GET", "/roles"), api("GET", "/permissions"), api("GET", "/members"), api("GET", "/groups")])
+  const label = (assignment) => assignment.subject_type === "member" ? everyone.find((m) => m.id === assignment.subject_id)?.email : `group ${allGroups.find((g) => g.id === assignment.subject_id)?.name}`
+  const editable = can("roles.manage")
+  const name = el("input", { placeholder: "e.g. Finance" })
+  add(main, 
+    el("p", { class: "muted" }, "Owners hold every permission; admins hold all but owners.manage. Members hold what their roles grant."),
+    lock("roles.manage"),
+    list.map((role) => {
+      const boxes = permissions.filter((p) => p !== "owners.manage").map((permission) => el("label", { class: "row" }, el("input", { type: "checkbox", value: permission, checked: role.permissions.includes(permission), disabled: !editable }), permission))
+      const subject = el("select", {}, everyone.map((m) => el("option", { value: `member:${m.id}` }, m.email)), allGroups.map((g) => el("option", { value: `group:${g.id}` }, `group: ${g.name}`)))
+      return el(
+        "section",
+        {},
+        el("h2", {}, role.name),
+        el("div", { class: "cols3" }, boxes),
+        el("div", {}, assignments.filter((a) => a.role_id === role.id).map((a) => el("span", { class: "chip" }, label(a), editable ? el("a", { href: "#roles", onclick: () => act(() => api("DELETE", `/roles/${role.id}/assignments/${a.subject_type}/${a.subject_id}`)) }, " ×") : null))),
+        editable ? el("div", { class: "row" }, el("button", { onclick: () => act(() => api("PATCH", `/roles/${role.id}`, { name: role.name, permissions: boxes.map((b) => b.querySelector("input")).filter((i) => i.checked).map((i) => i.value) }), "Role saved") }, "Save"), subject, el("button", { onclick: () => { const [type, id] = subject.value.split(":"); return act(() => api("POST", `/roles/${role.id}/assignments`, { subjectType: type, subjectId: id }), "Assigned") } }, "Assign"), el("button", { class: "danger", onclick: () => act(() => api("DELETE", `/roles/${role.id}`), "Role deleted") }, "Delete")) : null,
+      )
+    }),
+    editable ? el("div", { class: "row" }, name, el("button", { class: "primary", onclick: () => act(() => api("POST", "/roles", { name: name.value, permissions: [] }), "Role created") }, "Create role")) : null,
+  )
+}
+
+async function policies(main) {
+  const [agent, models] = await Promise.all([api("GET", "/policies/agent"), api("GET", "/policies/models")])
+  add(main, 
+    el("h2", {}, "Agent rules for everyone"),
+    lock("policies.manage"),
+    agentForm(agent.org, (body) => api("PUT", "/policies/agent", body)),
+    el("h2", {}, "Models for everyone"),
+    lock("models.manage"),
+    modelForm(models.org, true, (body) => api("PUT", "/policies/models", body)),
+  )
+}
+
+const EFFECTS = ["allow", "ask", "deny"]
+const select = (values, current) => el("select", {}, values.map((value) => el("option", { value, selected: value === current }, value === "" ? "not set" : value)))
+
+function agentForm(policy, save, remove) {
+  const p = policy ?? { shell: { default: "ask", rules: [] }, files: { deny: [], workspaceFolders: [], outsideWorkspace: "ask" }, browser: { enabled: false, allow: [], block: [] }, mcp: { allowedServers: [] } }
+  const shellDefault = select(EFFECTS, p.shell.default)
+  const rules = el("textarea", { placeholder: "e.g. deny  git push --force*\nallow git status*" }, p.shell.rules.map((r) => `${r.effect} ${r.pattern}`).join("\n"))
+  const deny = el("textarea", { placeholder: "e.g. *.env*\n*.pem\n*secrets*" }, p.files.deny.join("\n"))
+  const folders = el("textarea", { placeholder: "e.g. /work/projects" }, p.files.workspaceFolders.join("\n"))
+  const outside = select(EFFECTS, p.files.outsideWorkspace)
+  const browser = el("input", { type: "checkbox", checked: p.browser.enabled })
+  const allow = el("textarea", { placeholder: "e.g. https://docs.company.com/*" }, p.browser.allow.join("\n"))
+  const block = el("textarea", {}, p.browser.block.join("\n"))
+  const servers = el("textarea", { placeholder: "e.g. jira\nwiki" }, p.mcp.allowedServers.join("\n"))
+  const parseRules = () => lines(rules.value).map((line) => { const [effect, ...rest] = line.split(/\s+/); return { effect, pattern: rest.join(" ") } })
+  return el(
+    "div",
+    {},
+    field("Shell commands by default", shellDefault),
+    field("Command rules (effect, then pattern)", rules),
+    field("Files the agent may never read or edit", deny),
+    field("Extra folders the agent may use", folders),
+    field("Working outside those folders", outside),
+    field("Browser and web fetching", el("label", { class: "row" }, browser, "On")),
+    field("Only these sites (empty: any)", allow),
+    field("Never these sites", block),
+    field("MCP servers allowed, by name", servers),
+    el("div", { class: "row" },
+      el("button", { class: "primary", onclick: () => act(() => save({ shell: { default: shellDefault.value, rules: parseRules() }, files: { deny: lines(deny.value), workspaceFolders: lines(folders.value), outsideWorkspace: outside.value }, browser: { enabled: browser.checked, allow: lines(allow.value), block: lines(block.value) }, mcp: { allowedServers: lines(servers.value) } }), "Agent rules saved") }, "Save agent rules"),
+      remove && policy ? el("button", { onclick: () => act(remove, "Group rules removed") }, "Use the organization's rules only") : null,
+    ),
+  )
+}
+
+function modelForm(policy, organization, save, remove) {
+  const p = policy ?? { allow: [], deny: [], premium: [], defaultModel: null, defaultEffort: null, maxEffort: null }
+  const allow = el("textarea", { placeholder: organization ? "qwen-*\ngpt-oss-*\n(empty: every model)" : "gpt-5*" }, p.allow.join("\n"))
+  const deny = el("textarea", {}, p.deny.join("\n"))
+  const premium = el("textarea", { placeholder: "e.g. claude-opus*\ngpt-5*" }, p.premium.join("\n"))
+  const fallback = el("input", { value: p.defaultModel ?? "", placeholder: "e.g. qwen-coder" })
+  const effort = select(["", "low", "medium", "high"], p.defaultEffort ?? "")
+  const max = select(["", "low", "medium", "high"], p.maxEffort ?? "")
+  return el(
+    "div",
+    {},
+    field(organization ? "Models everyone may use" : "Extra models this group may use", allow),
+    field("Blocked models", deny),
+    organization ? field("Models that need a Premium seat", premium) : null,
+    field("Default model", fallback),
+    field("Default effort", effort),
+    field("Maximum effort", max),
+    el("div", { class: "row" },
+      el("button", { class: "primary", onclick: () => act(() => save({ allow: lines(allow.value), deny: lines(deny.value), premium: organization ? lines(premium.value) : [], defaultModel: fallback.value.trim() || null, defaultEffort: effort.value || null, maxEffort: max.value || null }), "Model access saved") }, "Save model access"),
+      remove && policy ? el("button", { onclick: () => act(remove, "Group model access removed") }, "Use the organization's only") : null,
+    ),
+  )
+}
+
+function retentionForm(policy, save, remove) {
+  const zero = el("input", { type: "checkbox", checked: policy?.zeroDataRetention ?? false })
+  const days = el("input", { type: "number", min: 30, value: policy?.transcriptDays ?? "", placeholder: "organization default" })
+  return el(
+    "div",
+    {},
+    field("Zero data retention", el("label", { class: "row" }, zero, "Never store this group's prompts and replies")),
+    field("Keep transcripts for (days, 30 or more)", days),
+    el("div", { class: "row" },
+      el("button", { class: "primary", onclick: () => act(() => save({ zeroDataRetention: zero.checked, transcriptDays: days.value ? Number(days.value) : null }), "Retention saved") }, "Save retention"),
+      remove && policy ? el("button", { onclick: () => act(remove, "Group retention removed") }, "Use the organization's") : null,
+    ),
+  )
+}
+
+async function spend(main) {
+  const [{ budgets }, settings, { groups: allGroups }, { members: everyone }] = await Promise.all([api("GET", "/budgets"), api("GET", "/settings"), api("GET", "/groups"), api("GET", "/members")])
+  const scopeName = (b) => b.scope_type === "org" ? "Organization" : b.scope_type === "tier" ? `Each ${b.scope_id} seat` : b.scope_type === "group" ? `${allGroups.find((g) => g.id === b.scope_id)?.name ?? b.scope_id}${b.pooled ? " (shared)" : " (each member)"}` : everyone.find((m) => m.id === b.scope_id)?.email ?? b.scope_id
+  const scope = el("select", {}, el("option", { value: "org:" }, "Organization"), el("option", { value: "tier:standard" }, "Each Standard seat"), el("option", { value: "tier:premium" }, "Each Premium seat"), allGroups.map((g) => el("option", { value: `group:${g.id}` }, `Group: ${g.name}`)), everyone.map((m) => el("option", { value: `member:${m.id}` }, m.email)))
+  const period = select(["day", "week", "month"], "month")
+  const limit = el("input", { type: "number", min: 0, step: "0.01", placeholder: "USD" })
+  const mode = select(["hard", "soft"], "hard")
+  const pooled = el("input", { type: "checkbox", checked: true })
+  const prices = el("textarea", { placeholder: "e.g. qwen-*        0      0\ngpt-5         1.25   10" }, Object.entries(settings.modelPrices).map(([model, price]) => `${model} ${price.input} ${price.output}`).join("\n"))
+  add(main, 
+    el("table", {}, el("tr", {}, ["Applies to", "Period", "Limit", "When reached", ""].map((h) => el("th", {}, h))),
+      budgets.map((b) => el("tr", {}, el("td", {}, scopeName(b)), el("td", {}, b.period), el("td", { class: "num" }, usd(b.limit_usd)), el("td", {}, b.mode === "hard" ? el("span", { class: "chip bad" }, "blocks") : el("span", { class: "chip warn" }, "warns")), el("td", {}, el("button", { class: "danger", onclick: () => act(() => api("DELETE", `/budgets/${b.id}`), "Budget removed") }, "Remove"))))),
+    el("div", { class: "row" }, scope, period, limit, mode, el("label", { class: "row" }, pooled, "Shared by the group"),
+      el("button", { class: "primary", onclick: () => { const [scopeType, scopeId] = scope.value.split(":"); return act(() => api("POST", "/budgets", { scopeType, scopeId, period: period.value, limitUsd: Number(limit.value), mode: mode.value, pooled: pooled.checked }), "Budget added") } }, "Add budget")),
+    el("h2", {}, "Model prices (USD per million tokens: model, input, output)"),
+    prices,
+    el("div", { class: "row" }, el("button", { onclick: () => act(() => api("PATCH", "/settings", { modelPrices: Object.fromEntries(lines(prices.value).map((line) => { const [model, input, output] = line.split(/\s+/); return [model, { input: Number(input), output: Number(output) }] })) }), "Prices saved") }, "Save prices")),
+  )
+}
+
+async function security(main) {
+  const s = await api("GET", "/settings")
+  const editable = can("security.manage")
+  const issuer = el("input", { value: s.sso.issuer ?? "", placeholder: "e.g. https://company.okta.com" })
+  const clientId = el("input", { value: s.sso.clientId ?? "" })
+  const clientSecret = el("input", { type: "password", placeholder: s.sso.clientSecret ? "set (leave empty to keep)" : "" })
+  const publicUrl = el("input", { value: s.sso.publicUrl ?? "", placeholder: "e.g. https://seyali.company.com" })
+  const domains = el("textarea", { placeholder: "e.g. paraframes.org\nintern.paraframes.org" }, s.domains.join("\n"))
+  const autoJoin = el("input", { type: "checkbox", checked: s.autoJoin })
+  const personal = el("input", { type: "checkbox", checked: s.blockPersonalAccounts })
+  const ips = el("textarea", { placeholder: "e.g. 203.0.113.0/24\n2001:db8::/32\n(empty: any address)" }, s.ipAllowlist.join("\n"))
+  const hops = el("input", { type: "number", min: 0, max: 5, value: s.trustedProxyHops })
+  const hours = el("input", { type: "number", min: 1, value: s.sessionHours })
+  const keyDays = el("input", { type: "number", min: 0, value: s.keyLifetimeDays })
+  const dlpUrl = el("input", { value: s.dlp.url ?? "", placeholder: "e.g. https://dlp.company.com/seyali" })
+  const dlpSecret = el("input", { type: "password", placeholder: s.dlp.secret ? "set (leave empty to keep)" : "" })
+  const failClosed = el("input", { type: "checkbox", checked: s.dlp.failClosed })
+  const inspect = Object.fromEntries(["prompts", "files", "toolCalls"].map((key) => [key, el("input", { type: "checkbox", checked: s.dlp.inspect[key] })]))
+  const siemUrl = el("input", { value: s.siem.url ?? "", placeholder: "e.g. https://siem.company.com/ingest" })
+  const siemSecret = el("input", { type: "password", placeholder: s.siem.secret ? "set (leave empty to keep)" : "" })
+  const include = Object.fromEntries(["audit", "usage", "transcripts"].map((key) => [key, el("input", { type: "checkbox", checked: s.siem.include[key] })]))
+  const keep = (input) => (input.value ? input.value : undefined)
+  const save = () => act(() => api("PATCH", "/settings", {
+    sso: { issuer: issuer.value.trim() || null, clientId: clientId.value.trim() || null, clientSecret: keep(clientSecret), publicUrl: publicUrl.value.trim() || null },
+    domains: lines(domains.value), autoJoin: autoJoin.checked, blockPersonalAccounts: personal.checked,
+    ipAllowlist: lines(ips.value), trustedProxyHops: Number(hops.value), sessionHours: Number(hours.value), keyLifetimeDays: Number(keyDays.value),
+    dlp: { url: dlpUrl.value.trim() || null, secret: keep(dlpSecret), failClosed: failClosed.checked, inspect: Object.fromEntries(Object.entries(inspect).map(([k, v]) => [k, v.checked])) },
+    siem: { url: siemUrl.value.trim() || null, secret: keep(siemSecret), include: Object.fromEntries(Object.entries(include).map(([k, v]) => [k, v.checked])) },
+  }), "Security settings saved")
+  const checks = (map) => el("div", { class: "row" }, Object.entries(map).map(([key, box]) => el("label", { class: "row" }, box, key)))
+  add(main, 
+    lock("security.manage"),
+    el("h2", {}, "Single sign-on (OpenID Connect)"),
+    field("Issuer", issuer), field("Client ID", clientId), field("Client secret", clientSecret), field("Console URL", publicUrl),
+    el("h2", {}, "Domains and accounts"),
+    el("p", { class: "muted" }, "Only these exact domains can sign in; list each subdomain separately. With none listed, existing members can sign in but nobody new can join."),
+    field("Company domains", domains), field("Company accounts join on first sign-in", autoJoin), field("Only Google Workspace accounts", el("label", { class: "row" }, personal, "Refuse personal Google accounts, even ones registered with a company address")),
+    el("h2", {}, "Network and sessions"),
+    field("IP allowlist", ips), field("Proxies in front of the console", hops), field("Console session (hours)", hours), field("CLI keys expire after (days, 0 = never)", keyDays),
+    el("h2", {}, "Data loss prevention"),
+    field("DLP service URL", dlpUrl), field("Signing secret", dlpSecret), field("Inspect", checks(inspect)), field("Refuse requests when DLP is unavailable", failClosed),
+    el("h2", {}, "SIEM streaming"),
+    field("SIEM URL (NDJSON over HTTPS)", siemUrl), field("Signing secret", siemSecret), field("Send", checks(include)),
+    editable ? el("div", { class: "row" }, el("button", { class: "primary", onclick: save }, "Save security settings"), el("button", { onclick: () => act(() => api("POST", "/siem/flush"), "SIEM flushed") }, "Send queued SIEM events now")) : null,
+  )
+  if (editable) {
+    const [{ keys: scim }, { keys: adminKeys }] = await Promise.all([api("GET", "/scim-tokens"), can("settings.manage") ? api("GET", "/admin-keys") : { keys: [] }])
+    add(main, 
+      el("h2", {}, "SCIM provisioning"),
+      el("p", { class: "muted" }, `SCIM base URL: ${location.origin}/scim/v2`),
+      keyTable(scim),
+      el("button", { onclick: () => issueSecret("/scim-tokens", { name: "Identity provider" }) }, "Create SCIM token"),
+      can("settings.manage") ? [el("h2", {}, "Admin API keys"), keyTable(adminKeys), el("button", { onclick: () => issueSecret("/admin-keys", { name: "Automation", days: 90 }) }, "Create admin API key")] : null,
+    )
+  }
+}
+
+function keyTable(keys) {
+  if (!keys.length) return el("p", { class: "muted" }, "None.")
+  return el("table", {}, el("tr", {}, ["Name", "Starts with", "Created", "Last used", "Expires", ""].map((h) => el("th", {}, h))),
+    keys.map((k) => el("tr", {}, el("td", {}, k.name), el("td", { class: "muted" }, `${k.prefix}…`), el("td", {}, date(k.created_at)), el("td", {}, date(k.last_used_at) || "never"), el("td", {}, k.revoked_at ? el("span", { class: "chip bad" }, "revoked") : date(k.expires_at) || "never"), el("td", {}, k.revoked_at ? null : el("button", { class: "danger", onclick: () => act(() => api("DELETE", k.kind === "personal" && k.member_id === state.me.id ? `/me/keys/${k.id}` : `/keys/${k.id}`), "Revoked") }, "Revoke")))))
+}
+
+async function issueSecret(path, body) {
+  const result = await act(() => api("POST", path, body))
+  if (!result) return
+  const dialog = el("dialog", {}, el("p", {}, "Copy it now; it is not shown again."), el("div", { class: "secret" }, result.secret), el("div", { class: "row" }, el("button", { onclick: () => { void navigator.clipboard.writeText(result.secret); toast("Copied") } }, "Copy"), el("button", { onclick: () => dialog.close() }, "Done")))
+  document.body.append(dialog)
+  dialog.showModal()
+}
+
+async function data(main) {
+  const s = await api("GET", "/settings")
+  const editable = can("retention.manage")
+  const zero = el("input", { type: "checkbox", checked: s.zeroDataRetention })
+  const transcripts = el("input", { type: "number", min: 30, value: s.retentionDays.transcripts })
+  const usageDays = el("input", { type: "number", min: 30, value: s.retentionDays.usage })
+  const auditDays = el("input", { type: "number", min: 180, value: s.retentionDays.audit })
+  const connectors = el("textarea", { placeholder: "e.g. mcp.internal.paraframes.org" }, s.collaboration.connectorDomains.join("\n"))
+  add(main, 
+    el("h2", {}, "Retention"),
+    lock("retention.manage"),
+    field("Zero data retention", el("label", { class: "row" }, zero, "Never store prompts and replies (usage metadata is kept)")),
+    field("Keep transcripts (days)", transcripts), field("Keep usage records (days)", usageDays), field("Keep audit log (days, 180 or more)", auditDays),
+    editable ? el("div", { class: "row" }, el("button", { class: "primary", onclick: () => act(() => api("PATCH", "/settings", { zeroDataRetention: zero.checked, retentionDays: { transcripts: Number(transcripts.value), usage: Number(usageDays.value), audit: Number(auditDays.value) } }), "Retention saved") }, "Save retention"), el("button", { onclick: () => act(() => api("POST", "/compliance/retention/run"), "Retention applied") }, "Apply retention now")) : null,
+    el("h2", {}, "Connectors"),
+    el("p", { class: "muted" }, "Remote connectors (MCP servers) can only reach hosts built into Seyali. List domains here to narrow that further; leave it empty to allow every built-in host. Connectors on the member's own computer are not affected."),
+    field("Connector domains", connectors),
+    can("settings.manage") ? el("button", { onclick: () => act(() => api("PATCH", "/settings", { collaboration: { connectorDomains: lines(connectors.value) } }), "Connector domains saved") }, "Save connector domains") : lock("settings.manage"),
+  )
+  if (can("compliance.read")) {
+    const { holds } = await api("GET", "/compliance/legal-holds")
+    const { members: everyone } = await api("GET", "/members")
+    const who = el("select", {}, el("option", { value: "" }, "Everyone"), everyone.map((m) => el("option", { value: m.id }, m.email)))
+    const reason = el("input", { placeholder: "Matter or case reference" })
+    const from = el("input", { type: "date" })
+    const to = el("input", { type: "date" })
+    const range = () => `since=${from.value ? Date.parse(from.value) : 0}&until=${to.value ? Date.parse(to.value) + DAY : Date.now() + 1}`
+    add(main, 
+      el("h2", {}, "Legal holds"),
+      holds.length ? el("table", {}, holds.map((h) => el("tr", {}, el("td", {}, h.member_id ? everyone.find((m) => m.id === h.member_id)?.email ?? h.member_id : "Everyone"), el("td", {}, h.reason), el("td", {}, date(h.created_at)), el("td", {}, h.released_at ? `released ${date(h.released_at)}` : editable ? el("button", { onclick: () => act(() => api("DELETE", `/compliance/legal-holds/${h.id}`), "Hold released") }, "Release") : el("span", { class: "chip warn" }, "active"))))) : el("p", { class: "muted" }, "No holds."),
+      editable ? el("div", { class: "row" }, who, reason, el("button", { onclick: () => act(() => api("POST", "/compliance/legal-holds", { memberId: who.value || null, reason: reason.value }), "Hold placed") }, "Place hold")) : null,
+      el("h2", {}, "Exports"),
+      el("div", { class: "row" }, "From", from, "to", to),
+      el("div", { class: "row" },
+        can("compliance.export") ? el("button", { onclick: () => download(`/compliance/transcripts?format=ndjson&limit=2000&${range()}${who.value ? `&member=${who.value}` : ""}`, "seyali-transcripts.ndjson") }, "Transcripts (NDJSON)") : el("span", { class: "locked" }, "Transcript export needs compliance.export"),
+        el("button", { onclick: () => download(`/audit?format=csv&limit=5000&${range()}`, "seyali-audit.csv") }, "Audit log (CSV)"),
+      ),
+    )
+  }
+  const audit = await api("GET", `/audit?since=${Date.now() - 30 * DAY}&limit=200`)
+  add(main, 
+    el("h2", {}, "Recent audit log"),
+    el("table", {}, el("tr", {}, ["When", "Who", "Action", "Target", "From"].map((h) => el("th", {}, h))), audit.data.slice().reverse().map((row) => el("tr", {}, el("td", {}, date(row.ts)), el("td", {}, row.actor), el("td", {}, row.action), el("td", {}, row.target), el("td", { class: "muted" }, row.ip)))),
+  )
+}
+
+async function endpoint(main) {
+  const s = await api("GET", "/settings")
+  const url = el("input", { value: s.upstream.baseURL ?? "", placeholder: "e.g. https://den-gateway.company.com/api/v1" })
+  const key = el("input", { type: "password", placeholder: s.upstream.apiKey ? "set (leave empty to keep)" : "" })
+  add(main, 
+    field("Upstream OpenAI-compatible URL", url),
+    field("Upstream API key", key),
+    el("button", { class: "primary", onclick: () => act(() => api("PATCH", "/settings", { upstream: { baseURL: url.value.trim() || null, apiKey: key.value || undefined } }), "Model endpoint saved") }, "Save model endpoint"),
+    el("p", { class: "muted" }, `Seyali clients use ${location.origin}/v1 with their own key.`),
+  )
+}
+
+async function myKeys(main) {
+  const { keys } = await api("GET", "/me/keys")
+  const name = el("input", { placeholder: "Laptop", value: "Laptop" })
+  add(main, 
+    el("pre", { class: "secret" }, `export PARAFRAMES_MODEL_BASE_URL=${location.origin}/v1\nexport PARAFRAMES_MODEL_API_KEY=<your key>`),
+    keyTable(keys),
+    el("div", { class: "row" }, name, el("button", { class: "primary", onclick: () => issueSecret("/me/keys", { name: name.value }) }, "Create CLI key")),
+  )
+}
+
+void render()

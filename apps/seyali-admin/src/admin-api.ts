@@ -1,0 +1,400 @@
+import type { Context, MiddlewareHandler } from "hono"
+import { Hono } from "hono"
+import { getCookie } from "hono/cookie"
+import { z, ZodError } from "zod"
+import { adoption, codingReport, GroupBy, toCsv, usageReport } from "./analytics.ts"
+import { applyRetention, listLegalHolds, listTranscripts, placeLegalHold, releaseLegalHold } from "./compliance.ts"
+import type { Db } from "./db.ts"
+import { memberEnginePolicy } from "./engine-policy.ts"
+import { audit, flushSiem, listAudit } from "./events.ts"
+import { clientIp, type NodeBindings } from "./http.ts"
+import {
+  assignRole,
+  authenticate,
+  createGroup,
+  createMember,
+  deleteGroup,
+  deleteRole,
+  getGroup,
+  getMember,
+  groupMemberIds,
+  IdentityError,
+  issueKey,
+  listGroups,
+  listKeys,
+  listMembers,
+  listRoles,
+  memberGroupIds,
+  permissionsOf,
+  PERMISSIONS,
+  removeMember,
+  renameGroup,
+  revokeKey,
+  roleAssignments,
+  saveRole,
+  setGroupMembers,
+  signOutEverywhere,
+  unassignRole,
+  updateMember,
+  type Authenticated,
+  type Permission,
+} from "./identity.ts"
+import { deletePolicy, effectiveAgentPolicy, effectiveModelAccess, effectiveRetention, readPolicy, writePolicy } from "./policy.ts"
+import { ipAllowed, readSettings, redactSettings, updateSettings } from "./settings.ts"
+import { budgetStates, createBudget, deleteBudget, listBudgets } from "./spend.ts"
+import { SESSION_COOKIE } from "./sso.ts"
+
+type Env = { Bindings: NodeBindings; Variables: { auth: Authenticated; ip: string } }
+
+const DAY = 86_400_000
+
+const SETTINGS_PERMISSION: Record<string, Permission> = {
+  orgName: "settings.manage",
+  sso: "security.manage",
+  domains: "security.manage",
+  autoJoin: "security.manage",
+  blockPersonalAccounts: "security.manage",
+  ipAllowlist: "security.manage",
+  trustedProxyHops: "security.manage",
+  sessionHours: "security.manage",
+  keyLifetimeDays: "security.manage",
+  dlp: "security.manage",
+  siem: "security.manage",
+  upstream: "owners.manage",
+  modelPrices: "spend.manage",
+  zeroDataRetention: "retention.manage",
+  retentionDays: "retention.manage",
+  collaboration: "settings.manage",
+}
+
+export function adminRoutes(db: Db) {
+  const app = new Hono<Env>()
+
+  app.onError((error, c) => {
+    if (error instanceof ZodError) return c.json({ error: "invalid", issues: error.issues.map((issue) => ({ path: issue.path.join("."), message: issue.message })) }, 400)
+    if (error instanceof IdentityError) return c.json({ error: error.message }, error.status)
+    if (error instanceof SyntaxError) return c.json({ error: "The request body is not JSON" }, 400)
+    if (error instanceof RequestError) return c.json({ error: error.message }, error.status)
+    console.error(error)
+    return c.json({ error: "Internal error" }, 500)
+  })
+
+  app.use("*", async (c, next) => {
+    const settings = readSettings(db)
+    const ip = clientIp(c, settings.trustedProxyHops)
+    if (!ipAllowed(ip, settings.ipAllowlist)) return c.json({ error: `Requests from ${ip} are not allowed by your organization` }, 403)
+    const header = c.req.header("authorization")
+    const bearer = header?.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : c.req.header("x-api-key")?.trim()
+    const cookie = bearer ? undefined : getCookie(c, SESSION_COOKIE)
+    if (cookie && c.req.method !== "GET" && c.req.header("x-seyali-csrf") !== "1") return c.json({ error: "Missing x-seyali-csrf header" }, 403)
+    const secret = bearer ?? cookie
+    const auth = secret ? authenticate(db, secret, bearer ? ["admin", "session"] : ["session"]) : undefined
+    if (!auth) return c.json({ error: "Sign in to the Seyali Admin Console" }, 401)
+    c.set("auth", auth)
+    c.set("ip", ip)
+    await next()
+  })
+
+  const can = (permission: Permission): MiddlewareHandler<Env> => async (c, next) => {
+    if (!permissionsOf(db, c.get("auth").member).has(permission)) return c.json({ error: `You need the ${permission} permission` }, 403)
+    await next()
+  }
+  const log = (c: Context<Env>, action: string, target = "", detail: Record<string, unknown> = {}) =>
+    audit(db, { actor: c.get("auth").member.email, action, target, detail, ip: c.get("ip") })
+
+  app.get("/me", (c) => {
+    const { member } = c.get("auth")
+    return c.json({ member, permissions: [...permissionsOf(db, member)] })
+  })
+
+  app.get("/permissions", (c) => c.json({ permissions: PERMISSIONS }))
+
+  app.get("/me/keys", (c) => c.json({ keys: listKeys(db, c.get("auth").member.id).filter((key) => key.kind === "personal") }))
+  app.post("/me/keys", async (c) => {
+    const { member } = c.get("auth")
+    const input = z.object({ name: z.string().max(80).default("CLI") }).parse(await c.req.json().catch(() => ({})))
+    const days = readSettings(db).keyLifetimeDays
+    const { record, secret } = issueKey(db, { memberId: member.id, kind: "personal", name: input.name, lifetimeMs: days ? days * DAY : null })
+    log(c, "key.issued", member.email, { keyId: record.id, name: record.name, self: true })
+    return c.json({ key: record, secret }, 201)
+  })
+  app.delete("/me/keys/:id", (c) => {
+    const { member } = c.get("auth")
+    const key = listKeys(db, member.id).find((item) => item.id === c.req.param("id") && item.kind === "personal")
+    if (!key) return c.json({ error: "No such key" }, 404)
+    revokeKey(db, key.id)
+    log(c, "key.revoked", member.email, { keyId: key.id, self: true })
+    return c.body(null, 204)
+  })
+
+  app.get("/settings", can("members.read"), (c) => c.json(redactSettings(readSettings(db))))
+  app.patch("/settings", async (c) => {
+    const patch = z.record(z.string(), z.unknown()).parse(await c.req.json())
+    const held = permissionsOf(db, c.get("auth").member)
+    const missing = Object.keys(patch).filter((key) => !held.has(SETTINGS_PERMISSION[key] ?? "owners.manage"))
+    if (missing.length) return c.json({ error: `You cannot change: ${missing.join(", ")}` }, 403)
+    const next = updateSettings(db, patch)
+    log(c, "settings.updated", "", { keys: Object.keys(patch) })
+    return c.json(redactSettings(next))
+  })
+
+  app.get("/members", can("members.read"), (c) =>
+    c.json({ members: listMembers(db).map((member) => ({ ...member, groups: memberGroupIds(db, member.id) })) }),
+  )
+  app.post("/members", can("members.manage"), async (c) => {
+    const input = z
+      .object({ email: z.string(), name: z.string().optional(), role: z.enum(["owner", "admin", "member"]).optional(), seatTier: z.enum(["standard", "premium"]).optional() })
+      .parse(await c.req.json())
+    if (input.role === "owner" && c.get("auth").member.role !== "owner") return c.json({ error: "Only an owner can add an owner" }, 403)
+    const member = createMember(db, input, readSettings(db).domains)
+    log(c, "member.created", member.email, { role: member.role, seatTier: member.seat_tier })
+    return c.json({ member }, 201)
+  })
+  app.patch("/members/:id", can("members.manage"), async (c) => {
+    const patch = z
+      .object({ name: z.string().optional(), role: z.enum(["owner", "admin", "member"]).optional(), seatTier: z.enum(["standard", "premium"]).optional(), status: z.enum(["active", "suspended"]).optional() })
+      .parse(await c.req.json())
+    const member = updateMember(db, c.req.param("id"), patch, c.get("auth").member)
+    log(c, "member.updated", member.email, patch)
+    return c.json({ member })
+  })
+  app.delete("/members/:id", can("members.manage"), (c) => {
+    const member = removeMember(db, c.req.param("id"), c.get("auth").member)
+    log(c, "member.removed", member.email)
+    return c.body(null, 204)
+  })
+  app.post("/members/:id/sign-out", can("members.signout"), (c) => {
+    const member = mustMember(db, c.req.param("id"))
+    const at = signOutEverywhere(db, member.id)
+    log(c, "member.signed_out_everywhere", member.email)
+    return c.json({ signedOutAt: at })
+  })
+  app.get("/members/:id/keys", can("members.read"), (c) => c.json({ keys: listKeys(db, mustMember(db, c.req.param("id")).id) }))
+  app.post("/members/:id/keys", can("members.manage"), async (c) => {
+    const member = mustMember(db, c.req.param("id"))
+    const input = z.object({ name: z.string().max(80).default("CLI") }).parse(await c.req.json().catch(() => ({})))
+    const days = readSettings(db).keyLifetimeDays
+    const { record, secret } = issueKey(db, { memberId: member.id, kind: "personal", name: input.name, lifetimeMs: days ? days * DAY : null })
+    log(c, "key.issued", member.email, { keyId: record.id, name: record.name })
+    return c.json({ key: record, secret }, 201)
+  })
+  app.delete("/keys/:id", can("members.manage"), (c) => {
+    revokeKey(db, c.req.param("id"))
+    log(c, "key.revoked", c.req.param("id"))
+    return c.body(null, 204)
+  })
+  app.get("/members/:id/effective", can("members.read"), (c) => {
+    const member = mustMember(db, c.req.param("id"))
+    const access = effectiveModelAccess(db, member)
+    return c.json({
+      agent: effectiveAgentPolicy(db, member),
+      models: { defaultModel: access.defaultModel, defaultEffort: access.defaultEffort, maxEffort: access.maxEffort },
+      retention: effectiveRetention(db, member),
+      budgets: budgetStates(db, member),
+      engine: memberEnginePolicy(db, member),
+    })
+  })
+
+  app.get("/admin-keys", can("settings.manage"), (c) => c.json({ keys: listKeys(db).filter((key) => key.kind === "admin") }))
+  app.post("/admin-keys", can("settings.manage"), async (c) => {
+    const input = z.object({ name: z.string().min(1).max(80), days: z.number().int().min(1).max(365).default(90) }).parse(await c.req.json())
+    const { record, secret } = issueKey(db, { memberId: c.get("auth").member.id, kind: "admin", name: input.name, lifetimeMs: input.days * DAY })
+    log(c, "admin_key.issued", record.id, { name: record.name })
+    return c.json({ key: record, secret }, 201)
+  })
+
+  app.get("/scim-tokens", can("security.manage"), (c) => c.json({ keys: listKeys(db).filter((key) => key.kind === "scim") }))
+  app.post("/scim-tokens", can("security.manage"), async (c) => {
+    const input = z.object({ name: z.string().min(1).max(80).default("Identity provider") }).parse(await c.req.json().catch(() => ({})))
+    const { record, secret } = issueKey(db, { memberId: c.get("auth").member.id, kind: "scim", name: input.name })
+    log(c, "scim_token.issued", record.id, { name: record.name })
+    return c.json({ key: record, secret }, 201)
+  })
+
+  app.get("/groups", can("members.read"), (c) =>
+    c.json({ groups: listGroups(db).map((group) => ({ ...group, members: groupMemberIds(db, group.id) })) }),
+  )
+  app.post("/groups", can("groups.manage"), async (c) => {
+    const group = createGroup(db, z.object({ name: z.string() }).parse(await c.req.json()))
+    log(c, "group.created", group.name)
+    return c.json({ group }, 201)
+  })
+  app.patch("/groups/:id", can("groups.manage"), async (c) => {
+    const { name } = z.object({ name: z.string().min(1) }).parse(await c.req.json())
+    renameGroup(db, c.req.param("id"), name)
+    log(c, "group.renamed", c.req.param("id"), { name })
+    return c.json({ group: getGroup(db, c.req.param("id")) })
+  })
+  app.delete("/groups/:id", can("groups.manage"), (c) => {
+    const group = getGroup(db, c.req.param("id"))
+    if (!group) return c.json({ error: "No such group" }, 404)
+    deleteGroup(db, group.id)
+    log(c, "group.deleted", group.name)
+    return c.body(null, 204)
+  })
+  app.put("/groups/:id/members", can("groups.manage"), async (c) => {
+    const { members } = z.object({ members: z.array(z.string()) }).parse(await c.req.json())
+    setGroupMembers(db, c.req.param("id"), members)
+    log(c, "group.members_set", c.req.param("id"), { count: members.length })
+    return c.json({ members: groupMemberIds(db, c.req.param("id")) })
+  })
+
+  app.get("/roles", can("members.read"), (c) => c.json({ roles: listRoles(db), assignments: roleAssignments(db) }))
+  app.post("/roles", can("roles.manage"), async (c) => {
+    const input = z.object({ name: z.string().min(1).max(80), permissions: z.array(z.string()) }).parse(await c.req.json())
+    const id = saveRole(db, input)
+    log(c, "role.created", input.name, { permissions: input.permissions })
+    return c.json({ id }, 201)
+  })
+  app.patch("/roles/:id", can("roles.manage"), async (c) => {
+    const input = z.object({ name: z.string().min(1).max(80), permissions: z.array(z.string()) }).parse(await c.req.json())
+    saveRole(db, { ...input, id: c.req.param("id") })
+    log(c, "role.updated", input.name, { permissions: input.permissions })
+    return c.json({ id: c.req.param("id") })
+  })
+  app.delete("/roles/:id", can("roles.manage"), (c) => {
+    deleteRole(db, c.req.param("id"))
+    log(c, "role.deleted", c.req.param("id"))
+    return c.body(null, 204)
+  })
+  app.post("/roles/:id/assignments", can("roles.manage"), async (c) => {
+    const input = z.object({ subjectType: z.enum(["member", "group"]), subjectId: z.string() }).parse(await c.req.json())
+    assignRole(db, c.req.param("id"), input.subjectType, input.subjectId)
+    log(c, "role.assigned", c.req.param("id"), input)
+    return c.body(null, 204)
+  })
+  app.delete("/roles/:id/assignments/:type/:subject", can("roles.manage"), (c) => {
+    const type = z.enum(["member", "group"]).parse(c.req.param("type"))
+    unassignRole(db, c.req.param("id"), type, c.req.param("subject"))
+    log(c, "role.unassigned", c.req.param("id"), { subjectType: type, subjectId: c.req.param("subject") })
+    return c.body(null, 204)
+  })
+
+  const Kind = z.enum(["agent", "models", "retention"])
+  const policyPermission = (kind: z.infer<typeof Kind>): Permission =>
+    kind === "agent" ? "policies.manage" : kind === "models" ? "models.manage" : "retention.manage"
+  app.get("/policies/:kind", can("members.read"), (c) => {
+    const kind = Kind.parse(c.req.param("kind"))
+    return c.json({ org: readPolicy(db, kind, { type: "org" }) ?? null })
+  })
+  app.put("/policies/:kind", async (c) => {
+    const kind = Kind.parse(c.req.param("kind"))
+    if (kind === "retention") return c.json({ error: "Set organization retention and zero data retention in settings" }, 400)
+    requirePermission(db, c, policyPermission(kind))
+    const body = writePolicy(db, kind, { type: "org" }, await c.req.json())
+    log(c, `policy.${kind}.updated`, "org")
+    return c.json({ org: body })
+  })
+  app.get("/groups/:id/policies/:kind", can("members.read"), (c) => {
+    const kind = Kind.parse(c.req.param("kind"))
+    return c.json({ group: readPolicy(db, kind, { type: "group", id: c.req.param("id") }) ?? null })
+  })
+  app.put("/groups/:id/policies/:kind", async (c) => {
+    const kind = Kind.parse(c.req.param("kind"))
+    requirePermission(db, c, policyPermission(kind))
+    if (!getGroup(db, c.req.param("id"))) return c.json({ error: "No such group" }, 404)
+    let body: unknown
+    try {
+      body = writePolicy(db, kind, { type: "group", id: c.req.param("id") }, await c.req.json())
+    } catch (error) {
+      if (error instanceof Error && !(error instanceof ZodError)) return c.json({ error: error.message }, 400)
+      throw error
+    }
+    log(c, `policy.${kind}.updated`, c.req.param("id"))
+    return c.json({ group: body })
+  })
+  app.delete("/groups/:id/policies/:kind", async (c) => {
+    const kind = Kind.parse(c.req.param("kind"))
+    requirePermission(db, c, policyPermission(kind))
+    deletePolicy(db, kind, c.req.param("id"))
+    log(c, `policy.${kind}.removed`, c.req.param("id"))
+    return c.body(null, 204)
+  })
+
+  app.get("/budgets", can("spend.manage"), (c) => c.json({ budgets: listBudgets(db) }))
+  app.post("/budgets", can("spend.manage"), async (c) => {
+    const id = createBudget(db, await c.req.json())
+    log(c, "budget.created", id)
+    return c.json({ id }, 201)
+  })
+  app.delete("/budgets/:id", can("spend.manage"), (c) => {
+    deleteBudget(db, c.req.param("id"))
+    log(c, "budget.deleted", c.req.param("id"))
+    return c.body(null, 204)
+  })
+
+  const range = (c: Context<Env>) => {
+    const until = Number(c.req.query("until") ?? Date.now() + 1)
+    const since = Number(c.req.query("since") ?? until - 30 * DAY)
+    if (!Number.isFinite(since) || !Number.isFinite(until) || since >= until) throw new RequestError(400, "since must be before until (epoch milliseconds)")
+    return { since, until }
+  }
+  app.get("/analytics/usage", can("analytics.read"), (c) => {
+    const rows = usageReport(db, { ...range(c), groupBy: GroupBy.parse(c.req.query("groupBy") ?? "day") })
+    return respond(c, rows)
+  })
+  app.get("/analytics/adoption", can("analytics.read"), (c) => c.json(adoption(db, range(c))))
+  app.get("/analytics/coding", can("analytics.read"), (c) => respond(c, codingReport(db, range(c))))
+
+  app.get("/audit", can("audit.read"), (c) => {
+    const { since, until } = range(c)
+    const rows = listAudit(db, { since, until, after: Number(c.req.query("after") ?? 0), limit: Number(c.req.query("limit") ?? 500) })
+    return respond(c, rows)
+  })
+
+  app.get("/compliance/transcripts", can("compliance.read"), (c) => {
+    const { since, until } = range(c)
+    const rows = listTranscripts(db, { since, until, memberId: c.req.query("member") || undefined, limit: Number(c.req.query("limit") ?? 200) })
+    if (c.req.query("format") && c.req.query("format") !== "json" && !permissionsOf(db, c.get("auth").member).has("compliance.export"))
+      return c.json({ error: "You need the compliance.export permission" }, 403)
+    log(c, "compliance.transcripts_read", c.req.query("member") ?? "", { since, until, count: rows.length, format: c.req.query("format") ?? "json" })
+    return respond(c, rows)
+  })
+  app.get("/compliance/legal-holds", can("compliance.read"), (c) => c.json({ holds: listLegalHolds(db) }))
+  app.post("/compliance/legal-holds", can("retention.manage"), async (c) => {
+    const input = z.object({ memberId: z.string().nullable(), reason: z.string().min(1).max(500) }).parse(await c.req.json())
+    if (input.memberId) mustMember(db, input.memberId)
+    const id = placeLegalHold(db, input)
+    log(c, "legal_hold.placed", input.memberId ?? "everyone", { reason: input.reason })
+    return c.json({ id }, 201)
+  })
+  app.delete("/compliance/legal-holds/:id", can("retention.manage"), (c) => {
+    releaseLegalHold(db, c.req.param("id"))
+    log(c, "legal_hold.released", c.req.param("id"))
+    return c.body(null, 204)
+  })
+  app.post("/compliance/retention/run", can("retention.manage"), (c) => {
+    const result = applyRetention(db)
+    log(c, "retention.applied", "", result)
+    return c.json(result)
+  })
+  app.post("/siem/flush", can("security.manage"), async (c) => c.json(await flushSiem(db)))
+
+  return app
+}
+
+class RequestError extends Error {
+  readonly status: 400 | 403 | 404
+  constructor(status: 400 | 403 | 404, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+function requirePermission(db: Db, c: Context<Env>, permission: Permission) {
+  if (!permissionsOf(db, c.get("auth").member).has(permission)) throw new RequestError(403, `You need the ${permission} permission`)
+}
+
+function mustMember(db: Db, id: string) {
+  const member = getMember(db, id)
+  if (!member) throw new IdentityError(404, "No such member")
+  return member
+}
+
+function respond(c: Context<Env>, rows: readonly object[]) {
+  const format = c.req.query("format") ?? "json"
+  if (format === "csv") return c.body(toCsv(rows), 200, { "content-type": "text/csv; charset=utf-8" })
+  if (format === "ndjson")
+    return c.body(rows.map((row) => JSON.stringify(row)).join("\n") + (rows.length ? "\n" : ""), 200, { "content-type": "application/x-ndjson" })
+  return c.json({ data: rows })
+}

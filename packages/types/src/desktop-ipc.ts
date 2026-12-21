@@ -162,6 +162,7 @@ export type DesktopDistributionInfo = {
   protocolScheme: string;
   requireSignin: boolean;
   requireActivation: boolean;
+  branded?: boolean;
 };
 
 /** Org + first-skill identity shared by the handoff and prepared records. */

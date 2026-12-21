@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { trackedFiles } from "../tracked-files.mjs";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
-const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean);
+// First-party files only: vendored projects pin their own runtimes.
+const tracked = trackedFiles(root, { includeVendored: false });
 const baseline = "24.24.0";
 const engine = ">=24.24.0 <25";
 
