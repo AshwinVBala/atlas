@@ -1,9 +1,10 @@
-import { randomBytes } from "node:crypto"
+import { createHash, randomBytes } from "node:crypto"
 import type { Context } from "hono"
 import { Hono } from "hono"
 import { getCookie } from "hono/cookie"
 import { z } from "zod"
 import type { Db } from "./db.ts"
+import { memberEnginePolicy } from "./engine-policy.ts"
 import { audit } from "./events.ts"
 import { clientIp, type NodeBindings } from "./http.ts"
 import { authenticate, issueKey, memberGroupIds, revokeKey, type Authenticated, type Member } from "./identity.ts"
@@ -131,7 +132,7 @@ export function denCompatibleRoutes(db: Db, fetcher: typeof fetch = fetch) {
     return c.json({ orgs: [{ ...org, role: c.get("auth").member.role }], activeOrgId: org.id, activeOrgSlug: org.slug })
   })
   app.post("/v1/me/active-organization", (c) => c.json({ organizationId: ORG_ID }))
-  app.get("/v1/me/desktop-config", (c) => c.json({}))
+  app.get("/v1/me/desktop-config", (c) => c.json(desktopConfig(db, c.get("auth").member)))
   app.get("/v1/org", (c) => c.json({ ...organization(readSettings(db)), features: {} }))
   app.get("/v1/features", (c) => c.json({ features: {} }))
   app.post("/v1/diagnostics/desktop-startup", (c) => c.body(null, 204))
@@ -162,6 +163,22 @@ export function denCompatibleRoutes(db: Db, fetcher: typeof fetch = fetch) {
 
   app.all("*", (c) => c.json({ error: "not_found", message: `${c.req.method} ${c.req.path} is not available in the Seyali Admin Console` }, 404))
   return app
+}
+
+function desktopConfig(db: Db, member: Member) {
+  const policy = memberEnginePolicy(db, member)
+  const config = { policies: policy.policies }
+  return {
+    managedOpencodeConfig: {
+      name: "seyali-agent-rules",
+      hash: createHash("sha256").update(JSON.stringify(config)).digest("hex"),
+      version: 1,
+      source: "Seyali Admin Console",
+      config,
+      locked: true,
+    },
+    ...(policy.defaultModel ? { defaultModel: { providerID: PROVIDER_ID, modelID: policy.defaultModel, source: "organization" } } : {}),
+  }
 }
 
 function user(member: Member) {

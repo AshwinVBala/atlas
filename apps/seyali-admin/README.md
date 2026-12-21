@@ -142,6 +142,10 @@ console's address (`desktop-bootstrap.json` `baseUrl`, or type it on the first-l
    whose models are the ones that person may use. The app's engine calls Guard with the person's own key, so model
    access, budgets, DLP, usage, and transcripts apply to desktop requests as they do to the CLI.
 
+`/api/den/v1/me/desktop-config` gives the app's engine the member's agent rules as the same policy statements the
+CLI receives, in a locked managed configuration the app restores if it is edited, and the organization's default
+model. Org-wide rules from **Agent & models** therefore cover the desktop app and the CLI alike.
+
 A code is refused once used, after 5 minutes, when the person is suspended, or when they were signed out everywhere
 after it was issued. Signing out of the app revokes its key. The app's Den-only screens (shared library, connectors,
 automations, cloud computers) stay hidden, because the console reports none of those features.

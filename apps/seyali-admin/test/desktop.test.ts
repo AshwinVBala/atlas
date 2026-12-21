@@ -115,3 +115,20 @@ test("an old sign-in code is refused", async () => {
   t.db.prepare("UPDATE desktop_grants SET expires_at = 0").run()
   assert.equal((await exchange(code)).status, 400)
 })
+
+test("the desktop engine gets the same agent rules as the CLI, locked, and the organization's default model", async () => {
+  const { t, den, exchange, grant } = desktopReady()
+  await t.admin("PUT", "/policies/agent", { shell: { default: "ask", rules: [{ pattern: "git *", effect: "allow" }] }, files: { deny: ["*.env*"] } })
+  await t.admin("PUT", "/policies/models", { defaultModel: "qwen-coder" })
+  const { token } = (await (await exchange((await grant()).grant)).json()) as { token: string }
+  const config = (await (await den("/v1/me/desktop-config", token)).json()) as {
+    managedOpencodeConfig: { name: string; hash: string; locked: boolean; config: { policies: { action: string; resource: string; effect: string }[] } }
+    defaultModel: { providerID: string; modelID: string }
+  }
+  const cli = (await (await t.app.request("/seyali/v1/policy", { headers: { authorization: `Bearer ${token}` } })).json()) as { policies: unknown[] }
+  assert.deepEqual(config.managedOpencodeConfig.config.policies, cli.policies)
+  assert.ok(config.managedOpencodeConfig.config.policies.some((rule) => rule.action === "tool.use" && rule.resource === "read:*.env*" && rule.effect === "deny"))
+  assert.equal(config.managedOpencodeConfig.locked, true)
+  assert.match(config.managedOpencodeConfig.hash, /^[a-f0-9]{64}$/)
+  assert.deepEqual([config.defaultModel.providerID, config.defaultModel.modelID], ["lpr_seyali", "qwen-coder"])
+})
