@@ -445,6 +445,19 @@ async function security(main) {
     editable ? el("div", { class: "row" }, el("button", { class: "primary", onclick: save }, "Save security settings"), el("button", { onclick: () => act(() => api("POST", "/siem/flush"), "SIEM flushed") }, "Send queued SIEM events now")) : null,
   )
   if (editable) {
+    const slackOn = el("input", { type: "checkbox", checked: s.slack.enabled })
+    const appToken = el("input", { type: "password", placeholder: s.slack.appToken ? "set (leave empty to keep)" : "xapp-..." })
+    const botToken = el("input", { type: "password", placeholder: s.slack.botToken ? "set (leave empty to keep)" : "xoxb-..." })
+    add(main,
+      el("h2", {}, "Slack"),
+      el("p", { class: "muted" }, "Members mention the Seyali app in Slack, or message it directly, to start a cloud run as themselves. Their request and the result pass through Slack, a service outside your infrastructure. Needs the cloud worker, Socket Mode, the bot scopes app_mentions:read, chat:write, im:history and users:read.email, and the events app_mention and message.im."),
+      field("Slack bot", el("label", { class: "row" }, slackOn, "On")),
+      field("App-level token (Socket Mode)", appToken), field("Bot token", botToken),
+      el("div", { class: "row" },
+        el("button", { class: "primary", onclick: () => act(() => api("PATCH", "/settings", { slack: { enabled: slackOn.checked, ...(appToken.value ? { appToken: appToken.value } : {}), ...(botToken.value ? { botToken: botToken.value } : {}) } }), "Slack settings saved") }, "Save Slack settings"),
+        el("button", { onclick: () => act(async () => { const result = await api("POST", "/slack/test"); toast(result.message, !result.ok) }) }, "Test connection"),
+      ),
+    )
     const [{ keys: scim }, { keys: adminKeys }] = await Promise.all([api("GET", "/scim-tokens"), can("settings.manage") ? api("GET", "/admin-keys") : { keys: [] }])
     add(main, 
       el("h2", {}, "SCIM provisioning"),

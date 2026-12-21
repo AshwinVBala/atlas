@@ -8,6 +8,7 @@ import { audit, flushSiem } from "./events.ts"
 import { createMember, findMemberByEmail, issueKey, listMembers } from "./identity.ts"
 import { readSettings } from "./settings.ts"
 import { startCloudWorker } from "./worker.ts"
+import { startSlackBot } from "./slack.ts"
 
 const USAGE = `seyali-admin: Seyali Admin Console and Seyali Guard
 
@@ -61,11 +62,13 @@ async function run(db: Db) {
     }
   }, 15_000)
   const worker = cloudWorker(db)
+  const slack = startSlackBot(db, { onError: (error) => console.error("Slack", error) })
   await new Promise<void>((resolve) => {
     const stop = () => {
       clearInterval(siem)
       clearInterval(retention)
       clearInterval(scheduler)
+      slack.stop()
       void (worker?.stop() ?? Promise.resolve()).finally(() => server.close(() => resolve()))
     }
     process.once("SIGINT", stop)

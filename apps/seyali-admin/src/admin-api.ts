@@ -46,6 +46,7 @@ import { adminConnectionJson, ConnectorError, createConnection, deleteConnection
 import { accessJson, addGrant, createPlugin, LibraryError, objectJson, objectsOf, pluginJson, removeGrant, setStatus, updateObject, visiblePlugins } from "./library.ts"
 import { catalog, createProvider, deleteProvider, getProvider, listProviders, ProviderError, providerCatalog, redactProvider, updateProvider } from "./providers.ts"
 import { adminAutomation, adminOverview, AutomationRequestError, cancelRun, getAutomation, getRun, setActive } from "./automations.ts"
+import { testSlack } from "./slack.ts"
 import { SESSION_COOKIE } from "./sso.ts"
 
 type Env = { Bindings: NodeBindings; Variables: { auth: Authenticated; ip: string } }
@@ -64,6 +65,7 @@ const SETTINGS_PERMISSION: Record<string, Permission> = {
   keyLifetimeDays: "security.manage",
   dlp: "security.manage",
   siem: "security.manage",
+  slack: "security.manage",
   modelPrices: "spend.manage",
   zeroDataRetention: "retention.manage",
   retentionDays: "retention.manage",
@@ -219,6 +221,7 @@ export function adminRoutes(db: Db, fetcher: typeof fetch = fetch) {
     return c.body(null, 204)
   })
 
+  app.post("/slack/test", can("security.manage"), async (c) => c.json(await testSlack(db, fetcher)))
   app.get("/connectors", can("connectors.manage"), (c) => c.json({ connectors: listConnections(db).map(adminConnectionJson) }))
   app.post("/connectors", can("connectors.manage"), async (c) => {
     const connection = createConnection(db, c.get("auth").member, await c.req.json())

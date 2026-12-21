@@ -225,6 +225,20 @@ Run results and event text follow the owner's retention: under zero data retenti
 counts still are), and the retention run clears them once the transcript period has passed, except for members
 under a legal hold.
 
+## Slack
+
+Off by default. When an owner or admin turns it on under **Security › Slack**, members mention the Seyali app in a
+channel, or message it directly, and the console starts a cloud run as that member and replies in the thread with
+the result. Requests and results pass through Slack, which is outside your infrastructure.
+
+- The console connects out to Slack with Socket Mode, so it needs no public address. It needs an app-level token
+  (`xapp-`, scope `connections:write`) and a bot token (`xoxb-`) with `app_mentions:read`, `chat:write`,
+  `im:history` and `users:read.email`, subscribed to the `app_mention` and `message.im` events.
+- The Slack user is matched to a member by email. Anyone else is turned away, and so are bot messages.
+- Runs go through the cloud worker, so they get the member's models, budgets, DLP and agent rules. Without a
+  running worker the bot says so instead of starting anything.
+- Every delivery is acknowledged; an event Slack delivers twice is handled once. Starts and refusals are audited.
+
 ## Compliance
 
 - **Transcripts** are stored per request unless zero data retention applies, and deleted after their retention

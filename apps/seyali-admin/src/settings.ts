@@ -58,6 +58,13 @@ export const SettingsSchema = z.object({
       audit: z.number().int().min(MIN_AUDIT_RETENTION_DAYS).max(3650).default(365),
     })
     .default({ transcripts: 365, usage: 730, audit: 365 }),
+  slack: z
+    .object({
+      enabled: z.boolean().default(false),
+      appToken: z.string().trim().startsWith("xapp-", "The app-level token starts with xapp-").nullable().default(null),
+      botToken: z.string().trim().startsWith("xoxb-", "The bot token starts with xoxb-").nullable().default(null),
+    })
+    .default({ enabled: false, appToken: null, botToken: null }),
   collaboration: z
     .object({
       connectorDomains: z.array(domain).default([]),
@@ -86,6 +93,7 @@ export function redactSettings(settings: Settings) {
     ...settings,
     sso: { ...settings.sso, clientSecret: set(settings.sso.clientSecret) },
     dlp: { ...settings.dlp, secret: set(settings.dlp.secret) },
+    slack: { ...settings.slack, appToken: set(settings.slack.appToken), botToken: set(settings.slack.botToken) },
     siem: { ...settings.siem, secret: set(settings.siem.secret) },
   }
 }
