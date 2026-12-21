@@ -97,7 +97,7 @@ test("a brand carries its organization's feedback and docs links", () => {
   const distribution = resolveDesktopDistribution({
     isPackaged: true,
     packageFlavor: "enterprise",
-    packageBrand: { ...atlasBrand, feedbackUrl: " https://help.example.org/feedback ", docsUrl: "https://help.example.org/docs" },
+    packageBrand: { ...seyaliBrand, feedbackUrl: " https://help.example.org/feedback ", docsUrl: "https://help.example.org/docs" },
   });
   assert.equal(distribution.feedbackUrl, "https://help.example.org/feedback");
   assert.equal(distribution.docsUrl, "https://help.example.org/docs");
@@ -106,10 +106,10 @@ test("a brand carries its organization's feedback and docs links", () => {
 
 test("a brand without valid links opens no docs", () => {
   for (const docsUrl of [undefined, "", "javascript:alert(1)", "file:///etc/passwd", "not a url"]) {
-    const brand = desktopBrand({ ...atlasBrand, docsUrl, feedbackUrl: docsUrl });
+    const brand = desktopBrand({ ...seyaliBrand, docsUrl, feedbackUrl: docsUrl });
     assert.equal(brand.docsUrl, null);
     assert.equal(brand.feedbackUrl, null);
-    const distribution = resolveDesktopDistribution({ isPackaged: true, packageFlavor: "enterprise", packageBrand: { ...atlasBrand, docsUrl } });
+    const distribution = resolveDesktopDistribution({ isPackaged: true, packageFlavor: "enterprise", packageBrand: { ...seyaliBrand, docsUrl } });
     assert.equal(desktopDocsUrl(distribution, "https://openworklabs.com/docs"), null);
   }
 });
