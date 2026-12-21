@@ -4,6 +4,7 @@ import { adminRoutes } from "./admin-api.ts"
 import type { Db } from "./db.ts"
 import { denCompatibleRoutes, desktopWebRoutes } from "./desktop-api.ts"
 import { guardRoutes, type GuardOptions } from "./guard.ts"
+import { mcpRoutes } from "./mcp.ts"
 import { memberRoutes } from "./member-api.ts"
 import { scimRoutes } from "./scim.ts"
 import { SsoError, ssoRoutes } from "./sso.ts"
@@ -39,6 +40,7 @@ export function createApp(db: Db, options: GuardOptions = {}) {
   })
   app.route("/", desktopWebRoutes(db))
   app.route("/api/den", denCompatibleRoutes(db, options.fetcher))
+  app.route("/mcp", mcpRoutes(db))
   app.route("/v1", guardRoutes(db, options))
   app.route("/seyali/v1", memberRoutes(db))
   app.route("/api/v1", adminRoutes(db, options.fetcher))

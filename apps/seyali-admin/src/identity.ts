@@ -21,6 +21,7 @@ export const PERMISSIONS = [
   "compliance.export",
   "retention.manage",
   "settings.manage",
+  "library.manage",
   "owners.manage",
 ] as const
 

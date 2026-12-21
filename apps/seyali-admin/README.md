@@ -150,6 +150,23 @@ A code is refused once used, after 5 minutes, when the person is suspended, or w
 after it was issued. Signing out of the app revokes its key. The app's Den-only screens (shared library, connectors,
 automations, cloud computers) stay hidden, because the console reports none of those features.
 
+## Shared library
+
+Skills, agents and commands can be shared across the organization. A plugin holds one or more of them and belongs
+to the member who published it, from the desktop app's Library, from chat when the agent saves a skill, or from the
+console's **Library** page. It is private until shared with people, groups, or everyone. Its owner and members with
+`library.manage` can change, share and archive it; every change is in the audit log.
+
+Engines reach shared skills through the console's MCP server at `/mcp/agent`, which the desktop app registers as
+`openwork-cloud` with the member's own key (`/api/den/v1/mcp/token`). It serves:
+
+- `skill://index.json`: the skills shared with that member, each with a capability name and a SHA-256 digest of
+  its `SKILL.md`, and `skill://<plugin>/<skill>/SKILL.md` for each body.
+- Tools: `list_skills`, `search_capabilities`, `get_skill`, `execute_capability`, `create_skill` (saves a private
+  skill for the caller), and `update_skill` (only for skills the caller may change).
+
+The desktop engine's rules allow the `openwork-cloud` MCP server and no other unless **Agent & models** allows it.
+
 ## Compliance
 
 - **Transcripts** are stored per request unless zero data retention applies, and deleted after their retention

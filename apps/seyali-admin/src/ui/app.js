@@ -97,6 +97,7 @@ const PAGES = [
   { id: "security", label: "Security", permission: "members.read", render: security },
   { id: "data", label: "Data & compliance", permission: "audit.read", render: data },
   { id: "providers", label: "Model providers", permission: "models.manage", render: providers },
+  { id: "library", label: "Library", permission: "library.manage", render: libraryPage },
   { id: "keys", label: "My CLI keys", permission: null, render: myKeys },
 ]
 
@@ -571,6 +572,47 @@ async function providers(main) {
       prefix: prefix.value.trim() || null,
       models: lines(modelList.value),
     }), "Provider added") }, "Add provider"),
+  )
+}
+
+async function libraryPage(main) {
+  const [{ plugins }, { groups: allGroups }] = await Promise.all([api("GET", "/library"), api("GET", "/groups")])
+  const sharedWith = (p) => p.access.map((grant) => grant.orgWide ? "everyone" : grant.teamId ? `group ${allGroups.find((g) => g.id === grant.teamId)?.name ?? ""}` : "a person").join(", ") || "only the owner"
+  add(main,
+    el("p", { class: "muted" }, "Skills, agents and commands shared through Seyali. Members publish from the desktop app or ask their agent to save a skill; skills shared with them reach their agent automatically."),
+    el("table", {},
+      el("tr", {}, ["Name", "Owner", "Contents", "Shared with", "State", ""].map((h) => el("th", {}, h))),
+      plugins.map((p) => el("tr", {},
+        el("td", {}, p.name, p.description ? el("div", { class: "muted" }, p.description) : null),
+        el("td", {}, p.owner),
+        el("td", {}, p.items.map((item) => `${item.objectType} ${item.currentRelativePath}`).join(", ")),
+        el("td", {}, sharedWith(p)),
+        el("td", {}, p.status === "active" ? el("span", { class: "chip ok" }, "active") : el("span", { class: "chip" }, "archived")),
+        el("td", { class: "row" },
+          p.access.some((grant) => grant.orgWide)
+            ? el("button", { onclick: () => act(() => api("DELETE", `/library/${p.id}/access/orgwide_${p.id}`), "No longer shared with everyone") }, "Unshare everyone")
+            : el("button", { onclick: () => act(() => api("POST", `/library/${p.id}/access`, { orgWide: true }), "Shared with everyone") }, "Share with everyone"),
+          p.status === "active"
+            ? el("button", { class: "danger", onclick: () => act(() => api("POST", `/library/${p.id}/archive`), "Archived") }, "Archive")
+            : el("button", { onclick: () => act(() => api("POST", `/library/${p.id}/restore`), "Restored") }, "Restore"),
+        ),
+      )),
+    ),
+  )
+  const name = el("input", { placeholder: "e.g. Release notes" })
+  const description = el("input", { placeholder: "e.g. Write release notes from merged pull requests" })
+  const body = el("textarea", { placeholder: "What the agent should do when this skill applies" })
+  const everyone = el("input", { type: "checkbox", checked: true })
+  add(main,
+    el("h2", {}, "Add a skill"),
+    field("Name", name), field("Description", description), field("Instructions (SKILL.md)", body),
+    field("Share with everyone", el("label", { class: "row" }, everyone, "Every member's agent can use it")),
+    el("button", { class: "primary", onclick: () => act(() => api("POST", "/library", {
+      name: name.value.trim(),
+      description: description.value.trim(),
+      orgWide: everyone.checked,
+      components: [{ type: "skill", input: { rawSourceText: body.value, metadata: { name: name.value.trim(), description: description.value.trim() } } }],
+    }), "Skill added") }, "Add skill"),
   )
 }
 

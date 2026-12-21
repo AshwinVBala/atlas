@@ -198,6 +198,48 @@ const migrations: readonly string[] = [
     used_at INTEGER
   );
   `,
+  `
+  CREATE TABLE plugins (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    owner_member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    org_wide INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived')),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE config_objects (
+    id TEXT PRIMARY KEY,
+    plugin_id TEXT NOT NULL REFERENCES plugins(id) ON DELETE CASCADE,
+    object_type TEXT NOT NULL CHECK (object_type IN ('skill', 'agent', 'command')),
+    name TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    current_version_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (plugin_id, object_type, name)
+  );
+
+  CREATE TABLE config_versions (
+    id TEXT PRIMARY KEY,
+    config_object_id TEXT NOT NULL REFERENCES config_objects(id) ON DELETE CASCADE,
+    raw_source_text TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE plugin_access (
+    id TEXT PRIMARY KEY,
+    plugin_id TEXT NOT NULL REFERENCES plugins(id) ON DELETE CASCADE,
+    member_id TEXT REFERENCES members(id) ON DELETE CASCADE,
+    group_id TEXT REFERENCES groups(id) ON DELETE CASCADE,
+    org_wide INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  );
+  `,
 ]
 
 export function openDb(path: string): Db {

@@ -7,9 +7,25 @@ import type { Db } from "./db.ts"
 import { memberEnginePolicy } from "./engine-policy.ts"
 import { audit } from "./events.ts"
 import { clientIp, type NodeBindings } from "./http.ts"
-import { authenticate, issueKey, memberGroupIds, revokeKey, type Authenticated, type Member } from "./identity.ts"
+import { authenticate, issueKey, listGroups, listMembers, memberGroupIds, permissionsOf, revokeKey, type Authenticated, type Member } from "./identity.ts"
+import {
+  accessJson,
+  addGrant,
+  createPlugin,
+  getPlugin,
+  LibraryError,
+  libraryItemJson,
+  membershipsJson,
+  objectJson,
+  objectsOf,
+  pluginJson,
+  removeGrant,
+  setStatus,
+  updateObject,
+  visiblePlugins,
+} from "./library.ts"
 import { hashSecret, now } from "./ids.ts"
-import { one } from "./json.ts"
+import { many, one } from "./json.ts"
 import { effectiveModelAccess } from "./policy.ts"
 import { catalog } from "./providers.ts"
 import { readSettings, type Settings } from "./settings.ts"
@@ -96,6 +112,12 @@ type DenEnv = { Bindings: NodeBindings; Variables: { auth: Authenticated } }
 export function denCompatibleRoutes(db: Db, fetcher: typeof fetch = fetch) {
   const app = new Hono<DenEnv>()
 
+  app.onError((failure, c) => {
+    if (failure instanceof LibraryError) return c.json({ error: "library_error", message: failure.message }, failure.status)
+    if (failure instanceof z.ZodError) return c.json({ error: "invalid_request", message: failure.issues.map((issue) => issue.message).join("; ") }, 400)
+    throw failure
+  })
+
   app.post("/v1/auth/desktop-handoff/exchange", async (c) => {
     const body = z.object({ grant: z.string().min(12).max(200) }).safeParse(await c.req.json().catch(() => null))
     if (!body.success) return c.json({ error: "invalid_grant", message: "The sign-in code is missing or malformed" }, 400)
@@ -113,7 +135,7 @@ export function denCompatibleRoutes(db: Db, fetcher: typeof fetch = fetch) {
     const auth = authenticate(db, secret, ["personal"])
     if (!auth) return c.json({ error: "invalid_grant", message: "Sign-in could not be completed" }, 500)
     audit(db, { actor: auth.member.email, action: "desktop.signed_in", target: auth.member.email, ip: clientIp(c, settings.trustedProxyHops) })
-    return c.json({ token: secret, user: user(auth.member), organization: organization(settings), connectEnabled: false })
+    return c.json({ token: secret, user: user(auth.member), organization: organization(settings), connectEnabled: true })
   })
 
   app.use("*", async (c, next) => {
@@ -133,7 +155,7 @@ export function denCompatibleRoutes(db: Db, fetcher: typeof fetch = fetch) {
   })
   app.post("/v1/me/active-organization", (c) => c.json({ organizationId: ORG_ID }))
   app.get("/v1/me/desktop-config", (c) => c.json(desktopConfig(db, c.get("auth").member)))
-  app.get("/v1/org", (c) => c.json({ ...organization(readSettings(db)), features: {} }))
+  app.get("/v1/org", (c) => c.json(orgDirectory(db, c.get("auth").member)))
   app.get("/v1/features", (c) => c.json({ features: {} }))
   app.post("/v1/diagnostics/desktop-startup", (c) => c.body(null, 204))
 
@@ -154,6 +176,83 @@ export function denCompatibleRoutes(db: Db, fetcher: typeof fetch = fetch) {
     return c.json({ llmProvider: { ...(await llmProvider(db, c, fetcher)), apiKey: header.slice(7).trim() } })
   })
 
+  app.post("/v1/mcp/token", (c) => {
+    const { key } = c.get("auth")
+    const settings = readSettings(db)
+    const origin = publicUrl(settings) ?? new URL(c.req.url).origin
+    const expiresAt = new Date(key.expires_at ?? now() + 365 * DAY).toISOString()
+    const token = (c.req.header("authorization") ?? "").slice(7).trim()
+    return c.json({ token, expiresAt, appHostToken: token, appHostExpiresAt: expiresAt, organizationId: ORG_ID, scopes: ["mcp:read", "mcp:write"], resource: `${origin}/mcp` })
+  })
+
+  app.get("/v1/me/library", (c) => {
+    const { member } = c.get("auth")
+    const names = new Map(listMembers(db).map((person) => [person.id, person.name || person.email]))
+    return c.json({ items: visiblePlugins(db, member).map((plugin) => libraryItemJson(db, member, plugin, names.get(plugin.owner_member_id) ?? "")) })
+  })
+  app.get("/v1/marketplaces", (c) => c.json({ items: [] }))
+  app.get("/v1/resources/marketplace-capabilities", (c) => c.json({ items: [] }))
+  app.get("/v1/org/inventory-revision", (c) => c.json({ revision: libraryRevision(db) }))
+
+  app.get("/v1/plugins", (c) => {
+    const { member } = c.get("auth")
+    const status = c.req.query("status") === "archived" ? "archived" : "active"
+    const withAccess = c.req.query("includeAccess") === "true"
+    return c.json({ items: visiblePlugins(db, member, status).map((plugin) => ({ ...pluginJson(db, plugin), ...(withAccess ? { access: accessJson(db, plugin) } : {}) })) })
+  })
+  app.post("/v1/plugins", async (c) => {
+    const { member } = c.get("auth")
+    const { plugin } = createPlugin(db, member, await c.req.json())
+    audit(db, { actor: member.email, action: "library.plugin_created", target: plugin.name, detail: { pluginId: plugin.id, via: "desktop" } })
+    return c.json({ item: { id: plugin.id } }, 201)
+  })
+  app.get("/v1/resolved-plugins", (c) => {
+    const { member } = c.get("auth")
+    const plugins: Record<string, { items: unknown[] }> = {}
+    const failures: Record<string, { status: number; error: string }> = {}
+    for (const id of (c.req.query("pluginIds") ?? "").split(",").filter(Boolean)) {
+      const plugin = getPlugin(db, id)
+      if (plugin && visiblePlugins(db, member, "all").some((item) => item.id === id)) plugins[id] = { items: membershipsJson(db, plugin) }
+      else failures[id] = { status: 404, error: "not_found" }
+    }
+    return c.json({ plugins, failures })
+  })
+  app.get("/v1/plugins/:id/resolved", (c) => c.json({ items: membershipsJson(db, visible(db, c.get("auth").member, c.req.param("id"))) }))
+  app.get("/v1/plugins/:id/config-objects", (c) => c.json({ items: membershipsJson(db, visible(db, c.get("auth").member, c.req.param("id"))) }))
+  app.get("/v1/plugins/:id/access", (c) => c.json({ items: accessJson(db, visible(db, c.get("auth").member, c.req.param("id"))) }))
+  app.post("/v1/plugins/:id/access", async (c) => {
+    const { member } = c.get("auth")
+    const grant = addGrant(db, member, c.req.param("id"), await c.req.json())
+    audit(db, { actor: member.email, action: "library.shared", target: c.req.param("id"), detail: grant })
+    return c.json({ item: grant }, 201)
+  })
+  app.delete("/v1/plugins/:id/access/:grantId", (c) => {
+    const { member } = c.get("auth")
+    removeGrant(db, member, c.req.param("id"), c.req.param("grantId"))
+    audit(db, { actor: member.email, action: "library.unshared", target: c.req.param("id"), detail: { grantId: c.req.param("grantId") } })
+    return c.body(null, 204)
+  })
+  for (const [path, status] of [["archive", "archived"], ["restore", "active"]] as const) {
+    app.post(`/v1/plugins/:id/${path}`, (c) => {
+      const { member } = c.get("auth")
+      const plugin = setStatus(db, member, c.req.param("id"), status)
+      audit(db, { actor: member.email, action: `library.${path}d`, target: plugin.name, detail: { pluginId: plugin.id } })
+      return c.json({ item: pluginJson(db, plugin) })
+    })
+  }
+  app.get("/v1/config-objects/:id/versions/latest", (c) => {
+    const { member } = c.get("auth")
+    const object = objectFor(db, member, c.req.param("id"))
+    return c.json({ item: objectJson(db, object).latestVersion })
+  })
+  app.post("/v1/config-objects/:id/versions", async (c) => {
+    const { member } = c.get("auth")
+    const input = z.object({ input: z.object({ rawSourceText: z.string().min(1).max(200_000), metadata: z.object({ description: z.string().max(1_024).optional() }).optional() }) }).parse(await c.req.json())
+    const { plugin, object } = updateObject(db, member, c.req.param("id"), { rawSourceText: input.input.rawSourceText, ...(input.input.metadata?.description ? { description: input.input.metadata.description } : {}) })
+    audit(db, { actor: member.email, action: "library.item_updated", target: plugin.name, detail: { configObjectId: object.id } })
+    return c.json({ item: objectJson(db, object).latestVersion }, 201)
+  })
+
   app.post("/api/auth/sign-out", (c) => {
     const { key, member } = c.get("auth")
     revokeKey(db, key.id)
@@ -167,7 +266,7 @@ export function denCompatibleRoutes(db: Db, fetcher: typeof fetch = fetch) {
 
 function desktopConfig(db: Db, member: Member) {
   const policy = memberEnginePolicy(db, member)
-  const config = { policies: policy.policies }
+  const config = { policies: [...policy.policies, { action: "mcp.use", resource: "openwork-cloud", effect: "allow" }] }
   return {
     managedOpencodeConfig: {
       name: "seyali-agent-rules",
@@ -178,6 +277,45 @@ function desktopConfig(db: Db, member: Member) {
       locked: true,
     },
     ...(policy.defaultModel ? { defaultModel: { providerID: PROVIDER_ID, modelID: policy.defaultModel, source: "organization" } } : {}),
+    connectEnabled: true,
+  }
+}
+
+function visible(db: Db, member: Member, id: string) {
+  const plugin = visiblePlugins(db, member, "all").find((item) => item.id === id)
+  if (!plugin) throw new LibraryError(404, "No such plugin")
+  return plugin
+}
+
+function objectFor(db: Db, member: Member, objectId: string) {
+  for (const plugin of visiblePlugins(db, member, "all")) {
+    const object = objectsOf(db, plugin.id).find((item) => item.id === objectId)
+    if (object) return object
+  }
+  throw new LibraryError(404, "No such item")
+}
+
+function libraryRevision(db: Db) {
+  const row = one(UpdatedRow, db.prepare("SELECT max(updated_at) AS at FROM plugins").get())
+  return String(row?.at ?? 0)
+}
+
+function orgDirectory(db: Db, member: Member) {
+  const settings = readSettings(db)
+  const owner = listMembers(db).find((person) => person.role === "owner")
+  return {
+    ...organization(settings),
+    features: {},
+    organization: { ...organization(settings), ...(owner ? { owner: { memberId: owner.id, name: owner.name || owner.email } } : {}) },
+    currentMember: { id: member.id, permissions: [...permissionsOf(db, member)] },
+    members: listMembers(db)
+      .filter((person) => person.status === "active")
+      .map((person) => ({ id: person.id, user: { email: person.email, name: person.name || person.email } })),
+    teams: listGroups(db).map((group) => ({
+      id: group.id,
+      name: group.name,
+      memberIds: many(z.object({ member_id: z.string() }), db.prepare("SELECT member_id FROM group_members WHERE group_id = ?").all(group.id)).map((row) => row.member_id),
+    })),
   }
 }
 
