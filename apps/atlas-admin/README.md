@@ -60,6 +60,12 @@ effective policy is the organization's, tightened by each of their groups:
   effort is the lowest any level sets.
 - **Retention:** zero data retention applies if the organization or any of the member's groups turns it on. The
   transcript period is the shortest set, and never under 30 days.
+- **Connectors:** remote MCP servers can only reach hosts compiled into `atlas`. Connector domains (Data ›
+  Connectors) narrow that to the listed domains and their subdomains. MCP servers on the member's own computer are
+  not affected.
+
+Atlas has no public sharing of chats and sends no product feedback to vendors, so the console has no switch for
+either.
 
 Patterns use `*` for any run of characters, across folders too, so `*.env*` matches every `.env` file.
 

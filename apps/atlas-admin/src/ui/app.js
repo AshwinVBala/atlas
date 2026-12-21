@@ -469,20 +469,17 @@ async function data(main) {
   const transcripts = el("input", { type: "number", min: 30, value: s.retentionDays.transcripts })
   const usageDays = el("input", { type: "number", min: 30, value: s.retentionDays.usage })
   const auditDays = el("input", { type: "number", min: 180, value: s.retentionDays.audit })
-  const sharing = el("input", { type: "checkbox", checked: s.collaboration.publicSharing })
-  const connectors = el("textarea", {}, s.collaboration.connectorDomains.join("\n"))
-  const feedback = el("input", { type: "checkbox", checked: s.collaboration.feedbackSharing })
+  const connectors = el("textarea", { placeholder: "e.g. mcp.paraframes.org" }, s.collaboration.connectorDomains.join("\n"))
   main.append(
     el("h2", {}, "Retention"),
     lock("retention.manage"),
     field("Zero data retention", el("label", { class: "row" }, zero, "Never store prompts and replies (usage metadata is kept)")),
     field("Keep transcripts (days)", transcripts), field("Keep usage records (days)", usageDays), field("Keep audit log (days, 180 or more)", auditDays),
     editable ? el("div", { class: "row" }, el("button", { class: "primary", onclick: () => act(() => api("PATCH", "/settings", { zeroDataRetention: zero.checked, retentionDays: { transcripts: Number(transcripts.value), usage: Number(usageDays.value), audit: Number(auditDays.value) } }), "Retention saved") }, "Save retention"), el("button", { onclick: () => act(() => api("POST", "/compliance/retention/run"), "Retention applied") }, "Apply retention now")) : null,
-    el("h2", {}, "Collaboration"),
-    field("Public sharing of chats and artifacts", el("label", { class: "row" }, sharing, "Allowed")),
-    field("Connector (MCP) domains allowed", connectors),
-    field("Share product feedback with vendors", el("label", { class: "row" }, feedback, "Allowed")),
-    can("settings.manage") ? el("button", { onclick: () => act(() => api("PATCH", "/settings", { collaboration: { publicSharing: sharing.checked, connectorDomains: lines(connectors.value), feedbackSharing: feedback.checked } }), "Collaboration saved") }, "Save collaboration") : lock("settings.manage"),
+    el("h2", {}, "Connectors"),
+    el("p", { class: "muted" }, "Remote connectors (MCP servers) can only reach hosts built into Atlas. List domains here to narrow that further; leave it empty to allow every built-in host. Connectors on the member's own computer are not affected."),
+    field("Connector domains", connectors),
+    can("settings.manage") ? el("button", { onclick: () => act(() => api("PATCH", "/settings", { collaboration: { connectorDomains: lines(connectors.value) } }), "Connector domains saved") }, "Save connector domains") : lock("settings.manage"),
   )
   if (can("compliance.read")) {
     const { holds } = await api("GET", "/compliance/legal-holds")

@@ -127,13 +127,19 @@ test("the Atlas CLI gets the strictest of its organization's and groups' agent r
   const intern = t.member("intern@paraframes.org")
   await t.admin("PUT", `/groups/${interns.group.id}/members`, { members: [intern.record.id] })
   await t.admin("PUT", "/policies/models", { defaultModel: "qwen-coder" })
+  await t.admin("PATCH", "/settings", { collaboration: { connectorDomains: ["mcp.paraframes.org"], publicSharing: true } })
 
   const policy = (await (await t.atlas(intern.key, "/policy")).json()) as {
     policies: { action: string; resource: string; effect: string }[]
     defaultModel: string
+    connectorDomains: string[]
     agent: { shell: { default: string }; files: { deny: string[] }; browser: { enabled: boolean }; mcp: { allowedServers: string[] } }
   }
   assert.equal(policy.defaultModel, "qwen-coder")
+  assert.deepEqual(policy.connectorDomains, ["mcp.paraframes.org"])
+  assert.equal("collaboration" in policy, false)
+  const settings = (await (await t.admin("GET", "/settings")).json()) as { collaboration: unknown }
+  assert.deepEqual(settings.collaboration, { connectorDomains: ["mcp.paraframes.org"] })
   assert.equal(policy.agent.shell.default, "deny")
   assert.deepEqual(policy.agent.files.deny, ["*.pem", "*.env*"])
   assert.equal(policy.agent.browser.enabled, false)

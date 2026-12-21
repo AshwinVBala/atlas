@@ -184,7 +184,36 @@ describe("Paraframes organization policy from the Atlas Admin Console", () => {
         { action: "mcp.use", resource: "wiki", effect: "allow" },
       ],
       defaultModel: "qwen-coder",
+      connectorDomains: [],
     })
+  })
+
+  test("keeps connector domains that are host names", () => {
+    const policy = Paraframes.parseOrganizationPolicy({
+      policies: [],
+      connectorDomains: ["Example.com", "mcp.example.com", "https://evil.test", 7, "bad host"],
+    })
+    expect(policy?.connectorDomains).toEqual(["example.com", "mcp.example.com"])
+  })
+
+  test("connector domains narrow remote MCP within the compiled hosts and leave this machine alone", () => {
+    expect(Paraframes.connectorAllowed("https://tools.example.com/mcp", [])).toBe(true)
+    expect(Paraframes.connectorAllowed("https://tools.example.com/mcp", ["mcp.example.com"])).toBe(false)
+    expect(Paraframes.connectorAllowed("https://mcp.example.com/mcp", ["mcp.example.com"])).toBe(true)
+    expect(Paraframes.connectorAllowed("https://a.mcp.example.com/mcp", ["mcp.example.com"])).toBe(true)
+    expect(Paraframes.connectorAllowed("https://notmcp.example.com/mcp", ["mcp.example.com"])).toBe(false)
+    expect(Paraframes.connectorAllowed("http://127.0.0.1:4000/mcp", ["mcp.example.com"])).toBe(true)
+    expect(Paraframes.connectorAllowed("https://mcp.evil.test/mcp", ["mcp.evil.test"])).toBe(false)
+  })
+
+  test("reads connector domains only from the organization's document", () => {
+    const info = decode({ policies: [] })
+    const entries = [
+      new Paraframes.BaselineDocument({ type: "document", info, role: "organization", connectorDomains: ["mcp.example.com"] }),
+      new Paraframes.BaselineDocument({ type: "document", info, role: "policy", connectorDomains: ["example.com"] }),
+      new Document({ type: "document", info }),
+    ]
+    expect(Paraframes.connectorDomains(entries)).toEqual(["mcp.example.com"])
   })
 
   test("fetches with the member's key from the endpoint's origin and falls back to the cache offline", async () => {

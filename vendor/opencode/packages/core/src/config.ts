@@ -310,9 +310,10 @@ export const layer = (options?: Options) =>
         const organization = yield* Effect.promise(() =>
           Paraframes.fetchOrganizationPolicy(Paraframes.fileCache(path.join(globalService.state, "paraframes-policy.json"))),
         )
-        const organizationInfo = organization?.policies.length
-          ? yield* parseInfo(JSON.stringify({ policies: organization.policies }), "atlas:organization-policy")
-          : undefined
+        const organizationInfo =
+          organization && (organization.policies.length || organization.connectorDomains.length)
+            ? yield* parseInfo(JSON.stringify({ policies: organization.policies }), "atlas:organization-policy")
+            : undefined
         const providerText = Paraframes.providerDocument(
           process.env,
           yield* Effect.promise(() => Paraframes.discoverModels()),
@@ -322,7 +323,14 @@ export const layer = (options?: Options) =>
         return {
           policies: [
             ...(organizationInfo
-              ? [new Paraframes.BaselineDocument({ type: "document", info: organizationInfo, role: "organization" })]
+              ? [
+                  new Paraframes.BaselineDocument({
+                    type: "document",
+                    info: organizationInfo,
+                    role: "organization",
+                    connectorDomains: organization?.connectorDomains ?? [],
+                  }),
+                ]
               : []),
             new Paraframes.BaselineDocument({ type: "document", info: policyInfo, role: "policy" }),
           ],

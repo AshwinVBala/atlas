@@ -66,11 +66,9 @@ export const SettingsSchema = z.object({
     .default({ transcripts: 365, usage: 730, audit: 365 }),
   collaboration: z
     .object({
-      publicSharing: z.boolean().default(false),
       connectorDomains: z.array(domain).default([]),
-      feedbackSharing: z.boolean().default(false),
     })
-    .default({ publicSharing: false, connectorDomains: [], feedbackSharing: false }),
+    .default({ connectorDomains: [] }),
 })
 
 export type Settings = z.infer<typeof SettingsSchema>

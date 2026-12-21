@@ -44,6 +44,11 @@ function hostMatches(host: string, pattern: string) {
   return host === pattern
 }
 
+/** True when `host` names this machine. */
+export function loopbackHost(host: string) {
+  return LOOPBACK.includes(host.toLowerCase())
+}
+
 /** True when `url` is an http(s) URL on an allowed host. A missing or unparsable URL is never allowed. */
 export function hostAllowed(url: unknown, options?: { readonly loopback?: boolean }) {
   if (typeof url !== "string" || !URL.canParse(url)) return false

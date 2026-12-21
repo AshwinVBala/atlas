@@ -53,7 +53,7 @@ export function memberEnginePolicy(db: Db, member: Member) {
     policies: engineStatements(agent),
     defaultModel: models.defaultModel,
     agent,
-    collaboration: settings.collaboration,
+    connectorDomains: settings.collaboration.connectorDomains,
     blockPersonalAccounts: settings.blockPersonalAccounts,
   }
 }

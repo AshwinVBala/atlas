@@ -15,14 +15,31 @@ import { ParaframesHosts } from "@opencode/util/paraframes-hosts"
  * ranks above it), and the default `paraframes` provider.
  */
 
-export const { modelHosts, gatewayOrigin, hostAllowed } = ParaframesHosts
+export const { modelHosts, gatewayOrigin, hostAllowed, loopbackHost } = ParaframesHosts
 
 /** A config layer compiled into `atlas`: the baseline policy, or the default `paraframes` provider. */
 export class BaselineDocument extends Config.Document.extend<BaselineDocument>("Config.ParaframesBaselineDocument")({
   role: Schema.Literals(["organization", "policy", "provider"]),
+  connectorDomains: Schema.optional(Schema.Array(Schema.String)),
 }) {}
 
 export const isBaseline = (entry: Entry): entry is BaselineDocument => entry instanceof BaselineDocument
+
+/** The domains an organization's console limits remote MCP servers (connectors) to. Empty when it sets none. */
+export function connectorDomains(entries: readonly Entry[]): readonly string[] {
+  return entries.flatMap((entry) => (isBaseline(entry) && entry.role === "organization" ? (entry.connectorDomains ?? []) : []))
+}
+
+/**
+ * True when a remote MCP server at `url` may be used: on a host compiled into `atlas` or this machine, and, when
+ * the organization lists connector domains, on one of those domains or their subdomains.
+ */
+export function connectorAllowed(url: string, domains: readonly string[]) {
+  if (!hostAllowed(url, { loopback: true })) return false
+  const host = new URL(url).hostname.toLowerCase()
+  if (!domains.length || loopbackHost(host)) return true
+  return domains.some((domain) => host === domain || host.endsWith(`.${domain}`))
+}
 
 /** The provider ID the ParaFrames inference endpoint is configured under. */
 export const providerID = "paraframes"
@@ -165,6 +182,7 @@ const ORGANIZATION_ACTIONS = new Set(["tool.use", "experimental.tool.auto", "mcp
 export interface OrganizationPolicy {
   readonly policies: readonly { readonly action: string; readonly resource: string; readonly effect: "allow" | "deny" }[]
   readonly defaultModel: string | null
+  readonly connectorDomains: readonly string[]
 }
 
 /** The console's answer, keeping only statements an organization may set. Undefined when it is not a policy. */
@@ -178,7 +196,13 @@ export function parseOrganizationPolicy(body: unknown): OrganizationPolicy | und
     return [{ action, resource, effect }]
   })
   const model = "defaultModel" in body && typeof body.defaultModel === "string" && body.defaultModel ? body.defaultModel : null
-  return { policies, defaultModel: model }
+  const connectors =
+    "connectorDomains" in body && Array.isArray(body.connectorDomains)
+      ? body.connectorDomains.flatMap((domain: unknown) =>
+          typeof domain === "string" && /^[a-z0-9.-]+$/i.test(domain.trim()) ? [domain.trim().toLowerCase()] : [],
+        )
+      : []
+  return { policies, defaultModel: model, connectorDomains: connectors }
 }
 
 export interface PolicyCache {
