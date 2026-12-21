@@ -248,7 +248,7 @@ jobs:
   # that depends on it, plus Electron main when the desktop is affected.
   quick-typecheck:
     name: Typecheck shipped code
-    runs-on: blacksmith-16vcpu-ubuntu-2204
+    runs-on: ubuntu-22.04
     timeout-minutes: 10
     steps:
       - name: Checkout
@@ -291,7 +291,7 @@ jobs:
     name: Den API auth and permission tests
     needs: quick-select
     if: needs.quick-select.outputs.den_quick == 'true'
-    runs-on: blacksmith-16vcpu-ubuntu-2204
+    runs-on: ubuntu-22.04
     timeout-minutes: 10
     env:
       DATABASE_URL: mysql://root:password@127.0.0.1:3306/openwork_den
@@ -389,7 +389,7 @@ jobs:
   # desktop release when wrong.
   desktop-build:
     name: Build the desktop app (Electron typecheck and server bundle)
-    runs-on: blacksmith-16vcpu-ubuntu-2204
+    runs-on: ubuntu-22.04
     timeout-minutes: 10
     steps:
       - name: Checkout

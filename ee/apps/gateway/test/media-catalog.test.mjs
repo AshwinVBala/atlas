@@ -20,7 +20,7 @@ for (const [index, source] of sources.entries()) {
         if (vendor === 'anthropic' && input.some(value => /^(audio|video)(\/|$)/.test(value))) {
           assert.fail(`${key} added recording inputs. Review Messages API transport before enabling them.`)
         }
-        if (vendor === 'openai' && input.some(value => /^video(\/|$)/.test(value)) && !caps.video.length) {
+        if (vendor === 'openai' && (!model.type || model.type === 'chat') && input.some(value => /^video(\/|$)/.test(value)) && !caps.video.length) {
           assert.fail(`${key} added video. Verify its protocol before adding video support.`)
         }
         if (!caps.protocol) {

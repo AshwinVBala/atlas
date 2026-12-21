@@ -101,7 +101,7 @@ jobs:
       github.event.pull_request.base.repo.fork == false &&
       github.event.pull_request.user.type == 'User' &&
       contains(fromJSON('["MEMBER", "OWNER"]'), github.event.pull_request.author_association)
-    runs-on: blacksmith-4vcpu-ubuntu-2204
+    runs-on: ubuntu-22.04
     # Up to 45 minutes of seeding plus migrations, with room to spare.
     timeout-minutes: 75
     environment:
@@ -390,7 +390,7 @@ jobs:
       github.event.pull_request.base.repo.fork == false &&
       github.event.pull_request.user.type == 'User' &&
       contains(fromJSON('["MEMBER", "OWNER"]'), github.event.pull_request.author_association)
-    runs-on: blacksmith-4vcpu-ubuntu-2204
+    runs-on: ubuntu-22.04
     timeout-minutes: 15
     environment:
       name: den-db-migration-test
