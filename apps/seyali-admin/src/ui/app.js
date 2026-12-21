@@ -474,7 +474,7 @@ async function data(main) {
   const transcripts = el("input", { type: "number", min: 30, value: s.retentionDays.transcripts })
   const usageDays = el("input", { type: "number", min: 30, value: s.retentionDays.usage })
   const auditDays = el("input", { type: "number", min: 180, value: s.retentionDays.audit })
-  const connectors = el("textarea", { placeholder: "e.g. mcp.paraframes.org" }, s.collaboration.connectorDomains.join("\n"))
+  const connectors = el("textarea", { placeholder: "e.g. mcp.internal.paraframes.org" }, s.collaboration.connectorDomains.join("\n"))
   add(main, 
     el("h2", {}, "Retention"),
     lock("retention.manage"),
