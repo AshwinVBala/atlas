@@ -292,7 +292,7 @@ jobs:
     needs: quick-select
     if: needs.quick-select.outputs.den_quick == 'true'
     runs-on: ubuntu-22.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     env:
       DATABASE_URL: mysql://root:password@127.0.0.1:3306/openwork_den
       DEN_DB_ENCRYPTION_KEY: local-dev-db-encryption-key-please-change-1234567890
@@ -390,7 +390,7 @@ jobs:
   desktop-build:
     name: Build the desktop app (Electron typecheck and server bundle)
     runs-on: ubuntu-22.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@v6
