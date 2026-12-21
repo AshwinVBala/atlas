@@ -1,5 +1,8 @@
 export * as Paraframes from "./paraframes.js"
 
+import { createHash } from "node:crypto"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
+import path from "node:path"
 import { Schema } from "effect"
 import { Config, type Entry } from "@opencode/schema/config"
 import { ParaframesHosts } from "@opencode/util/paraframes-hosts"
@@ -16,7 +19,7 @@ export const { modelHosts, gatewayOrigin, hostAllowed } = ParaframesHosts
 
 /** A config layer compiled into `atlas`: the baseline policy, or the default `paraframes` provider. */
 export class BaselineDocument extends Config.Document.extend<BaselineDocument>("Config.ParaframesBaselineDocument")({
-  role: Schema.Literals(["policy", "provider"]),
+  role: Schema.Literals(["organization", "policy", "provider"]),
 }) {}
 
 export const isBaseline = (entry: Entry): entry is BaselineDocument => entry instanceof BaselineDocument
@@ -129,7 +132,11 @@ export async function discoverModels(
  * `PARAFRAMES_MODEL_API_KEY` and the comma-separated `PARAFRAMES_MODELS`, or else the `discovered` models. It ranks
  * below every config file, so `~/.config/atlas/opencode.json` can add or rename models. Undefined without a base URL.
  */
-export function providerDocument(env: NodeJS.ProcessEnv = process.env, discovered: readonly DiscoveredModel[] = []) {
+export function providerDocument(
+  env: NodeJS.ProcessEnv = process.env,
+  discovered: readonly DiscoveredModel[] = [],
+  defaultModel: string | null = null,
+) {
   const baseURL = env.PARAFRAMES_MODEL_BASE_URL?.trim()
   if (!baseURL) return undefined
   const named = list(env.PARAFRAMES_MODELS).map((id) => ({ id, name: id }))
@@ -137,6 +144,7 @@ export function providerDocument(env: NodeJS.ProcessEnv = process.env, discovere
     (named.length ? named : discovered).map((model) => [model.id, { name: model.name ?? model.id }]),
   )
   return JSON.stringify({
+    ...(defaultModel ? { model: `${providerID}/${defaultModel}` } : {}),
     providers: {
       [providerID]: {
         name: "ParaFrames",
@@ -150,3 +158,81 @@ export function providerDocument(env: NodeJS.ProcessEnv = process.env, discovere
     },
   })
 }
+
+/** What an organization's Atlas Admin Console may decide for the agent. Providers and integrations stay compiled in. */
+const ORGANIZATION_ACTIONS = new Set(["tool.use", "experimental.tool.auto", "mcp.use"])
+
+export interface OrganizationPolicy {
+  readonly policies: readonly { readonly action: string; readonly resource: string; readonly effect: "allow" | "deny" }[]
+  readonly defaultModel: string | null
+}
+
+/** The console's answer, keeping only statements an organization may set. Undefined when it is not a policy. */
+export function parseOrganizationPolicy(body: unknown): OrganizationPolicy | undefined {
+  if (typeof body !== "object" || body === null || !("policies" in body) || !Array.isArray(body.policies)) return undefined
+  const policies = body.policies.flatMap((item: unknown): OrganizationPolicy["policies"] => {
+    if (typeof item !== "object" || item === null) return []
+    const { action, resource, effect } = item as Record<string, unknown>
+    if (typeof action !== "string" || !ORGANIZATION_ACTIONS.has(action)) return []
+    if (typeof resource !== "string" || (effect !== "allow" && effect !== "deny")) return []
+    return [{ action, resource, effect }]
+  })
+  const model = "defaultModel" in body && typeof body.defaultModel === "string" && body.defaultModel ? body.defaultModel : null
+  return { policies, defaultModel: model }
+}
+
+export interface PolicyCache {
+  readonly read: () => Promise<string | undefined>
+  readonly write: (text: string) => Promise<void>
+}
+
+export function fileCache(file: string): PolicyCache {
+  return {
+    read: () => readFile(file, "utf8").catch(() => undefined),
+    write: async (text) => {
+      await mkdir(path.dirname(file), { recursive: true })
+      await writeFile(file, text, { mode: 0o600 })
+    },
+  }
+}
+
+/**
+ * The member's policy from the Atlas Admin Console (`<endpoint origin>/atlas/v1/policy`), fetched with their own
+ * key. The last good answer is kept for that key, so an offline start keeps enforcing it. Undefined when no
+ * console answers and nothing is cached: the compiled-in baseline still applies.
+ */
+export async function fetchOrganizationPolicy(
+  cache: PolicyCache,
+  env: NodeJS.ProcessEnv = process.env,
+  fetcher: typeof fetch = fetch,
+): Promise<OrganizationPolicy | undefined> {
+  const baseURL = env.PARAFRAMES_MODEL_BASE_URL?.trim()
+  const key = env.PARAFRAMES_MODEL_API_KEY?.trim()
+  if (!baseURL || !key || !hostAllowed(baseURL)) return undefined
+  const owner = createHash("sha256").update(key).digest("hex")
+  try {
+    const response = await fetcher(new URL("/atlas/v1/policy", baseURL), {
+      headers: { authorization: `Bearer ${key}` },
+      redirect: "error",
+      signal: AbortSignal.timeout(5_000),
+    })
+    if (response.ok) {
+      const policy = parseOrganizationPolicy(await response.json())
+      if (policy) {
+        await cache.write(JSON.stringify({ owner, policy })).catch(() => undefined)
+        return policy
+      }
+    }
+  } catch {
+    // Offline or no console: fall back to the last policy this key received.
+  }
+  const cached = await cache.read()
+  if (!cached) return undefined
+  try {
+    const parsed = JSON.parse(cached) as { owner?: unknown; policy?: unknown }
+    return parsed.owner === owner ? parseOrganizationPolicy(parsed.policy) : undefined
+  } catch {
+    return undefined
+  }
+}
+

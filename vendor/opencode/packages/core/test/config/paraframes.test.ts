@@ -156,6 +156,64 @@ describe("Paraframes model discovery", () => {
   })
 })
 
+describe("Paraframes organization policy from the Atlas Admin Console", () => {
+  const env = { PARAFRAMES_MODEL_BASE_URL: "https://ai.example.com/v1", PARAFRAMES_MODEL_API_KEY: "atl_member_key" }
+  const memory = () => {
+    let stored: string | undefined
+    return { read: async () => stored, write: async (text: string) => void (stored = text), peek: () => stored }
+  }
+  const answer = (body: unknown, status = 200) => (async () => Response.json(body, { status })) as unknown as typeof fetch
+  const offline = (async () => {
+    throw new Error("offline")
+  }) as unknown as typeof fetch
+
+  test("keeps only agent statements: a console cannot reopen providers or integrations", () => {
+    const policy = Paraframes.parseOrganizationPolicy({
+      policies: [
+        { action: "tool.use", resource: "shell:*", effect: "deny" },
+        { action: "mcp.use", resource: "wiki", effect: "allow" },
+        { action: "provider.use", resource: "openai", effect: "allow" },
+        { action: "integration.connect", resource: "*", effect: "allow" },
+        { action: "tool.use", resource: "shell:ls", effect: "maybe" },
+      ],
+      defaultModel: "qwen-coder",
+    })
+    expect(policy).toEqual({
+      policies: [
+        { action: "tool.use", resource: "shell:*", effect: "deny" },
+        { action: "mcp.use", resource: "wiki", effect: "allow" },
+      ],
+      defaultModel: "qwen-coder",
+    })
+  })
+
+  test("fetches with the member's key from the endpoint's origin and falls back to the cache offline", async () => {
+    const cache = memory()
+    let seen: { url?: string; auth?: string | null } = {}
+    const online = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      seen = { url: String(input), auth: new Headers(init?.headers).get("authorization") }
+      return Response.json({ policies: [{ action: "tool.use", resource: "webfetch:*", effect: "deny" }], defaultModel: null })
+    }) as unknown as typeof fetch
+    const fetched = await Paraframes.fetchOrganizationPolicy(cache, env, online)
+    expect(seen).toEqual({ url: "https://ai.example.com/atlas/v1/policy", auth: "Bearer atl_member_key" })
+    expect(fetched?.policies).toHaveLength(1)
+    expect(await Paraframes.fetchOrganizationPolicy(cache, env, offline)).toEqual(fetched)
+    expect(await Paraframes.fetchOrganizationPolicy(cache, { ...env, PARAFRAMES_MODEL_API_KEY: "atl_someone_else" }, offline)).toBeUndefined()
+  })
+
+  test("does not ask a host outside the allowlist, and ignores answers that are not a policy", async () => {
+    const cache = memory()
+    expect(await Paraframes.fetchOrganizationPolicy(cache, { ...env, PARAFRAMES_MODEL_BASE_URL: "https://evil.test/v1" }, answer({ policies: [] }))).toBeUndefined()
+    expect(await Paraframes.fetchOrganizationPolicy(cache, env, answer({ error: "nope" }, 401))).toBeUndefined()
+    expect(cache.peek()).toBeUndefined()
+  })
+
+  test("the console's default model becomes the configured default", () => {
+    const text = Paraframes.providerDocument({ PARAFRAMES_MODEL_BASE_URL: "https://ai.example.com/v1" }, [{ id: "qwen-coder" }], "qwen-coder")
+    expect(decode(JSON.parse(text ?? "{}")).model).toMatchObject({ providerID: "paraframes", model: "qwen-coder" })
+  })
+})
+
 describe("Paraframes provider document in the config schema", () => {
   test("decodes as a v2 provider with its endpoint, not through the v1 migration", () => {
     const text = Paraframes.providerDocument({

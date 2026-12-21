@@ -306,13 +306,26 @@ export const layer = (options?: Options) =>
       const loadParaframes = Effect.fnUntraced(function* () {
         const policyInfo = yield* parseInfo(Paraframes.policyDocument(), "atlas:baseline-policy")
         if (!policyInfo?.policies?.length) return yield* Effect.die(new Error("atlas baseline policy failed to load"))
+        // The organization's console policy ranks above the baseline: its admins may loosen or tighten agent rules.
+        const organization = yield* Effect.promise(() =>
+          Paraframes.fetchOrganizationPolicy(Paraframes.fileCache(path.join(globalService.state, "paraframes-policy.json"))),
+        )
+        const organizationInfo = organization?.policies.length
+          ? yield* parseInfo(JSON.stringify({ policies: organization.policies }), "atlas:organization-policy")
+          : undefined
         const providerText = Paraframes.providerDocument(
           process.env,
           yield* Effect.promise(() => Paraframes.discoverModels()),
+          organization?.defaultModel ?? null,
         )
         const providerInfo = providerText ? yield* parseInfo(providerText, "atlas:paraframes-provider") : undefined
         return {
-          policies: [new Paraframes.BaselineDocument({ type: "document", info: policyInfo, role: "policy" })],
+          policies: [
+            ...(organizationInfo
+              ? [new Paraframes.BaselineDocument({ type: "document", info: organizationInfo, role: "organization" })]
+              : []),
+            new Paraframes.BaselineDocument({ type: "document", info: policyInfo, role: "policy" }),
+          ],
           provider: providerInfo
             ? [new Paraframes.BaselineDocument({ type: "document", info: providerInfo, role: "provider" })]
             : [],
