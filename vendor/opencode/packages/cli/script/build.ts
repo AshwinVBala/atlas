@@ -18,7 +18,15 @@ import { NativeArch } from "../../../script/native-arch"
 import { bundledModelsSnapshot, modelsSnapshotPlugin } from "../../core/script/models-snapshot"
 
 const dir = path.resolve(import.meta.dirname, "..")
-const binary = "opencode"
+// ParaFrames: the compiled command is `atlas`.
+const binary = "atlas"
+// ParaFrames: hosts and gateway compiled into the binary (see packages/util/src/paraframes-hosts.ts). A build
+// without them would ship an engine that cannot reach any model, so it is refused.
+const atlasModelHosts = process.env.ATLAS_MODEL_HOSTS?.trim()
+const atlasGatewayOrigin = process.env.ATLAS_GATEWAY_ORIGIN?.trim()
+if (!atlasModelHosts) throw new Error("Set ATLAS_MODEL_HOSTS, e.g. ai.paraframes.org,*.inference.paraframes.org")
+if (atlasGatewayOrigin && !URL.canParse(atlasGatewayOrigin))
+  throw new Error(`ATLAS_GATEWAY_ORIGIN is not a URL: ${atlasGatewayOrigin}`)
 const outdir = path.resolve(
   dir,
   process.argv.find((arg) => arg.startsWith("--outdir="))?.slice("--outdir=".length) ?? "dist",
@@ -231,7 +239,7 @@ export default { path: file, sha256: ${JSON.stringify(ripgrep.sha256)} }`
       outfile: path.join(outdir, name, "bin", binary),
       execArgv: [
         "--smol",
-        `--user-agent=opencode/${Script.channel}/${Script.version}/cli`,
+        `--user-agent=atlas/${Script.channel}/${Script.version}/cli`,
         "--use-system-ca",
         "--no-warnings",
         "--",
@@ -240,7 +248,9 @@ export default { path: file, sha256: ${JSON.stringify(ripgrep.sha256)} }`
     },
     define: {
       OPENCODE_VERSION: `'${Script.version}'`,
-      OPENCODE_CLI_NAME: "'opencode'",
+      OPENCODE_CLI_NAME: "'atlas'",
+      ATLAS_MODEL_HOSTS: JSON.stringify(atlasModelHosts),
+      ATLAS_GATEWAY_ORIGIN: JSON.stringify(atlasGatewayOrigin ?? ""),
       OPENCODE_CHANNEL: `'${Script.channel}'`,
       OPENCODE_ARTIFACT: `'cli'`,
       ...(highlights ? { OPENCODE_RELEASE_HIGHLIGHTS: JSON.stringify(highlights) } : {}),

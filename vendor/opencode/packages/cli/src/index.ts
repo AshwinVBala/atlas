@@ -11,6 +11,7 @@ import { Updater } from "./services/updater"
 import { OPENCODE_ARTIFACT, OPENCODE_CHANNEL, OPENCODE_LOCAL, OPENCODE_VERSION } from "./version"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
+import { ParaframesHosts } from "@opencode/util/paraframes-hosts"
 import { AppProcess } from "@opencode/util/process"
 import { Config } from "./config"
 import { Npm } from "@opencode/util/npm"
@@ -166,7 +167,10 @@ Effect.gen(function* () {
   ),
   Effect.provide(
     Observability.layer({
-      endpoint: process.env.OTEL_EXPORTER_OTLP_ENDPOINT,
+      // ParaFrames: export logs and traces only to a ParaFrames host, since they can carry prompt text.
+      endpoint: ParaframesHosts.hostAllowed(process.env.OTEL_EXPORTER_OTLP_ENDPOINT)
+        ? process.env.OTEL_EXPORTER_OTLP_ENDPOINT
+        : undefined,
       headers: process.env.OTEL_EXPORTER_OTLP_HEADERS,
       client: process.env.OPENCODE_CLIENT ?? OPENCODE_ARTIFACT,
       version: OPENCODE_VERSION,

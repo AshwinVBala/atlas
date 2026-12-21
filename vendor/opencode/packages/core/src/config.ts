@@ -22,6 +22,7 @@ import { ConfigDiscovery } from "./config/discovery.js"
 import { ConfigWatch } from "./config/watch.js"
 import { ConfigIntegration } from "./config/integration.js"
 import { ManagedPolicy } from "./managed-policy.js"
+import { Paraframes } from "./paraframes.js"
 import { Connection } from "@opencode/schema/connection"
 import { WellKnown } from "./wellknown.js"
 import { AppProcess } from "@opencode/util/process"
@@ -300,6 +301,24 @@ export const layer = (options?: Options) =>
         return info ? [new Document({ type: "document", path: plist, info })] : []
       })
 
+      // The ParaFrames baseline is compiled into `atlas`. Its policies must load or the engine must not start:
+      // running without them would silently lift the provider, integration, and web lockdown.
+      const loadParaframes = Effect.fnUntraced(function* () {
+        const policyInfo = yield* parseInfo(Paraframes.policyDocument(), "atlas:baseline-policy")
+        if (!policyInfo?.policies?.length) return yield* Effect.die(new Error("atlas baseline policy failed to load"))
+        const providerText = Paraframes.providerDocument(
+          process.env,
+          yield* Effect.promise(() => Paraframes.discoverModels()),
+        )
+        const providerInfo = providerText ? yield* parseInfo(providerText, "atlas:paraframes-provider") : undefined
+        return {
+          policies: [new Paraframes.BaselineDocument({ type: "document", info: policyInfo, role: "policy" })],
+          provider: providerInfo
+            ? [new Paraframes.BaselineDocument({ type: "document", info: providerInfo, role: "provider" })]
+            : [],
+        }
+      })
+
       const loadDirectory = Effect.fnUntraced(function* (directory: AbsolutePath, references: Set<string>) {
         return [
           ...(yield* Effect.forEach(ConfigDiscovery.names, (file) =>
@@ -376,7 +395,9 @@ export const layer = (options?: Options) =>
           Effect.orDie,
           Effect.map((entries) => entries.flat()),
         )
-        const lockdown = ManagedPolicy.statements(managedPolicies)
+        const paraframes = yield* loadParaframes()
+        // System policies (administrator-only) rank above the baseline; the baseline ranks above everything else.
+        const lockdown = ManagedPolicy.statements([...managedPolicies, ...paraframes.policies])
         const integrated = yield* Effect.forEach(integrations.values(), (document) =>
           supplies(lockdown, document.integrationID, document.connection).pipe(
             Effect.map((allowed) => ConfigIntegration.result(document, allowed)),
@@ -399,6 +420,8 @@ export const layer = (options?: Options) =>
         )
         const below = [
           ...managedPolicies,
+          ...paraframes.policies,
+          ...paraframes.provider,
           ...integrated.map((result) => result.document),
           ...wellknownDocuments.flat(),
           ...globalSupplementary,

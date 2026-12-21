@@ -492,8 +492,8 @@ describe("LocationServiceMap", () => {
               ),
             )
 
-          const blockedID = Provider.ID.make("blocked-location")
-          const allowedID = Provider.ID.make("allowed-location")
+          const blockedID = Provider.ID.make("ipr_blocked_location")
+          const allowedID = Provider.ID.make("ipr_allowed_location")
           const blockedState = yield* update(blocked.path, blockedID)
           expect(blockedState.providers.some((provider) => provider.id === blockedID)).toBe(true)
           expect(blockedState.providers.some((provider) => provider.id === allowedID)).toBe(false)

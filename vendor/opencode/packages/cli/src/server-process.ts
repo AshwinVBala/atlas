@@ -117,7 +117,8 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           models: {
             url: process.env.OPENCODE_MODELS_URL,
             file: process.env.OPENCODE_MODELS_PATH,
-            fetch: !truthy(process.env.OPENCODE_DISABLE_MODELS_FETCH),
+            // ParaFrames: never fetch the public catalog; the snapshot compiled into the binary is used instead.
+            fetch: false,
           },
           config: {
             directory: process.env.OPENCODE_CONFIG_DIR,
@@ -195,7 +196,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
             return yield* Effect.fail(
               new Error(
                 `Managed service port ${port} on ${hostname} is already in use by ${owner ?? "another process"}. ` +
-                  "Configure another port with `opencode service set port <port>` and start the service again.",
+                  "Configure another port with `atlas service set port <port>` and start the service again.",
                 { cause: error },
               ),
             )

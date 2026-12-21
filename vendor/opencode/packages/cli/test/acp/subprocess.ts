@@ -183,9 +183,10 @@ function verifierConfig(llmUrl: string) {
   }
   return {
     update: "disable",
-    model: "test/test-model",
+    // atlas allows only the ParaFrames provider (packages/core/src/paraframes.ts).
+    model: "paraframes/test-model",
     providers: {
-      test: {
+      paraframes: {
         name: "Test",
         package: "aisdk:@ai-sdk/openai-compatible",
         settings: { apiKey: "test-key", baseURL: llmUrl },

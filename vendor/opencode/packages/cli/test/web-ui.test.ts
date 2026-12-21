@@ -90,11 +90,11 @@ describe("web UI", () => {
           headers: { accept: "text/html" },
         }),
       )
-      expect(redirect.status).toBe(302)
-      const cookie = (redirect.headers.get("set-cookie") ?? "").split(";")[0]
-      const authorized = yield* Effect.promise(() => fetch(new URL("/api/info", origin), { headers: { cookie } }))
-      expect(authorized.status).toBe(200)
-      yield* Effect.promise(() => authorized.arrayBuffer())
+      // atlas: the ParaFrames baseline denies experimental.server.pair, so a pairing code never signs a browser in.
+      // The server password above still works.
+      expect(redirect.status).toBe(403)
+      expect(redirect.headers.get("set-cookie")).toBeNull()
+      yield* Effect.promise(() => redirect.arrayBuffer())
     }).pipe(Effect.provide(NodeFileSystem.layer)),
   )
 

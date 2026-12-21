@@ -323,8 +323,7 @@ it.live("scheduled code uses session capabilities after one-time approval", () =
               const files = await new Bun.Glob("*.txt").scan()
               await Bun.write("result.txt", await file.text())
               const shell = await tools.shell({ command: "echo automation-output", description: "Print a test line" })
-              const text = await (await fetch(args)).text()
-              return { state: { files, output: shell.output.trim(), exitCode: shell.exitCode, text }, done: true }
+              return { state: { files, output: shell.output.trim(), exitCode: shell.exitCode }, done: true }
             `,
         },
       })
@@ -332,7 +331,8 @@ it.live("scheduled code uses session capabilities after one-time approval", () =
     const instances = yield* Instance.Service
     yield* Effect.gen(function* () {
       const permission = yield* Permission.Service
-      for (const action of ["shell", "webfetch", "read", "external_directory", "edit"]) {
+      // atlas: the ParaFrames baseline denies webfetch outright, so scheduled code is never asked to fetch.
+      for (const action of ["shell", "read", "external_directory", "edit"]) {
         const asks = yield* permission
           .forSession(session.id)
           .pipe(
@@ -359,7 +359,7 @@ it.live("scheduled code uses session capabilities after one-time approval", () =
     expect(yield* automations.get(created.id)).toMatchObject({
       status: "done",
       lastOutcome: "fired",
-      state: { files: ["fixture.txt"], output: "automation-output", exitCode: 0, text: "ready" },
+      state: { files: ["fixture.txt"], output: "automation-output", exitCode: 0 },
     })
     expect(yield* Effect.promise(() => Bun.file(path.join(directory, "result.txt")).text())).toBe("fixture contents")
   }),

@@ -6,6 +6,7 @@ import { Bus } from "../../bus.js"
 import { Config } from "../../config.js"
 import { Credential } from "../../credential.js"
 import { ManagedPolicy } from "../../managed-policy.js"
+import { Paraframes } from "../../paraframes.js"
 import { State } from "../../state.js"
 import { WebSearch } from "../../websearch.js"
 import { ConfigIntegration } from "../integration.js"
@@ -70,6 +71,31 @@ export const Plugin = define({
         if (record.provider.activation === "enabled") denied.push(record.provider.id)
       }
       if (denied.length) runSync(Effect.logDebug("providers denied by policy", { providers: denied }))
+      // ParaFrames: a model is usable only when every request it can make goes to an allowed host. A provider
+      // without an explicit base URL would fall back to its vendor's public API, so it is removed too.
+      const offHost: string[] = []
+      for (const record of providers.list()) {
+        const blocked = Array.from(record.models.values()).filter(
+          (model) => !Paraframes.requestEndpoints(record.provider, model).every((url) => Paraframes.hostAllowed(url)),
+        )
+        if (!blocked.length) continue
+        if (blocked.length === record.models.size) providers.remove(record.provider.id)
+        else for (const model of blocked) providers.models.remove(record.provider.id, model.id)
+        offHost.push(record.provider.id)
+      }
+      if (offHost.length) runSync(Effect.logWarning("models outside ParaFrames hosts removed", { providers: offHost }))
+    })
+    // ParaFrames: configured per-model settings, including a model's own base URL, are applied in a model transform
+    // after the provider transform above. This one is registered after it, so it sees every model as it will run.
+    yield* ctx.model.transform((models) => {
+      const removed: string[] = []
+      for (const model of models.list()) {
+        const provider = models.provider.get(model.providerID)?.provider
+        if (provider && Paraframes.requestEndpoints(provider, model).every((url) => Paraframes.hostAllowed(url))) continue
+        models.remove(model.providerID, model.id)
+        removed.push(`${model.providerID}/${model.id}`)
+      }
+      if (removed.length) runSync(Effect.logWarning("models outside ParaFrames hosts removed", { models: removed }))
     })
     // Every built-in web search provider shares its integration's ID.
     yield* websearch.transform((editor) => {
@@ -84,8 +110,13 @@ export const Plugin = define({
     })
     yield* ctx.mcp.transform((servers) => {
       const statements = policies()
-      for (const [name] of servers.list()) {
+      for (const [name, server] of servers.list()) {
         if (ManagedPolicy.decision(statements, "mcp.use", name) === "deny") servers.remove(name)
+        // ParaFrames: remote MCP servers only on allowed hosts or this machine. Local (stdio) servers are processes
+        // the user or the desktop app started, like any shell command. A URL that does not parse reaches no host and
+        // is left for the MCP layer to report as invalid.
+        else if ("url" in server && URL.canParse(server.url) && !Paraframes.hostAllowed(server.url, { loopback: true }))
+          servers.remove(name)
       }
     })
     yield* ctx.skill.transform((skills) => {
