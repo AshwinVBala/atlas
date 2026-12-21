@@ -90,6 +90,6 @@ evals/results/
 # Written and removed by .github/scripts/typecheck-shipped.mjs while it runs.
 .tsconfig.shipped.json
 
-# Atlas Agent build outputs (see Makefile)
-/dist/atlas/
-apps/desktop/branding/atlas/
+# Seyali Agent build outputs (see Makefile)
+/dist/seyali/
+apps/desktop/branding/seyali/

@@ -147,11 +147,11 @@ prepareOpencodeV1({
 });
 
 // A white-label build ships its own engine, compiled from vendor/opencode (see the root Makefile), in place of the
-// upstream OpenCode v2 release. ATLAS_ENGINE_BINARY is that compiled binary for this target.
-const localEngine = process.env.ATLAS_ENGINE_BINARY?.trim() || null;
+// upstream OpenCode v2 release. SEYALI_ENGINE_BINARY is that compiled binary for this target.
+const localEngine = process.env.SEYALI_ENGINE_BINARY?.trim() || null;
 const prepareLocalEngine = (source) => {
   if (!existsSync(source)) {
-    console.error(`ATLAS_ENGINE_BINARY does not exist: ${source}`);
+    console.error(`SEYALI_ENGINE_BINARY does not exist: ${source}`);
     process.exit(1);
   }
   const target = join(sidecarDir, isWindowsTarget ? "opencode2.exe" : "opencode2");
@@ -178,7 +178,7 @@ const openworkServerVersion = (() => {
 
 const versions = {
   opencode2: {
-    version: (localEngine && process.env.ATLAS_ENGINE_VERSION?.trim())
+    version: (localEngine && process.env.SEYALI_ENGINE_VERSION?.trim())
       || JSON.parse(readFileSync(constantsPath, "utf8")).opencodeV2Version,
     sha256: sha256File(opencodeV2Path),
   },

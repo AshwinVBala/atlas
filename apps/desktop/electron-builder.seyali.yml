@@ -1,0 +1,36 @@
+# Seyali Agent by ParaFrames: an enterprise build with the ParaFrames brand.
+# Build it with `make desktop` from the repository root (see SETUP_SEYALI_AGENT.md), which compiles the `seyali`
+# engine, bundles it as the app's engine, and copies the ParaFrames logo into branding/.
+extends: ./electron-builder.base.yml
+appId: org.paraframes.seyali-agent
+productName: Seyali Agent
+copyright: Copyright © ParaFrames. Built on OpenWork and OpenCode (MIT).
+extraMetadata:
+  # Enterprise: Den sign-in and activation required, no analytics, no error reports.
+  openworkDistribution: enterprise
+  # Read by electron/desktop-distribution.mjs.
+  openworkBrand:
+    appName: Seyali Agent
+    appIdentifier: org.paraframes.seyali-agent
+    protocolScheme: seyali-agent
+    cliCommand: seyali
+protocols:
+  - name: Seyali Agent
+    schemes:
+      - seyali-agent
+      # Den's sign-in hands off to openwork://den-auth; the app rewrites seyali-agent:// links to it internally.
+      - openwork
+# ParaFrames IT distributes updates; the app never reads a public release feed.
+publish: null
+mac:
+  icon: branding/seyali/icon.png
+  extendInfo:
+    NSMicrophoneUsageDescription: Seyali Agent uses the microphone when you allow a page to access audio input.
+    NSAppleEventsUsageDescription: Seyali Agent controls this app with a script when you approve a computer use task.
+    NSSpeechRecognitionUsageDescription: Seyali Agent turns your speech into text on this Mac when you dictate a message.
+win:
+  icon: branding/seyali/icon.png
+linux:
+  icon: branding/seyali/icon.png
+  executableName: seyali-agent
+artifactName: seyali-agent-${os}-${arch}-${version}.${ext}

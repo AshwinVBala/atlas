@@ -7,10 +7,10 @@ export function newId(prefix: string) {
 }
 
 export const KEY_PREFIX = {
-  personal: "atl_",
-  admin: "atl_adm_",
-  scim: "atl_scim_",
-  session: "atl_ses_",
+  personal: "sey_",
+  admin: "sey_adm_",
+  scim: "sey_scim_",
+  session: "sey_ses_",
 } as const
 
 export type KeyKind = keyof typeof KEY_PREFIX

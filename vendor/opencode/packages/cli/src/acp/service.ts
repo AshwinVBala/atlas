@@ -130,14 +130,14 @@ export function make(input: {
     initialize: Effect.fnUntraced(function* (params) {
       yield* Ref.set(input.capabilities, ACPCapabilities.parse(params.clientCapabilities))
       const authMethod: AuthMethod = {
-        description: "Run `atlas auth login` in the terminal",
-        name: "Login with Atlas",
+        description: "Run `seyali auth login` in the terminal",
+        name: "Login with Seyali",
         id: AuthMethodID,
         ...(params.clientCapabilities?.auth?.terminal ? { type: "terminal" as const, args: ["--login"] } : {}),
       }
       if (params.clientCapabilities?._meta?.["terminal-auth"] === true) {
         authMethod._meta = {
-          "terminal-auth": { command: "atlas", args: ["auth", "login"], label: "Atlas Login" },
+          "terminal-auth": { command: "seyali", args: ["auth", "login"], label: "Seyali Login" },
         }
       }
       return {
@@ -151,7 +151,7 @@ export function make(input: {
         },
         authMethods: [authMethod],
         _meta: { steering: { supported: true } },
-        agentInfo: { name: "Atlas", version: OPENCODE_VERSION },
+        agentInfo: { name: "Seyali", version: OPENCODE_VERSION },
       }
     }),
     authenticate: Effect.fnUntraced(function* (params) {

@@ -11,7 +11,7 @@ import { ipAllowed, readSettings, type Settings } from "./settings.ts"
 import { one, parseJson, record, text } from "./json.ts"
 import { SignInAttemptRow } from "./rows.ts"
 
-export const SESSION_COOKIE = "atlas_session"
+export const SESSION_COOKIE = "seyali_session"
 const ATTEMPT_LIFETIME_MS = 10 * 60_000
 
 const DiscoverySchema = z.object({
@@ -44,11 +44,33 @@ const ClaimsSchema = z
     nonce: z.string().optional(),
     email: z.string().optional(),
     email_verified: z.union([z.boolean(), z.string()]).optional(),
+    hd: z.string().optional(),
     name: z.string().optional(),
   })
   .loose()
 
 export class SsoError extends Error {}
+
+const GOOGLE_ISSUER = "https://accounts.google.com"
+
+function hostedDomainHint(issuer: string, domains: readonly string[], blockPersonalAccounts: boolean): Record<string, string> {
+  if (issuer !== GOOGLE_ISSUER) return {}
+  if (domains.length === 1 && domains[0]) return { hd: domains[0] }
+  return blockPersonalAccounts ? { hd: "*" } : {}
+}
+
+export function signInRefusal(
+  claims: Pick<IdClaims, "email" | "hd">,
+  settings: { issuer: string; domains: readonly string[]; blockPersonalAccounts: boolean },
+) {
+  const domain = emailDomain(claims.email.toLowerCase())
+  if (settings.domains.length && !settings.domains.includes(domain)) return "domain"
+  if (settings.blockPersonalAccounts && settings.issuer === GOOGLE_ISSUER) {
+    const hosted = claims.hd?.toLowerCase()
+    if (!hosted || (settings.domains.length && !settings.domains.includes(hosted))) return "personal_account"
+  }
+  return undefined
+}
 
 export function ssoRoutes(db: Db, fetcher: typeof fetch = fetch) {
   const app = new Hono<{ Bindings: NodeBindings }>()
@@ -75,7 +97,7 @@ export function ssoRoutes(db: Db, fetcher: typeof fetch = fetch) {
       nonce,
       code_challenge: createHash("sha256").update(verifier).digest("base64url"),
       code_challenge_method: "S256",
-      ...(settings.domains.length === 1 && settings.domains[0] ? { hd: settings.domains[0] } : {}),
+      ...hostedDomainHint(discovery.issuer, settings.domains, settings.blockPersonalAccounts),
     }).toString()
     return c.redirect(url.toString())
   })
@@ -116,12 +138,22 @@ export function ssoRoutes(db: Db, fetcher: typeof fetch = fetch) {
       return c.text("Sign-in could not be verified", 401)
     }
     const email = claims.email.toLowerCase()
-    if (settings.domains.length && !settings.domains.includes(emailDomain(email))) {
-      audit(db, { actor: email, action: "auth.sign_in_refused", detail: { reason: "domain" }, ip })
-      return c.text(`Only ${settings.domains.map((domain) => `@${domain}`).join(", ")} accounts can sign in`, 403)
+    const refusal = signInRefusal(claims, { issuer: discovery.issuer, domains: settings.domains, blockPersonalAccounts: settings.blockPersonalAccounts })
+    if (refusal) {
+      audit(db, { actor: email, action: "auth.sign_in_refused", detail: { reason: refusal }, ip })
+      return c.text(
+        refusal === "domain"
+          ? `Only ${settings.domains.map((domain) => `@${domain}`).join(", ")} accounts can sign in`
+          : "Sign in with your company Google Workspace account, not a personal Google account",
+        403,
+      )
     }
     let member = findMemberByEmail(db, email)
     if (!member) {
+      if (!settings.domains.length) {
+        audit(db, { actor: email, action: "auth.sign_in_refused", detail: { reason: "no_domains" }, ip })
+        return c.text("Your organization has not set which email domains can join. Ask an admin to add them under Security.", 403)
+      }
       if (!settings.autoJoin) {
         audit(db, { actor: email, action: "auth.sign_in_refused", detail: { reason: "not_a_member" }, ip })
         return c.text("You are not a member of this organization. Ask an admin to add you.", 403)

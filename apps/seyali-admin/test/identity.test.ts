@@ -3,19 +3,27 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto"
 import { test } from "node:test"
 import { issueKey } from "../src/identity.ts"
 import { updateSettings } from "../src/settings.ts"
+import { signInRefusal } from "../src/sso.ts"
 import { setup, type Setup } from "./helpers.ts"
 
-const ISSUER = "https://idp.test"
-const PUBLIC_URL = "https://atlas.paraframes.org"
+const PUBLIC_URL = "https://seyali.paraframes.org"
 
-function fakeIdp(t: Setup) {
+function fakeIdp(t: Setup, ISSUER = "https://idp.test") {
   const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
   const jwk = { ...publicKey.export({ format: "jwk" }), kid: "k1", alg: "RS256", use: "sig" }
-  const state = { challenge: "", nonce: "", email: "dev@paraframes.org", verified: true as boolean | string, tokenNonce: undefined as string | undefined }
+  const state = {
+    challenge: "",
+    nonce: "",
+    hint: null as string | null,
+    email: "dev@paraframes.org",
+    hd: undefined as string | undefined,
+    verified: true as boolean | string,
+    tokenNonce: undefined as string | undefined,
+  }
   const idToken = () => {
     const header = Buffer.from(JSON.stringify({ alg: "RS256", kid: "k1" })).toString("base64url")
     const payload = Buffer.from(
-      JSON.stringify({ iss: ISSUER, aud: "atlas-console", exp: Math.floor(Date.now() / 1000) + 300, nonce: state.tokenNonce ?? state.nonce, email: state.email, email_verified: state.verified, name: "Dev Person" }),
+      JSON.stringify({ iss: ISSUER, aud: "seyali-console", exp: Math.floor(Date.now() / 1000) + 300, nonce: state.tokenNonce ?? state.nonce, email: state.email, email_verified: state.verified, hd: state.hd, name: "Dev Person" }),
     ).toString("base64url")
     return `${header}.${payload}.${sign("sha256", Buffer.from(`${header}.${payload}`), privateKey).toString("base64url")}`
   }
@@ -31,7 +39,7 @@ function fakeIdp(t: Setup) {
     }
     return undefined
   })
-  updateSettings(t.db, { sso: { issuer: ISSUER, clientId: "atlas-console", clientSecret: "client-secret", publicUrl: PUBLIC_URL } })
+  updateSettings(t.db, { sso: { issuer: ISSUER, clientId: "seyali-console", clientSecret: "client-secret", publicUrl: PUBLIC_URL } })
 
   const signIn = async (returnTo = "/members") => {
     const login = await t.app.request(`/auth/login?return_to=${encodeURIComponent(returnTo)}`, {}, { incoming: { socket: { remoteAddress: "10.0.0.1" } } })
@@ -39,6 +47,7 @@ function fakeIdp(t: Setup) {
     const authorize = new URL(login.headers.get("location") ?? "")
     state.challenge = authorize.searchParams.get("code_challenge") ?? ""
     state.nonce = authorize.searchParams.get("nonce") ?? ""
+    state.hint = authorize.searchParams.get("hd")
     assert.equal(authorize.searchParams.get("redirect_uri"), `${PUBLIC_URL}/auth/callback`)
     assert.equal(authorize.searchParams.get("code_challenge_method"), "S256")
     return t.app.request(`/auth/callback?code=abc&state=${authorize.searchParams.get("state")}`, {}, { incoming: { socket: { remoteAddress: "10.0.0.1" } } })
@@ -60,10 +69,10 @@ test("signs in with OpenID Connect, joins company accounts, and guards cookie wr
   assert.deepEqual([me.member.email, me.member.source, me.member.role], ["dev@paraframes.org", "sso", "member"])
 
   assert.equal((await t.app.request("/api/v1/me/keys", { method: "POST", headers: { cookie } })).status, 403, "no CSRF header")
-  const created = await t.app.request("/api/v1/me/keys", { method: "POST", headers: { cookie, "x-atlas-csrf": "1", "content-type": "application/json" }, body: JSON.stringify({ name: "laptop" }) })
+  const created = await t.app.request("/api/v1/me/keys", { method: "POST", headers: { cookie, "x-seyali-csrf": "1", "content-type": "application/json" }, body: JSON.stringify({ name: "laptop" }) })
   assert.equal(created.status, 201)
   const { secret } = (await created.json()) as { secret: string }
-  assert.equal((await t.guard(secret, "/models")).status, 200, "the self-service key works with Atlas Guard")
+  assert.equal((await t.guard(secret, "/models")).status, 200, "the self-service key works with Seyali Guard")
   assert.equal((await t.app.request("/api/v1/members", { headers: { cookie } })).status, 403, "a member is not an admin")
 })
 
@@ -84,6 +93,52 @@ test("refuses foreign domains, unverified email, replayed sign-ins, and a wrong 
   assert.equal((await t.app.request("/auth/callback?code=x&state=unknown")).status, 400)
   const audit = (await (await t.admin("GET", "/audit")).json()) as { data: { action: string }[] }
   assert.ok(audit.data.filter((row) => row.action === "auth.sign_in_refused" || row.action === "auth.sign_in_failed").length >= 3)
+})
+
+test("intern and guest subdomains sign in when listed; unlisted subdomains do not", async () => {
+  const t = setup()
+  updateSettings(t.db, { domains: ["paraframes.org", "intern.paraframes.org", "guest.paraframes.org"] })
+  const idp = fakeIdp(t)
+  for (const email of ["new.intern@intern.paraframes.org", "visitor@guest.paraframes.org", "dev@paraframes.org"]) {
+    idp.state.email = email
+    assert.equal((await idp.signIn()).status, 302, email)
+  }
+  idp.state.email = "someone@contractor.paraframes.org"
+  assert.equal((await idp.signIn()).status, 403, "subdomains are not implied")
+  const members = (await (await t.admin("GET", "/members")).json()) as { members: { email: string }[] }
+  assert.ok(["new.intern@intern.paraframes.org", "visitor@guest.paraframes.org"].every((email) => members.members.some((m) => m.email === email)))
+})
+
+test("with Google, only Workspace accounts in a listed domain sign in when personal accounts are blocked", async () => {
+  const t = setup()
+  updateSettings(t.db, { domains: ["paraframes.org", "intern.paraframes.org", "guest.paraframes.org"], blockPersonalAccounts: true })
+  const idp = fakeIdp(t, "https://accounts.google.com")
+  idp.state.email = "visitor@guest.paraframes.org"
+  idp.state.hd = undefined
+  assert.equal((await idp.signIn()).status, 403, "a personal Google account using a company address")
+  assert.equal(idp.state.hint, "*", "Google is asked to offer Workspace accounts only")
+  idp.state.hd = "paraframes.org"
+  assert.equal((await idp.signIn()).status, 302, "a secondary domain of the main Workspace")
+  idp.state.email = "new.intern@intern.paraframes.org"
+  idp.state.hd = "intern.paraframes.org"
+  assert.equal((await idp.signIn()).status, 302, "a Workspace of its own")
+  idp.state.hd = "other-company.com"
+  assert.equal((await idp.signIn()).status, 403, "another organization's Workspace")
+
+  updateSettings(t.db, { blockPersonalAccounts: false })
+  idp.state.hd = undefined
+  assert.equal((await idp.signIn()).status, 302)
+  assert.equal(signInRefusal({ email: "a@paraframes.org" }, { issuer: "https://idp.test", domains: ["paraframes.org"], blockPersonalAccounts: true }), undefined, "other providers have no personal accounts to tell apart")
+})
+
+test("nobody new joins until the organization lists its domains", async () => {
+  const t = setup()
+  updateSettings(t.db, { domains: [] })
+  const idp = fakeIdp(t)
+  idp.state.email = "stranger@example.com"
+  assert.equal((await idp.signIn()).status, 403)
+  idp.state.email = "owner@paraframes.org"
+  assert.equal((await idp.signIn()).status, 302, "an existing member still signs in")
 })
 
 test("only same-origin return paths", async () => {

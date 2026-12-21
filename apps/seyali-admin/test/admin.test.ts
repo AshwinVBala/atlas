@@ -98,7 +98,7 @@ test("usage analytics group by member, model, and group; coding metrics give cos
   const dev = t.member("dev@paraframes.org")
   await t.guard(dev.key, "/chat/completions", chat("qwen-coder"))
   await t.guard(dev.key, "/chat/completions", chat("qwen-coder"))
-  await t.atlas(dev.key, "/coding-events", { linesAdded: 120, linesAccepted: 100, commits: 2 })
+  await t.seyali(dev.key, "/coding-events", { linesAdded: 120, linesAccepted: 100, commits: 2 })
 
   const byMember = ((await (await t.admin("GET", "/analytics/usage?groupBy=member")).json()) as { data: { key: string; requests: number; costUsd: number }[] }).data
   assert.deepEqual(byMember, [{ key: "dev@paraframes.org", requests: 2, members: 1, inputTokens: 2000, outputTokens: 1000, costUsd: 0.004, blocked: 0 }])
@@ -109,7 +109,7 @@ test("usage analytics group by member, model, and group; coding metrics give cos
   assert.equal(adoption.days[0]?.activeMembers, 1)
 })
 
-test("the Atlas CLI gets the strictest of its organization's and groups' agent rules", async () => {
+test("the Seyali CLI gets the strictest of its organization's and groups' agent rules", async () => {
   const t = setup()
   await t.admin("PUT", "/policies/agent", {
     shell: { default: "ask", rules: [{ pattern: "git status*", effect: "allow" }] },
@@ -129,7 +129,7 @@ test("the Atlas CLI gets the strictest of its organization's and groups' agent r
   await t.admin("PUT", "/policies/models", { defaultModel: "qwen-coder" })
   await t.admin("PATCH", "/settings", { collaboration: { connectorDomains: ["mcp.paraframes.org"], publicSharing: true } })
 
-  const policy = (await (await t.atlas(intern.key, "/policy")).json()) as {
+  const policy = (await (await t.seyali(intern.key, "/policy")).json()) as {
     policies: { action: string; resource: string; effect: string }[]
     defaultModel: string
     connectorDomains: string[]

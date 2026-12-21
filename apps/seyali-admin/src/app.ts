@@ -31,7 +31,7 @@ export function createApp(db: Db, options: GuardOptions = {}) {
     return c.body(await readFile(file.path, "utf8"), 200, { "content-type": file.type, "cache-control": "no-cache" })
   })
   app.route("/v1", guardRoutes(db, options))
-  app.route("/atlas/v1", memberRoutes(db))
+  app.route("/seyali/v1", memberRoutes(db))
   app.route("/api/v1", adminRoutes(db))
   app.route("/auth", ssoRoutes(db, options.fetcher))
   app.route("/scim/v2", scimRoutes(db))

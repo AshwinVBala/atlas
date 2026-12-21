@@ -15,7 +15,7 @@ export const names = ["opencode.json", "opencode.jsonc"]
 /** Eligible sources in priority order, including paths that may appear later. */
 export interface Sources {
   readonly system?: { readonly path: AbsolutePath; readonly present: boolean }
-  /** macOS MDM managed preferences plist (`org.paraframes.atlas.managed`), when one is deployed. */
+  /** macOS MDM managed preferences plist (`org.paraframes.seyali.managed`), when one is deployed. */
   readonly preferences?: AbsolutePath
   readonly global?: AbsolutePath
   readonly explicit?: AbsolutePath
@@ -25,17 +25,17 @@ export interface Sources {
   readonly agents: readonly AbsolutePath[]
 }
 
-/** Platform system configuration directory (`/Library/Application Support/atlas`, `/etc/atlas`, `%ProgramData%\atlas`). */
+/** Platform system configuration directory (`/Library/Application Support/seyali`, `/etc/seyali`, `%ProgramData%\seyali`). */
 export function systemDirectory(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env) {
-  if (platform === "darwin") return AbsolutePath.make("/Library/Application Support/atlas")
-  if (platform === "win32") return AbsolutePath.make(path.join(env.ProgramData || "C:\\ProgramData", "atlas"))
-  return AbsolutePath.make("/etc/atlas")
+  if (platform === "darwin") return AbsolutePath.make("/Library/Application Support/seyali")
+  if (platform === "win32") return AbsolutePath.make(path.join(env.ProgramData || "C:\\ProgramData", "seyali"))
+  return AbsolutePath.make("/etc/seyali")
 }
 
 /** macOS MDM managed preferences plists, most specific first; the first one present wins. */
 export function preferencePaths(user: string) {
   return [
-    AbsolutePath.make(path.join("/Library/Managed Preferences", user, "org.paraframes.atlas.managed.plist")),
+    AbsolutePath.make(path.join("/Library/Managed Preferences", user, "org.paraframes.seyali.managed.plist")),
     AbsolutePath.make("/Library/Managed Preferences/ai.opencode.managed.plist"),
   ]
 }

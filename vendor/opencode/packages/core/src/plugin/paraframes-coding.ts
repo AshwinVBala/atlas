@@ -7,7 +7,7 @@ import { Permission } from "../permission.js"
 import { fileDiff } from "../tool/plugin/file-diff.js"
 
 /**
- * ParaFrames: coding metrics for the Atlas Admin Console. Only counts leave the machine: lines the agent proposed,
+ * ParaFrames: coding metrics for the Seyali Admin Console. Only counts leave the machine: lines the agent proposed,
  * wrote and removed, and successful `git commit` runs, per session. No paths, code, or commands are sent.
  */
 
@@ -116,7 +116,7 @@ export function sender(env: NodeJS.ProcessEnv = process.env, fetcher: typeof fet
   const baseURL = env.PARAFRAMES_MODEL_BASE_URL?.trim()
   const key = env.PARAFRAMES_MODEL_API_KEY?.trim()
   if (!baseURL || !key || !Paraframes.hostAllowed(baseURL)) return undefined
-  const url = new URL("/atlas/v1/coding-events", baseURL)
+  const url = new URL("/seyali/v1/coding-events", baseURL)
   return (sessionID: string, counts: Counts) =>
     fetcher(url, {
       method: "POST",
@@ -134,7 +134,7 @@ const declined = (error: unknown) =>
   error instanceof Permission.CorrectedError || error instanceof Permission.DeclinedError
 
 export const Plugin = define({
-  id: "atlas.paraframes.coding",
+  id: "seyali.paraframes.coding",
   effect: Effect.fn(function* (ctx) {
     const send = sender()
     if (!send) return

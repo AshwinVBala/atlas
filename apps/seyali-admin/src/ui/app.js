@@ -1,6 +1,6 @@
-// Atlas Admin Console. Plain DOM, no build step: the console is served by the same process as its API.
+// Seyali Admin Console. Plain DOM, no build step: the console is served by the same process as its API.
 const root = document.getElementById("root")
-const KEY_STORAGE = "atlas-admin-key"
+const KEY_STORAGE = "seyali-admin-key"
 const DAY = 86_400_000
 
 // ---------- helpers ----------
@@ -39,7 +39,7 @@ class ApiError extends Error {
 }
 
 async function api(method, path, body) {
-  const headers = { "x-atlas-csrf": "1" }
+  const headers = { "x-seyali-csrf": "1" }
   const key = sessionStorage.getItem(KEY_STORAGE)
   if (key) headers.authorization = `Bearer ${key}`
   if (body !== undefined) headers["content-type"] = "application/json"
@@ -121,7 +121,7 @@ async function render() {
       el(
         "nav",
         {},
-        el("div", { class: "brand" }, "Atlas Admin Console"),
+        el("div", { class: "brand" }, "Seyali Admin Console"),
         visible.map((page) => el("a", { href: `#${page.id}`, class: page === current ? "active" : "" }, page.label)),
         el("div", { class: "who" }, state.me.email, el("br"), `${state.me.role}`, el("br"), el("a", { href: "#", onclick: signOut }, "Sign out")),
       ),
@@ -136,12 +136,12 @@ async function render() {
 }
 
 function signIn(reason) {
-  const keyInput = el("input", { type: "password", placeholder: "atl_adm_…", autocomplete: "off" })
+  const keyInput = el("input", { type: "password", placeholder: "sey_adm_…", autocomplete: "off" })
   root.replaceChildren(
     el(
       "div",
       { class: "signin" },
-      el("h1", {}, "Atlas Admin Console"),
+      el("h1", {}, "Seyali Admin Console"),
       reason && sessionStorage.getItem(KEY_STORAGE) ? el("p", { class: "muted" }, reason) : null,
       el("a", { href: `/auth/login?return_to=${encodeURIComponent("/" + location.hash)}` }, el("button", { class: "primary", type: "button" }, "Sign in with your company account")),
       el("details", {}, el("summary", { class: "muted" }, "Use an admin API key"), el("div", { class: "row" }, keyInput, el("button", { onclick: () => { sessionStorage.setItem(KEY_STORAGE, keyInput.value.trim()); void render() } }, "Continue"))),
@@ -178,7 +178,7 @@ async function overview(main) {
       el("div", {}, el("b", {}, `${active} / ${adoption.activeSeats}`), el("span", {}, "active members / seats")),
       el("div", {}, el("b", {}, total(byDay, "blocked").toLocaleString()), el("span", {}, "blocked by policy, budget, or DLP")),
     ),
-    el("div", { class: "row" }, ["usage", "coding"].map((kind) => el("button", { onclick: () => download(`/analytics/${kind}?since=${since}&format=csv${kind === "usage" ? "&groupBy=member" : ""}`, `atlas-${kind}.csv`) }, `Export ${kind} CSV`))),
+    el("div", { class: "row" }, ["usage", "coding"].map((kind) => el("button", { onclick: () => download(`/analytics/${kind}?since=${since}&format=csv${kind === "usage" ? "&groupBy=member" : ""}`, `seyali-${kind}.csv`) }, `Export ${kind} CSV`))),
     el("h2", {}, "By model"),
     usageTable(byModel.data, "Model"),
     el("h2", {}, "By member"),
@@ -237,13 +237,13 @@ async function members(main) {
 
 async function groups(main) {
   const [{ groups: list }, { members: everyone }] = await Promise.all([api("GET", "/groups"), api("GET", "/members")])
-  const selected = list.find((group) => group.id === sessionStorage.getItem("atlas-group")) ?? list[0]
+  const selected = list.find((group) => group.id === sessionStorage.getItem("seyali-group")) ?? list[0]
   const name = el("input", { placeholder: "Group name" })
   const side = el(
     "div",
     { class: "list" },
     can("groups.manage") ? el("div", { class: "row" }, name, el("button", { onclick: () => act(() => api("POST", "/groups", { name: name.value }), "Group created") }, "Add")) : null,
-    list.map((group) => el("a", { href: "#groups", class: group === selected ? "active" : "", onclick: () => { sessionStorage.setItem("atlas-group", group.id); void render() } }, `${group.name} · ${group.members.length}`, group.source === "scim" ? el("span", { class: "chip" }, "SCIM") : null)),
+    list.map((group) => el("a", { href: "#groups", class: group === selected ? "active" : "", onclick: () => { sessionStorage.setItem("seyali-group", group.id); void render() } }, `${group.name} · ${group.members.length}`, group.source === "scim" ? el("span", { class: "chip" }, "SCIM") : null)),
   )
   const detail = el("div", {})
   if (selected) {
@@ -402,15 +402,15 @@ async function security(main) {
   const issuer = el("input", { value: s.sso.issuer ?? "", placeholder: "e.g. https://company.okta.com" })
   const clientId = el("input", { value: s.sso.clientId ?? "" })
   const clientSecret = el("input", { type: "password", placeholder: s.sso.clientSecret ? "set (leave empty to keep)" : "" })
-  const publicUrl = el("input", { value: s.sso.publicUrl ?? "", placeholder: "e.g. https://atlas.company.com" })
-  const domains = el("textarea", {}, s.domains.join("\n"))
+  const publicUrl = el("input", { value: s.sso.publicUrl ?? "", placeholder: "e.g. https://seyali.company.com" })
+  const domains = el("textarea", { placeholder: "e.g. paraframes.org\nintern.paraframes.org" }, s.domains.join("\n"))
   const autoJoin = el("input", { type: "checkbox", checked: s.autoJoin })
   const personal = el("input", { type: "checkbox", checked: s.blockPersonalAccounts })
   const ips = el("textarea", { placeholder: "e.g. 203.0.113.0/24\n2001:db8::/32\n(empty: any address)" }, s.ipAllowlist.join("\n"))
   const hops = el("input", { type: "number", min: 0, max: 5, value: s.trustedProxyHops })
   const hours = el("input", { type: "number", min: 1, value: s.sessionHours })
   const keyDays = el("input", { type: "number", min: 0, value: s.keyLifetimeDays })
-  const dlpUrl = el("input", { value: s.dlp.url ?? "", placeholder: "e.g. https://dlp.company.com/atlas" })
+  const dlpUrl = el("input", { value: s.dlp.url ?? "", placeholder: "e.g. https://dlp.company.com/seyali" })
   const dlpSecret = el("input", { type: "password", placeholder: s.dlp.secret ? "set (leave empty to keep)" : "" })
   const failClosed = el("input", { type: "checkbox", checked: s.dlp.failClosed })
   const inspect = Object.fromEntries(["prompts", "files", "toolCalls"].map((key) => [key, el("input", { type: "checkbox", checked: s.dlp.inspect[key] })]))
@@ -431,7 +431,8 @@ async function security(main) {
     el("h2", {}, "Single sign-on (OpenID Connect)"),
     field("Issuer", issuer), field("Client ID", clientId), field("Client secret", clientSecret), field("Console URL", publicUrl),
     el("h2", {}, "Domains and accounts"),
-    field("Company domains", domains), field("Company accounts join on first sign-in", autoJoin), field("Block personal accounts on company machines", personal),
+    el("p", { class: "muted" }, "Only these exact domains can sign in; list each subdomain separately. With none listed, existing members can sign in but nobody new can join."),
+    field("Company domains", domains), field("Company accounts join on first sign-in", autoJoin), field("Only Google Workspace accounts", el("label", { class: "row" }, personal, "Refuse personal Google accounts, even ones registered with a company address")),
     el("h2", {}, "Network and sessions"),
     field("IP allowlist", ips), field("Proxies in front of the console", hops), field("Console session (hours)", hours), field("CLI keys expire after (days, 0 = never)", keyDays),
     el("h2", {}, "Data loss prevention"),
@@ -481,7 +482,7 @@ async function data(main) {
     field("Keep transcripts (days)", transcripts), field("Keep usage records (days)", usageDays), field("Keep audit log (days, 180 or more)", auditDays),
     editable ? el("div", { class: "row" }, el("button", { class: "primary", onclick: () => act(() => api("PATCH", "/settings", { zeroDataRetention: zero.checked, retentionDays: { transcripts: Number(transcripts.value), usage: Number(usageDays.value), audit: Number(auditDays.value) } }), "Retention saved") }, "Save retention"), el("button", { onclick: () => act(() => api("POST", "/compliance/retention/run"), "Retention applied") }, "Apply retention now")) : null,
     el("h2", {}, "Connectors"),
-    el("p", { class: "muted" }, "Remote connectors (MCP servers) can only reach hosts built into Atlas. List domains here to narrow that further; leave it empty to allow every built-in host. Connectors on the member's own computer are not affected."),
+    el("p", { class: "muted" }, "Remote connectors (MCP servers) can only reach hosts built into Seyali. List domains here to narrow that further; leave it empty to allow every built-in host. Connectors on the member's own computer are not affected."),
     field("Connector domains", connectors),
     can("settings.manage") ? el("button", { onclick: () => act(() => api("PATCH", "/settings", { collaboration: { connectorDomains: lines(connectors.value) } }), "Connector domains saved") }, "Save connector domains") : lock("settings.manage"),
   )
@@ -500,8 +501,8 @@ async function data(main) {
       el("h2", {}, "Exports"),
       el("div", { class: "row" }, "From", from, "to", to),
       el("div", { class: "row" },
-        can("compliance.export") ? el("button", { onclick: () => download(`/compliance/transcripts?format=ndjson&limit=2000&${range()}${who.value ? `&member=${who.value}` : ""}`, "atlas-transcripts.ndjson") }, "Transcripts (NDJSON)") : el("span", { class: "locked" }, "Transcript export needs compliance.export"),
-        el("button", { onclick: () => download(`/audit?format=csv&limit=5000&${range()}`, "atlas-audit.csv") }, "Audit log (CSV)"),
+        can("compliance.export") ? el("button", { onclick: () => download(`/compliance/transcripts?format=ndjson&limit=2000&${range()}${who.value ? `&member=${who.value}` : ""}`, "seyali-transcripts.ndjson") }, "Transcripts (NDJSON)") : el("span", { class: "locked" }, "Transcript export needs compliance.export"),
+        el("button", { onclick: () => download(`/audit?format=csv&limit=5000&${range()}`, "seyali-audit.csv") }, "Audit log (CSV)"),
       ),
     )
   }
@@ -520,7 +521,7 @@ async function endpoint(main) {
     field("Upstream OpenAI-compatible URL", url),
     field("Upstream API key", key),
     el("button", { class: "primary", onclick: () => act(() => api("PATCH", "/settings", { upstream: { baseURL: url.value.trim() || null, apiKey: key.value || undefined } }), "Model endpoint saved") }, "Save model endpoint"),
-    el("p", { class: "muted" }, `Atlas clients use ${location.origin}/v1 with their own key.`),
+    el("p", { class: "muted" }, `Seyali clients use ${location.origin}/v1 with their own key.`),
   )
 }
 

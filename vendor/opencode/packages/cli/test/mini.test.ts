@@ -129,7 +129,7 @@ describe.concurrent("mini command", () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.stdout).toMatch(/^  mini[ \t]+Start the minimal interactive interface\r?$/m)
-    expect(result.stdout).toMatch(/^  run[ \t]+Run Atlas with a message\r?$/m)
+    expect(result.stdout).toMatch(/^  run[ \t]+Run Seyali with a message\r?$/m)
   })
 
   test("exposes run without legacy interactive, attach, or command modes", async () => {

@@ -8,7 +8,7 @@ import { Config, type Entry } from "@opencode/schema/config"
 import { ParaframesHosts } from "@opencode/util/paraframes-hosts"
 
 /**
- * ParaFrames build of the engine (`atlas`).
+ * ParaFrames build of the engine (`seyali`).
  *
  * The hosts and gateway compiled into the binary live in `@opencode/util/paraframes-hosts`. This module adds the
  * baseline policy, which ranks above user and project config (only the administrator-only system config directory
@@ -17,7 +17,7 @@ import { ParaframesHosts } from "@opencode/util/paraframes-hosts"
 
 export const { modelHosts, gatewayOrigin, hostAllowed, loopbackHost } = ParaframesHosts
 
-/** A config layer compiled into `atlas`: the baseline policy, or the default `paraframes` provider. */
+/** A config layer compiled into `seyali`: the baseline policy, or the default `paraframes` provider. */
 export class BaselineDocument extends Config.Document.extend<BaselineDocument>("Config.ParaframesBaselineDocument")({
   role: Schema.Literals(["organization", "policy", "provider"]),
   connectorDomains: Schema.optional(Schema.Array(Schema.String)),
@@ -31,7 +31,7 @@ export function connectorDomains(entries: readonly Entry[]): readonly string[] {
 }
 
 /**
- * True when a remote MCP server at `url` may be used: on a host compiled into `atlas` or this machine, and, when
+ * True when a remote MCP server at `url` may be used: on a host compiled into `seyali` or this machine, and, when
  * the organization lists connector domains, on one of those domains or their subdomains.
  */
 export function connectorAllowed(url: string, domains: readonly string[]) {
@@ -72,7 +72,7 @@ export function requestEndpoints(
   return [base, ...(model.variants ?? []).map((variant) => endpointOf(variant) ?? base)]
 }
 
-/** Policy statements every `atlas` build enforces above user and project config. */
+/** Policy statements every `seyali` build enforces above user and project config. */
 export function policies() {
   const integrations = gatewayOrigin
     ? [
@@ -147,7 +147,7 @@ export async function discoverModels(
 /**
  * Config text for the default `paraframes` provider, read from `PARAFRAMES_MODEL_BASE_URL`,
  * `PARAFRAMES_MODEL_API_KEY` and the comma-separated `PARAFRAMES_MODELS`, or else the `discovered` models. It ranks
- * below every config file, so `~/.config/atlas/opencode.json` can add or rename models. Undefined without a base URL.
+ * below every config file, so `~/.config/seyali/opencode.json` can add or rename models. Undefined without a base URL.
  */
 export function providerDocument(
   env: NodeJS.ProcessEnv = process.env,
@@ -176,7 +176,7 @@ export function providerDocument(
   })
 }
 
-/** What an organization's Atlas Admin Console may decide for the agent. Providers and integrations stay compiled in. */
+/** What an organization's Seyali Admin Console may decide for the agent. Providers and integrations stay compiled in. */
 const ORGANIZATION_ACTIONS = new Set(["tool.use", "experimental.tool.auto", "mcp.use"])
 
 export interface OrganizationPolicy {
@@ -221,7 +221,7 @@ export function fileCache(file: string): PolicyCache {
 }
 
 /**
- * The member's policy from the Atlas Admin Console (`<endpoint origin>/atlas/v1/policy`), fetched with their own
+ * The member's policy from the Seyali Admin Console (`<endpoint origin>/seyali/v1/policy`), fetched with their own
  * key. The last good answer is kept for that key, so an offline start keeps enforcing it. Undefined when no
  * console answers and nothing is cached: the compiled-in baseline still applies.
  */
@@ -235,7 +235,7 @@ export async function fetchOrganizationPolicy(
   if (!baseURL || !key || !hostAllowed(baseURL)) return undefined
   const owner = createHash("sha256").update(key).digest("hex")
   try {
-    const response = await fetcher(new URL("/atlas/v1/policy", baseURL), {
+    const response = await fetcher(new URL("/seyali/v1/policy", baseURL), {
       headers: { authorization: `Bearer ${key}` },
       redirect: "error",
       signal: AbortSignal.timeout(5_000),

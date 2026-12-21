@@ -7,16 +7,16 @@ import { audit, flushSiem } from "./events.ts"
 import { createMember, findMemberByEmail, issueKey, listMembers } from "./identity.ts"
 import { readSettings } from "./settings.ts"
 
-const USAGE = `atlas-admin: Atlas Admin Console and Atlas Guard
+const USAGE = `seyali-admin: Seyali Admin Console and Seyali Guard
 
-  atlas-admin bootstrap --owner you@paraframes.org   create the first owner and print an admin API key
-  atlas-admin serve                                   run the console, the admin API, and Atlas Guard
+  seyali-admin bootstrap --owner you@paraframes.org   create the first owner and print an admin API key
+  seyali-admin serve                                   run the console, the admin API, and Seyali Guard
 
-Environment: ATLAS_ADMIN_DB (default ./atlas-admin.db), HOST (default 127.0.0.1), PORT (default 8787)`
+Environment: SEYALI_ADMIN_DB (default ./seyali-admin.db), HOST (default 127.0.0.1), PORT (default 8787)`
 
 export async function main(argv: string[]) {
   const [command, ...rest] = argv
-  const db = () => openDb(process.env.ATLAS_ADMIN_DB ?? "atlas-admin.db")
+  const db = () => openDb(process.env.SEYALI_ADMIN_DB ?? "seyali-admin.db")
   if (command === "bootstrap") return bootstrap(db(), rest)
   if (command === "serve") return run(db())
   console.log(USAGE)
@@ -45,7 +45,7 @@ async function run(db: Db) {
   const hostname = process.env.HOST ?? "127.0.0.1"
   const app = createApp(db)
   const server = serve({ fetch: app.fetch, port, hostname })
-  console.log(`Atlas Admin Console on http://${hostname}:${port} (${readSettings(db).orgName})`)
+  console.log(`Seyali Admin Console on http://${hostname}:${port} (${readSettings(db).orgName})`)
   const siem = setInterval(() => void flushSiem(db).catch((error: unknown) => console.error("SIEM delivery failed", error)), 30_000)
   const retention = setInterval(() => applyRetention(db), 60 * 60_000)
   applyRetention(db)

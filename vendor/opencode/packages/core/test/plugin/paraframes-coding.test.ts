@@ -55,7 +55,7 @@ describe("ParaFrames coding metrics", () => {
       sent.push({ url: String(input), auth: new Headers(init?.headers).get("authorization"), body: JSON.parse(String(init?.body)) })
       return new Response(null, { status: 204 })
     }) as unknown as typeof fetch
-    const send = sender({ PARAFRAMES_MODEL_BASE_URL: "https://ai.example.com/v1", PARAFRAMES_MODEL_API_KEY: "atl_key" }, fetcher)
+    const send = sender({ PARAFRAMES_MODEL_BASE_URL: "https://ai.example.com/v1", PARAFRAMES_MODEL_API_KEY: "sey_key" }, fetcher)
     if (!send) throw new Error("no sender")
 
     await pending.flush(send)
@@ -65,13 +65,13 @@ describe("ParaFrames coding metrics", () => {
     expect(pending.size()).toBe(0)
     expect(sent.toSorted((a, b) => JSON.stringify(a.body).localeCompare(JSON.stringify(b.body)))).toEqual([
       {
-        url: "https://ai.example.com/atlas/v1/coding-events",
-        auth: "Bearer atl_key",
+        url: "https://ai.example.com/seyali/v1/coding-events",
+        auth: "Bearer sey_key",
         body: { sessionId: "ses_1", linesAdded: 2, linesRemoved: 1, linesAccepted: 2, commits: 1 },
       },
       {
-        url: "https://ai.example.com/atlas/v1/coding-events",
-        auth: "Bearer atl_key",
+        url: "https://ai.example.com/seyali/v1/coding-events",
+        auth: "Bearer sey_key",
         body: { sessionId: "ses_2", linesAdded: 4, linesRemoved: 0, linesAccepted: 0, commits: 0 },
       },
     ])

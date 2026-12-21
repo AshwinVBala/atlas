@@ -50,7 +50,7 @@ export const registerIntegrationPolicy = Effect.fn(function* (input: {
         transform: () => Effect.succeed({ dispose: Effect.void }),
         reload: () => Effect.void,
       },
-      // atlas: the policy plugin removes models outside ParaFrames hosts; these catalogs supply none.
+      // seyali: the policy plugin removes models outside ParaFrames hosts; these catalogs supply none.
       model: {
         list: () => Effect.die("unused model.list"),
         default: () => Effect.die("unused model.default"),

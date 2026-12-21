@@ -27,7 +27,7 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
   app.use("*", async (c, next) => {
     const secret = bearer(c)
     const auth = secret ? authenticate(db, secret, ["personal", "session"]) : undefined
-    if (!auth) return error(c, 401, "invalid_api_key", "Sign in again: this Atlas key is missing, expired, or revoked")
+    if (!auth) return error(c, 401, "invalid_api_key", "Sign in again: this Seyali key is missing, expired, or revoked")
     const settings = readSettings(db)
     const ip = clientIp(c, settings.trustedProxyHops)
     if (!ipAllowed(ip, settings.ipAllowlist)) {
@@ -35,7 +35,7 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
       recordRefusal(db, auth, "", c, 403, "blocked_network")
       return error(c, 403, "network_blocked", `Requests from ${ip} are not allowed by your organization`)
     }
-    if (!settings.upstream.baseURL) return error(c, 503, "not_configured", "No model endpoint is configured in the Atlas Admin Console")
+    if (!settings.upstream.baseURL) return error(c, 503, "not_configured", "No model endpoint is configured in the Seyali Admin Console")
     c.set("auth", auth)
     c.set("settings", settings)
     await next()
@@ -114,8 +114,8 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
       headers: { ...upstreamHeaders(settings), "content-type": "application/json" },
       body: JSON.stringify(body),
     })
-    const headers = new Headers({ "x-atlas-request-id": requestId })
-    if (soft.length) headers.set("x-atlas-budget-warning", soft.map((state) => `${state.budget.scope_type}:${state.budget.period}`).join(","))
+    const headers = new Headers({ "x-seyali-request-id": requestId })
+    if (soft.length) headers.set("x-seyali-budget-warning", soft.map((state) => `${state.budget.scope_type}:${state.budget.period}`).join(","))
     if (!upstream.ok) {
       recordRefusal(db, auth, model, c, upstream.status, "upstream_error")
       return passError(upstream)
@@ -148,7 +148,7 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
     return new Response(upstream.body?.pipeThrough(collector) ?? null, { status: 200, headers })
   })
 
-  app.all("*", (c) => error(c, 404, "not_found", `${c.req.method} ${c.req.path} is not available through Atlas Guard`))
+  app.all("*", (c) => error(c, 404, "not_found", `${c.req.method} ${c.req.path} is not available through Seyali Guard`))
   return app
 }
 
@@ -171,9 +171,9 @@ function upstreamHeaders(settings: Settings): Record<string, string> {
 }
 
 function client(c: Context) {
-  const named = c.req.header("x-atlas-client")?.slice(0, 40)
+  const named = c.req.header("x-seyali-client")?.slice(0, 40)
   if (named) return named
-  return c.req.header("user-agent")?.toLowerCase().startsWith("atlas/") ? "atlas" : "other"
+  return c.req.header("user-agent")?.toLowerCase().startsWith("seyali/") ? "seyali" : "other"
 }
 
 function recordRefusal(db: Db, auth: Authenticated, model: string, c: Context, status: number, verdict: UsageRecord["verdict"]) {
@@ -191,7 +191,7 @@ function describeBudget(db: Db, budget: { scope_type: string; scope_id: string }
 }
 
 function error(c: Context, status: 400 | 401 | 403 | 404 | 413 | 429 | 502 | 503, code: string, message: string) {
-  return c.json({ error: { message, type: "atlas_guard", code } }, status)
+  return c.json({ error: { message, type: "seyali_guard", code } }, status)
 }
 
 async function passError(upstream: Response) {

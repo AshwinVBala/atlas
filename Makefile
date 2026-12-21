@@ -1,30 +1,30 @@
-# Atlas Agent (ParaFrames): the `atlas` CLI and the Atlas Agent desktop app.
-# Read SETUP_ATLAS_AGENT.md first. Every value below can be overridden on the command line:
-#   make desktop ATLAS_VERSION=0.2.0 ATLAS_MODEL_HOSTS=ai.paraframes.org
+# Seyali Agent (ParaFrames): the `seyali` CLI and the Seyali Agent desktop app.
+# Read SETUP_SEYALI_AGENT.md first. Every value below can be overridden on the command line:
+#   make desktop SEYALI_VERSION=0.2.0 SEYALI_MODEL_HOSTS=ai.paraframes.org
 #
 # Targets
-#   make cli           atlas for this machine            -> dist/atlas/cli/<target>/atlas
-#   make cli-all       atlas for macOS, Linux, Windows    -> dist/atlas/cli/<target>/atlas[.exe]
-#   make desktop       Atlas Agent installer for this OS  -> apps/desktop/dist-electron/
-#   make test          engine and desktop tests for the Atlas changes
+#   make cli           seyali for this machine            -> dist/seyali/cli/<target>/seyali
+#   make cli-all       seyali for macOS, Linux, Windows    -> dist/seyali/cli/<target>/seyali[.exe]
+#   make desktop       Seyali Agent installer for this OS  -> apps/desktop/dist-electron/
+#   make test          engine and desktop tests for the Seyali changes
 #   make unbrand       restore the stock icons the desktop build overwrites
 
 SHELL := bash
 .SHELLFLAGS := -eu -o pipefail -c
 
 # Version stamped into both binaries. A release needs a real version; 0.0.0-* builds are previews.
-ATLAS_VERSION        ?= 0.1.0
-# The only hosts atlas will send prompts or code to (models, remote MCP servers, telemetry). Comma-separated;
+SEYALI_VERSION        ?= 0.1.0
+# The only hosts seyali will send prompts or code to (models, remote MCP servers, telemetry). Comma-separated;
 # `*.example.org` matches any subdomain. Compiled into the binary; users cannot change it.
-ATLAS_MODEL_HOSTS    ?= ai.paraframes.org,*.paraframes.org
-# The ParaFrames gateway: the one integration `atlas auth login` may connect to.
-ATLAS_GATEWAY_ORIGIN ?= https://ai.paraframes.org
+SEYALI_MODEL_HOSTS    ?= ai.paraframes.org,*.paraframes.org
+# The ParaFrames gateway: the one integration `seyali auth login` may connect to.
+SEYALI_GATEWAY_ORIGIN ?= https://ai.paraframes.org
 # 1024x1024 PNG, square, transparent background.
-ATLAS_LOGO           ?= branding/paraframes-logo.png
+SEYALI_LOGO           ?= branding/paraframes-logo.png
 
 ENGINE   := vendor/opencode
 CLI_DIST := $(ENGINE)/packages/cli/dist
-OUT      := dist/atlas
+OUT      := dist/seyali
 DESKTOP  := apps/desktop
 
 UNAME_S := $(shell uname -s)
@@ -56,7 +56,7 @@ exe = $(if $(filter windows-%,$(1)),.exe,)
 
 SHA256 := $(shell command -v sha256sum >/dev/null 2>&1 && echo sha256sum || echo "shasum -a 256")
 
-ENGINE_ENV := OPENCODE_VERSION=$(ATLAS_VERSION) ATLAS_MODEL_HOSTS='$(ATLAS_MODEL_HOSTS)' ATLAS_GATEWAY_ORIGIN='$(ATLAS_GATEWAY_ORIGIN)'
+ENGINE_ENV := OPENCODE_VERSION=$(SEYALI_VERSION) SEYALI_MODEL_HOSTS='$(SEYALI_MODEL_HOSTS)' SEYALI_GATEWAY_ORIGIN='$(SEYALI_GATEWAY_ORIGIN)'
 
 .PHONY: help engine-deps cli cli-all sidecar brand-assets unbrand desktop-deps desktop test clean
 
@@ -70,8 +70,8 @@ engine-deps:
 cli: engine-deps
 	cd $(ENGINE)/packages/cli && $(ENGINE_ENV) OPENCODE_TARGET=$(TARGET) bun run script/build.ts $(ENGINE_FLAGS)
 	mkdir -p $(OUT)/cli/$(TARGET)
-	cp $(CLI_DIST)/cli-$(TARGET)/bin/atlas$(call exe,$(TARGET)) $(OUT)/cli/$(TARGET)/
-	@echo "Built $(OUT)/cli/$(TARGET)/atlas$(call exe,$(TARGET)) ($(ATLAS_VERSION))"
+	cp $(CLI_DIST)/cli-$(TARGET)/bin/seyali$(call exe,$(TARGET)) $(OUT)/cli/$(TARGET)/
+	@echo "Built $(OUT)/cli/$(TARGET)/seyali$(call exe,$(TARGET)) ($(SEYALI_VERSION))"
 
 # Bun cross-compiles, so one machine builds every platform's CLI.
 cli-all: engine-deps
@@ -79,15 +79,15 @@ cli-all: engine-deps
 	  (cd $(ENGINE)/packages/cli && $(ENGINE_ENV) OPENCODE_TARGET=$$target bun run script/build.ts --outdir=dist/$$target $(ENGINE_FLAGS)); \
 	  ext=; [[ $$target == windows-* ]] && ext=.exe; \
 	  mkdir -p $(OUT)/cli/$$target; \
-	  cp $(CLI_DIST)/$$target/cli-$$target/bin/atlas$$ext $(OUT)/cli/$$target/; \
+	  cp $(CLI_DIST)/$$target/cli-$$target/bin/seyali$$ext $(OUT)/cli/$$target/; \
 	done
-	cd $(OUT)/cli && find . -type f -name 'atlas*' | sort | xargs $(SHA256) > SHA256SUMS
+	cd $(OUT)/cli && find . -type f -name 'seyali*' | sort | xargs $(SHA256) > SHA256SUMS
 	@echo "Built every CLI in $(OUT)/cli (checksums in SHA256SUMS)"
 
-# Puts this platform's atlas in the desktop app as its engine, in place of the upstream OpenCode v2 download.
+# Puts this platform's seyali in the desktop app as its engine, in place of the upstream OpenCode v2 download.
 # build:electron prepares the sidecars again, so every desktop step that may run it carries these.
-SIDECAR_ENV := ATLAS_ENGINE_BINARY=$(abspath $(OUT)/cli/$(TARGET)/atlas$(call exe,$(TARGET))) \
-	ATLAS_ENGINE_VERSION=$(ATLAS_VERSION) TARGET=$(call triple,$(TARGET))
+SIDECAR_ENV := SEYALI_ENGINE_BINARY=$(abspath $(OUT)/cli/$(TARGET)/seyali$(call exe,$(TARGET))) \
+	SEYALI_ENGINE_VERSION=$(SEYALI_VERSION) TARGET=$(call triple,$(TARGET))
 STAGED_ENGINE := $(DESKTOP)/resources/sidecars/opencode2$(call exe,$(TARGET))
 
 sidecar: cli
@@ -95,11 +95,11 @@ sidecar: cli
 
 # The installer icons come from the logo; the window icon on Windows and Linux reads resources/icons.
 brand-assets:
-	@test -f "$(ATLAS_LOGO)" || { echo "Missing $(ATLAS_LOGO): add the ParaFrames logo (1024x1024 PNG)."; exit 1; }
-	mkdir -p $(DESKTOP)/branding/atlas
-	cp "$(ATLAS_LOGO)" $(DESKTOP)/branding/atlas/icon.png
-	cp "$(ATLAS_LOGO)" $(DESKTOP)/resources/icons/icon.png
-	cp "$(ATLAS_LOGO)" $(DESKTOP)/resources/icons/linux/512x512.png
+	@test -f "$(SEYALI_LOGO)" || { echo "Missing $(SEYALI_LOGO): add the ParaFrames logo (1024x1024 PNG)."; exit 1; }
+	mkdir -p $(DESKTOP)/branding/seyali
+	cp "$(SEYALI_LOGO)" $(DESKTOP)/branding/seyali/icon.png
+	cp "$(SEYALI_LOGO)" $(DESKTOP)/resources/icons/icon.png
+	cp "$(SEYALI_LOGO)" $(DESKTOP)/resources/icons/linux/512x512.png
 
 unbrand:
 	git checkout -- $(DESKTOP)/resources/icons/icon.png $(DESKTOP)/resources/icons/linux/512x512.png
@@ -109,11 +109,11 @@ desktop-deps:
 
 # Build on each OS for its installer: .dmg on macOS, .exe (NSIS) on Windows, .AppImage on Linux.
 desktop: desktop-deps brand-assets cli
-	cd $(DESKTOP) && $(SIDECAR_ENV) pnpm run package:electron:atlas -c.extraMetadata.version=$(ATLAS_VERSION)
-	@# Refuse an installer whose engine is not this build's atlas, such as an upstream OpenCode download.
-	@engine="$$($(STAGED_ENGINE) --version)"; [[ "$$engine" == "atlas v$(ATLAS_VERSION)" ]] || \
-	  { echo "The packaged engine is '$$engine', not atlas v$(ATLAS_VERSION). Do not ship this build."; exit 1; }
-	@echo "Installers are in $(DESKTOP)/dist-electron/ (engine: atlas v$(ATLAS_VERSION))"
+	cd $(DESKTOP) && $(SIDECAR_ENV) pnpm run package:electron:seyali -c.extraMetadata.version=$(SEYALI_VERSION)
+	@# Refuse an installer whose engine is not this build's seyali, such as an upstream OpenCode download.
+	@engine="$$($(STAGED_ENGINE) --version)"; [[ "$$engine" == "seyali v$(SEYALI_VERSION)" ]] || \
+	  { echo "The packaged engine is '$$engine', not seyali v$(SEYALI_VERSION). Do not ship this build."; exit 1; }
+	@echo "Installers are in $(DESKTOP)/dist-electron/ (engine: seyali v$(SEYALI_VERSION))"
 
 test:
 	cd $(ENGINE)/packages/core && bun test test/config
@@ -122,4 +122,4 @@ test:
 	node --test $(DESKTOP)/electron/desktop-distribution.test.mjs $(DESKTOP)/electron/cli-install.test.mjs
 
 clean:
-	rm -rf $(OUT) $(CLI_DIST) $(DESKTOP)/branding/atlas
+	rm -rf $(OUT) $(CLI_DIST) $(DESKTOP)/branding/seyali

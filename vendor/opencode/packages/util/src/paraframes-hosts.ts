@@ -1,17 +1,17 @@
 export * as ParaframesHosts from "./paraframes-hosts.js"
 
 /**
- * ParaFrames build of the engine (`atlas`): the hosts compiled into the binary.
+ * ParaFrames build of the engine (`seyali`): the hosts compiled into the binary.
  *
- * - `ATLAS_MODEL_HOSTS`: the only hosts a model provider, remote MCP server, or telemetry exporter may point at.
- * - `ATLAS_GATEWAY_ORIGIN`: the ParaFrames gateway, the one integration `atlas auth login` may connect to.
+ * - `SEYALI_MODEL_HOSTS`: the only hosts a model provider, remote MCP server, or telemetry exporter may point at.
+ * - `SEYALI_GATEWAY_ORIGIN`: the ParaFrames gateway, the one integration `seyali auth login` may connect to.
  *
  * The build script injects both with `define`, so a user or project config file cannot change them. A source run
  * (`bun dev`) has no defines and reads the same names from the environment instead.
  */
 
-declare const ATLAS_MODEL_HOSTS: string | undefined
-declare const ATLAS_GATEWAY_ORIGIN: string | undefined
+declare const SEYALI_MODEL_HOSTS: string | undefined
+declare const SEYALI_GATEWAY_ORIGIN: string | undefined
 
 const LOOPBACK = ["localhost", "127.0.0.1", "[::1]", "::1"]
 
@@ -29,12 +29,12 @@ function list(value: string | undefined) {
 
 /** Allowed model and MCP hosts: exact names, or `*.example.org` for any subdomain of example.org. */
 export const modelHosts: readonly string[] = list(
-  compiled(typeof ATLAS_MODEL_HOSTS === "string" ? ATLAS_MODEL_HOSTS : undefined, "ATLAS_MODEL_HOSTS"),
+  compiled(typeof SEYALI_MODEL_HOSTS === "string" ? SEYALI_MODEL_HOSTS : undefined, "SEYALI_MODEL_HOSTS"),
 ).map((host) => host.toLowerCase())
 
 /** The ParaFrames gateway origin, without a trailing slash, or undefined when none was compiled in. */
 export const gatewayOrigin: string | undefined = (() => {
-  const raw = compiled(typeof ATLAS_GATEWAY_ORIGIN === "string" ? ATLAS_GATEWAY_ORIGIN : undefined, "ATLAS_GATEWAY_ORIGIN")
+  const raw = compiled(typeof SEYALI_GATEWAY_ORIGIN === "string" ? SEYALI_GATEWAY_ORIGIN : undefined, "SEYALI_GATEWAY_ORIGIN")
   if (!raw?.trim() || !URL.canParse(raw.trim())) return undefined
   return new URL(raw.trim()).origin
 })()

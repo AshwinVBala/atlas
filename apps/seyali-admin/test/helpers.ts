@@ -84,18 +84,18 @@ export function setup() {
   const guard = (key: string, path: string, body?: unknown, ip = "10.0.0.1") =>
     app.request(
       `/v1${path}`,
-      { method: body === undefined ? "GET" : "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json", "user-agent": "atlas/latest/0.1.0/cli" }, body: body === undefined ? undefined : JSON.stringify(body) },
+      { method: body === undefined ? "GET" : "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json", "user-agent": "seyali/latest/0.1.0/cli" }, body: body === undefined ? undefined : JSON.stringify(body) },
       env(ip),
     )
 
-  const atlas = (key: string, path: string, body?: unknown) =>
+  const seyali = (key: string, path: string, body?: unknown) =>
     app.request(
-      `/atlas/v1${path}`,
+      `/seyali/v1${path}`,
       { method: body === undefined ? "GET" : "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) },
       env("10.0.0.1"),
     )
 
-  return { db, owner, ownerKey, network, app, admin, member, guard, atlas }
+  return { db, owner, ownerKey, network, app, admin, member, guard, seyali }
 }
 
 export function chat(model: string, extra: Record<string, unknown> = {}) {

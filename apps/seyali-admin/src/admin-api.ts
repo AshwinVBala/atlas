@@ -86,10 +86,10 @@ export function adminRoutes(db: Db) {
     const header = c.req.header("authorization")
     const bearer = header?.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : c.req.header("x-api-key")?.trim()
     const cookie = bearer ? undefined : getCookie(c, SESSION_COOKIE)
-    if (cookie && c.req.method !== "GET" && c.req.header("x-atlas-csrf") !== "1") return c.json({ error: "Missing x-atlas-csrf header" }, 403)
+    if (cookie && c.req.method !== "GET" && c.req.header("x-seyali-csrf") !== "1") return c.json({ error: "Missing x-seyali-csrf header" }, 403)
     const secret = bearer ?? cookie
     const auth = secret ? authenticate(db, secret, bearer ? ["admin", "session"] : ["session"]) : undefined
-    if (!auth) return c.json({ error: "Sign in to the Atlas Admin Console" }, 401)
+    if (!auth) return c.json({ error: "Sign in to the Seyali Admin Console" }, 401)
     c.set("auth", auth)
     c.set("ip", ip)
     await next()

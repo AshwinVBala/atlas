@@ -1,5 +1,5 @@
 // "Install the command in PATH": puts the engine bundled with this app on the user's PATH under a short command
-// name (`atlas` in Atlas Agent), the way an editor installs its `code` command. The command runs the same binary the
+// name (`seyali` in Seyali Agent), the way an editor installs its `code` command. The command runs the same binary the
 // app runs, so the terminal and the app always match after an update.
 import { execFile } from "node:child_process";
 import { mkdir, rm, symlink, writeFile } from "node:fs/promises";

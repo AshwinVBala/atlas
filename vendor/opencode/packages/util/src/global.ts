@@ -9,8 +9,8 @@ import { roots } from "#global-roots"
 import { Flock } from "./flock.js"
 import { makeGlobalNode } from "./effect/app-node.js"
 
-// ParaFrames: ~/.config/atlas, ~/.local/share/atlas, and so on, apart from any upstream opencode install.
-const app = "atlas"
+// ParaFrames: ~/.config/seyali, ~/.local/share/seyali, and so on, apart from any upstream opencode install.
+const app = "seyali"
 const { data, cache, config, state, tmp } = roots(app)
 
 const paths = {

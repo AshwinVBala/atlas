@@ -54,6 +54,5 @@ export function memberEnginePolicy(db: Db, member: Member) {
     defaultModel: models.defaultModel,
     agent,
     connectorDomains: settings.collaboration.connectorDomains,
-    blockPersonalAccounts: settings.blockPersonalAccounts,
   }
 }

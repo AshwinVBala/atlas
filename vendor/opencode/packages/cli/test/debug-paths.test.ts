@@ -35,16 +35,16 @@ describe("debug paths command", () => {
       expect({ exitCode: result.exitCode, stderr: result.stderr }).toEqual({ exitCode: 0, stderr: "" })
       expect(paths).toMatchObject({
         home: os.homedir(),
-        data: path.join(root, "data", "atlas"),
-        config: path.join(root, "config", "atlas"),
-        cache: path.join(root, "cache", "atlas"),
-        state: path.join(root, "state", "atlas"),
-        bin: path.join(root, "cache", "atlas", "bin"),
-        log: path.join(root, "data", "atlas", "log"),
-        repos: path.join(root, "data", "atlas", "repos"),
+        data: path.join(root, "data", "seyali"),
+        config: path.join(root, "config", "seyali"),
+        cache: path.join(root, "cache", "seyali"),
+        state: path.join(root, "state", "seyali"),
+        bin: path.join(root, "cache", "seyali", "bin"),
+        log: path.join(root, "data", "seyali", "log"),
+        repos: path.join(root, "data", "seyali", "repos"),
       })
       expect(paths.tmp).toBeTruthy()
-      expect(await Bun.file(path.join(root, "state", "atlas", "service-local.json")).exists()).toBe(false)
+      expect(await Bun.file(path.join(root, "state", "seyali", "service-local.json")).exists()).toBe(false)
     } finally {
       await fs.rm(root, { recursive: true, force: true })
     }

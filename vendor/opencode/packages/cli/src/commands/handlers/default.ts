@@ -60,7 +60,7 @@ export default Runtime.handler(Commands, (input) =>
       },
     }).pipe(
       Effect.tapError(() =>
-        Effect.promise(() => preflight.fail("Atlas update could not start the new background service")),
+        Effect.promise(() => preflight.fail("Seyali update could not start the new background service")),
       ),
     )
     const session = Option.getOrUndefined(input.session)

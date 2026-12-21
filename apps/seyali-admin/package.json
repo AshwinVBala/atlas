@@ -1,15 +1,15 @@
 {
-  "name": "@openwork/atlas-admin",
+  "name": "@openwork/seyali-admin",
   "version": "0.1.0",
   "private": true,
-  "description": "Atlas Admin Console and Atlas Guard: identity, policy, spend, and compliance for Atlas Agent (ParaFrames)",
+  "description": "Seyali Admin Console and Seyali Guard: identity, policy, spend, and compliance for Seyali Agent (ParaFrames)",
   "license": "MIT",
   "type": "module",
   "bin": {
-    "atlas-admin": "bin/atlas-admin.ts"
+    "seyali-admin": "bin/seyali-admin.ts"
   },
   "scripts": {
-    "start": "node bin/atlas-admin.ts serve",
+    "start": "node bin/seyali-admin.ts serve",
     "test": "node --test --test-concurrency=1 test/*.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },

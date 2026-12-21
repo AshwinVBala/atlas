@@ -14,7 +14,7 @@ export function memberRoutes(db: Db) {
     const header = c.req.header("authorization")
     const secret = header?.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : undefined
     const auth = secret ? authenticate(db, secret, ["personal", "session"]) : undefined
-    if (!auth) return c.json({ error: "Sign in again: this Atlas key is missing, expired, or revoked" }, 401)
+    if (!auth) return c.json({ error: "Sign in again: this Seyali key is missing, expired, or revoked" }, 401)
     const settings = readSettings(db)
     const ip = clientIp(c, settings.trustedProxyHops)
     if (!ipAllowed(ip, settings.ipAllowlist)) return c.json({ error: `Requests from ${ip} are not allowed by your organization` }, 403)

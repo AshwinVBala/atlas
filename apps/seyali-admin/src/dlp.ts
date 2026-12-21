@@ -82,7 +82,7 @@ export async function consultDlp(settings: Settings["dlp"], inspection: Inspecti
   if (!settings.url) return { action: "allow" }
   const body = JSON.stringify(inspection)
   const headers: Record<string, string> = { "content-type": "application/json" }
-  if (settings.secret) headers["x-atlas-signature"] = `sha256=${createHmac("sha256", settings.secret).update(body).digest("hex")}`
+  if (settings.secret) headers["x-seyali-signature"] = `sha256=${createHmac("sha256", settings.secret).update(body).digest("hex")}`
   try {
     const response = await fetcher(settings.url, { method: "POST", headers, body, signal: AbortSignal.timeout(settings.timeoutMs) })
     if (!response.ok) throw new Error(`DLP service answered ${response.status}`)

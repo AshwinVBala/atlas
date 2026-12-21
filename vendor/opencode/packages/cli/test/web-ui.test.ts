@@ -90,7 +90,7 @@ describe("web UI", () => {
           headers: { accept: "text/html" },
         }),
       )
-      // atlas: the ParaFrames baseline denies experimental.server.pair, so a pairing code never signs a browser in.
+      // seyali: the ParaFrames baseline denies experimental.server.pair, so a pairing code never signs a browser in.
       // The server password above still works.
       expect(redirect.status).toBe(403)
       expect(redirect.headers.get("set-cookie")).toBeNull()

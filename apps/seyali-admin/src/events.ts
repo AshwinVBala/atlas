@@ -54,7 +54,7 @@ export async function flushSiem(db: Db, fetcher: typeof fetch = fetch, batchSize
     if (!rows.length) return { delivered }
     const body = rows.map((row) => row.event).join("\n") + "\n"
     const headers: Record<string, string> = { "content-type": "application/x-ndjson" }
-    if (settings.siem.secret) headers["x-atlas-signature"] = `sha256=${createHmac("sha256", settings.siem.secret).update(body).digest("hex")}`
+    if (settings.siem.secret) headers["x-seyali-signature"] = `sha256=${createHmac("sha256", settings.siem.secret).update(body).digest("hex")}`
     const last = rows.at(-1)?.seq ?? 0
     try {
       const response = await fetcher(settings.siem.url, { method: "POST", headers, body, signal: AbortSignal.timeout(10_000) })

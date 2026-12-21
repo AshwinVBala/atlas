@@ -61,7 +61,7 @@ export function scimRoutes(db: Db) {
       changePassword: { supported: false },
       sort: { supported: false },
       etag: { supported: false },
-      authenticationSchemes: [{ type: "oauthbearertoken", name: "Bearer token", description: "An Atlas SCIM token" }],
+      authenticationSchemes: [{ type: "oauthbearertoken", name: "Bearer token", description: "An Seyali SCIM token" }],
     }),
   )
 

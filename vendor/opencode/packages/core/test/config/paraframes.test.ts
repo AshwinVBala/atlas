@@ -13,7 +13,7 @@ import { Effect, Schema } from "effect"
 import { testEffect } from "../lib/effect"
 import { PluginTestLayer } from "../plugin/fixture"
 
-// test/preload.ts compiles in ATLAS_MODEL_HOSTS="example.com,*.example.com,localhost,127.0.0.1" and the gateway
+// test/preload.ts compiles in SEYALI_MODEL_HOSTS="example.com,*.example.com,localhost,127.0.0.1" and the gateway
 // https://example.com, as the build script does for a release.
 
 const it = testEffect(PluginTestLayer)
@@ -156,8 +156,8 @@ describe("Paraframes model discovery", () => {
   })
 })
 
-describe("Paraframes organization policy from the Atlas Admin Console", () => {
-  const env = { PARAFRAMES_MODEL_BASE_URL: "https://ai.example.com/v1", PARAFRAMES_MODEL_API_KEY: "atl_member_key" }
+describe("Paraframes organization policy from the Seyali Admin Console", () => {
+  const env = { PARAFRAMES_MODEL_BASE_URL: "https://ai.example.com/v1", PARAFRAMES_MODEL_API_KEY: "sey_member_key" }
   const memory = () => {
     let stored: string | undefined
     return { read: async () => stored, write: async (text: string) => void (stored = text), peek: () => stored }
@@ -224,10 +224,10 @@ describe("Paraframes organization policy from the Atlas Admin Console", () => {
       return Response.json({ policies: [{ action: "tool.use", resource: "webfetch:*", effect: "deny" }], defaultModel: null })
     }) as unknown as typeof fetch
     const fetched = await Paraframes.fetchOrganizationPolicy(cache, env, online)
-    expect(seen).toEqual({ url: "https://ai.example.com/atlas/v1/policy", auth: "Bearer atl_member_key" })
+    expect(seen).toEqual({ url: "https://ai.example.com/seyali/v1/policy", auth: "Bearer sey_member_key" })
     expect(fetched?.policies).toHaveLength(1)
     expect(await Paraframes.fetchOrganizationPolicy(cache, env, offline)).toEqual(fetched)
-    expect(await Paraframes.fetchOrganizationPolicy(cache, { ...env, PARAFRAMES_MODEL_API_KEY: "atl_someone_else" }, offline)).toBeUndefined()
+    expect(await Paraframes.fetchOrganizationPolicy(cache, { ...env, PARAFRAMES_MODEL_API_KEY: "sey_someone_else" }, offline)).toBeUndefined()
   })
 
   test("does not ask a host outside the allowlist, and ignores answers that are not a policy", async () => {

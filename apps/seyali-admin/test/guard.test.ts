@@ -7,7 +7,7 @@ import { chat, DLP, setup, SIEM } from "./helpers.ts"
 test("refuses missing, revoked, signed-out, and suspended keys", async () => {
   const t = setup()
   const dev = t.member("dev@paraframes.org")
-  assert.equal((await t.guard("atl_nope", "/models")).status, 401)
+  assert.equal((await t.guard("sey_nope", "/models")).status, 401)
   assert.equal((await t.guard(dev.key, "/models")).status, 200)
 
   assert.equal((await t.admin("POST", `/members/${dev.record.id}/sign-out`)).status, 200)
@@ -84,10 +84,10 @@ test("hard budgets block, soft budgets warn, and group budgets pool spend", asyn
 
   const first = await t.guard(a.key, "/chat/completions", chat("qwen-coder"))
   assert.equal(first.status, 200)
-  assert.equal(first.headers.get("x-atlas-budget-warning"), null)
+  assert.equal(first.headers.get("x-seyali-budget-warning"), null)
   const second = await t.guard(a.key, "/chat/completions", chat("qwen-coder"))
   assert.equal(second.status, 200)
-  assert.equal(second.headers.get("x-atlas-budget-warning"), "tier:day", "a's own seat allowance is used up: warned, still served")
+  assert.equal(second.headers.get("x-seyali-budget-warning"), "tier:day", "a's own seat allowance is used up: warned, still served")
   const third = await t.guard(b.key, "/chat/completions", chat("qwen-coder"))
   assert.equal(third.status, 429, "b has spent nothing, but the pooled group budget is shared")
   assert.match(((await third.json()) as { error: { message: string } }).error.message, /Platform group monthly budget/)
@@ -112,7 +112,7 @@ test("DLP blocks, redacts, and fails closed", async () => {
   assert.equal(blocked.status, 403)
   assert.match(((await blocked.json()) as { error: { message: string } }).error.message, /SSN/)
   const inspection = t.network.calls.find((call) => call.url === DLP)
-  assert.ok(inspection?.headers["x-atlas-signature"]?.startsWith("sha256="))
+  assert.ok(inspection?.headers["x-seyali-signature"]?.startsWith("sha256="))
   const sent = inspection?.body as { prompts: unknown[]; files: { mediaType: string }[]; toolCalls: { name: string }[]; toolResults: { content: string }[] }
   assert.equal(sent.files[0]?.mediaType, "image/png")
   assert.equal(sent.toolCalls[0]?.name, "shell")
@@ -139,7 +139,7 @@ test("streams replies through while recording usage and the transcript", async (
   assert.match(text, /\[DONE\]/)
   assert.equal((t.network.upstreamCalls().at(-1)?.body as { stream_options: { include_usage: boolean } }).stream_options.include_usage, true)
   const usage = t.db.prepare("SELECT input_tokens, output_tokens, client FROM usage").get() as Record<string, unknown>
-  assert.deepEqual({ ...usage }, { input_tokens: 1000, output_tokens: 500, client: "atlas" })
+  assert.deepEqual({ ...usage }, { input_tokens: 1000, output_tokens: 500, client: "seyali" })
   const transcript = t.db.prepare("SELECT response FROM transcripts").get() as { response: string }
   assert.equal(transcript.response, 'Hello world\n[{"name":"read","arguments":"{\\"path\\":\\"a.ts\\"}"}]')
 })
@@ -187,7 +187,7 @@ test("streams audit, usage, and transcripts to the SIEM, signed, at least once",
   const sent = await flushSiem(t.db, t.network.fetcher)
   assert.ok(sent.delivered >= 3)
   const batch = t.network.calls.filter((call) => call.url === SIEM).at(-1)
-  assert.match(batch?.headers["x-atlas-signature"] ?? "", /^sha256=[0-9a-f]{64}$/)
+  assert.match(batch?.headers["x-seyali-signature"] ?? "", /^sha256=[0-9a-f]{64}$/)
   const kinds = String(batch?.body)
     .trim()
     .split("\n")
