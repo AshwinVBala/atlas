@@ -1,5 +1,6 @@
 import type { Context, MiddlewareHandler } from "hono"
 import { Hono } from "hono"
+import { getCookie } from "hono/cookie"
 import { z, ZodError } from "zod"
 import { adoption, codingReport, GroupBy, toCsv, usageReport } from "./analytics.ts"
 import { applyRetention, listLegalHolds, listTranscripts, placeLegalHold, releaseLegalHold } from "./compliance.ts"
@@ -41,6 +42,7 @@ import {
 import { deletePolicy, effectiveAgentPolicy, effectiveModelAccess, effectiveRetention, readPolicy, writePolicy } from "./policy.ts"
 import { ipAllowed, readSettings, redactSettings, updateSettings } from "./settings.ts"
 import { budgetStates, createBudget, deleteBudget, listBudgets } from "./spend.ts"
+import { SESSION_COOKIE } from "./sso.ts"
 
 type Env = { Bindings: NodeBindings; Variables: { auth: Authenticated; ip: string } }
 
@@ -49,6 +51,7 @@ const DAY = 86_400_000
 /** Which permission each settings section needs, so a security admin cannot change retention, and so on. */
 const SETTINGS_PERMISSION: Record<string, Permission> = {
   orgName: "settings.manage",
+  sso: "security.manage",
   domains: "security.manage",
   autoJoin: "security.manage",
   blockPersonalAccounts: "security.manage",
@@ -82,8 +85,12 @@ export function adminRoutes(db: Db) {
     const ip = clientIp(c, settings.trustedProxyHops)
     if (!ipAllowed(ip, settings.ipAllowlist)) return c.json({ error: `Requests from ${ip} are not allowed by your organization` }, 403)
     const header = c.req.header("authorization")
-    const secret = header?.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : c.req.header("x-api-key")?.trim()
-    const auth = secret ? authenticate(db, secret, ["admin", "session"]) : undefined
+    const bearer = header?.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : c.req.header("x-api-key")?.trim()
+    const cookie = bearer ? undefined : getCookie(c, SESSION_COOKIE)
+    // A browser session may only change things from the console itself: other sites cannot send this header.
+    if (cookie && c.req.method !== "GET" && c.req.header("x-atlas-csrf") !== "1") return c.json({ error: "Missing x-atlas-csrf header" }, 403)
+    const secret = bearer ?? cookie
+    const auth = secret ? authenticate(db, secret, bearer ? ["admin", "session"] : ["session"]) : undefined
     if (!auth) return c.json({ error: "Sign in to the Atlas Admin Console" }, 401)
     c.set("auth", auth)
     c.set("ip", ip)
@@ -103,6 +110,25 @@ export function adminRoutes(db: Db) {
   })
 
   app.get("/permissions", (c) => c.json({ permissions: PERMISSIONS }))
+
+  // Self-service: a member's own keys for the Atlas CLI.
+  app.get("/me/keys", (c) => c.json({ keys: listKeys(db, c.get("auth").member.id).filter((key) => key.kind === "personal") }))
+  app.post("/me/keys", async (c) => {
+    const { member } = c.get("auth")
+    const input = z.object({ name: z.string().max(80).default("CLI") }).parse(await c.req.json().catch(() => ({})))
+    const days = readSettings(db).keyLifetimeDays
+    const { record, secret } = issueKey(db, { memberId: member.id, kind: "personal", name: input.name, lifetimeMs: days ? days * DAY : null })
+    log(c, "key.issued", member.email, { keyId: record.id, name: record.name, self: true })
+    return c.json({ key: record, secret }, 201)
+  })
+  app.delete("/me/keys/:id", (c) => {
+    const { member } = c.get("auth")
+    const key = listKeys(db, member.id).find((item) => item.id === c.req.param("id") && item.kind === "personal")
+    if (!key) return c.json({ error: "No such key" }, 404)
+    revokeKey(db, key.id)
+    log(c, "key.revoked", member.email, { keyId: key.id, self: true })
+    return c.body(null, 204)
+  })
 
   // Settings
   app.get("/settings", can("members.read"), (c) => c.json(redactSettings(readSettings(db))))
@@ -180,6 +206,15 @@ export function adminRoutes(db: Db) {
     const input = z.object({ name: z.string().min(1).max(80), days: z.number().int().min(1).max(365).default(90) }).parse(await c.req.json())
     const { record, secret } = issueKey(db, { memberId: c.get("auth").member.id, kind: "admin", name: input.name, lifetimeMs: input.days * DAY })
     log(c, "admin_key.issued", record.id, { name: record.name })
+    return c.json({ key: record, secret }, 201)
+  })
+
+  // SCIM tokens let the identity provider manage people and groups. They act as the admin who issued them.
+  app.get("/scim-tokens", can("security.manage"), (c) => c.json({ keys: listKeys(db).filter((key) => key.kind === "scim") }))
+  app.post("/scim-tokens", can("security.manage"), async (c) => {
+    const input = z.object({ name: z.string().min(1).max(80).default("Identity provider") }).parse(await c.req.json().catch(() => ({})))
+    const { record, secret } = issueKey(db, { memberId: c.get("auth").member.id, kind: "scim", name: input.name })
+    log(c, "scim_token.issued", record.id, { name: record.name })
     return c.json({ key: record, secret }, 201)
   })
 

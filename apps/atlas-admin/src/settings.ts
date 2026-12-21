@@ -26,6 +26,16 @@ export const SettingsSchema = z.object({
   sessionHours: z.number().int().min(1).max(24 * 30).default(12),
   /** Lifetime of new personal keys; 0 never expires. */
   keyLifetimeDays: z.number().int().min(0).max(365).default(90),
+  /** OpenID Connect sign-in for the console: Okta, Microsoft Entra ID, Google Workspace, or any OIDC provider. */
+  sso: z
+    .object({
+      issuer: z.string().url().nullable().default(null),
+      clientId: z.string().nullable().default(null),
+      clientSecret: z.string().nullable().default(null),
+      /** The console's public URL; the provider redirects back to `<publicUrl>/auth/callback`. */
+      publicUrl: z.string().url().nullable().default(null),
+    })
+    .default({ issuer: null, clientId: null, clientSecret: null, publicUrl: null }),
   upstream: z
     .object({
       baseURL: z.string().url().nullable().default(null),
@@ -77,6 +87,7 @@ export const SettingsSchema = z.object({
 export type Settings = z.infer<typeof SettingsSchema>
 
 const SECRET_PATHS = [
+  ["sso", "clientSecret"],
   ["upstream", "apiKey"],
   ["dlp", "secret"],
   ["siem", "secret"],

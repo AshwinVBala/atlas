@@ -161,6 +161,15 @@ const migrations: readonly string[] = [
     attempts INTEGER NOT NULL DEFAULT 0
   );
   `,
+  `
+  CREATE TABLE sign_in_attempts (
+    state TEXT PRIMARY KEY,
+    nonce TEXT NOT NULL,
+    verifier TEXT NOT NULL,
+    return_to TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  `,
 ]
 
 export function openDb(path: string): Db {
