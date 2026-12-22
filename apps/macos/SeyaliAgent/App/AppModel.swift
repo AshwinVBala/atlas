@@ -30,11 +30,23 @@ final class AppModel {
     let artifacts = ArtifactsModel()
     let automations = AutomationsModel()
     let usage = UsageModel()
+    /// This Mac as a computer the person's iPhone can reach.
+    let remote = RemoteAccess()
 
     @ObservationIgnored private let webSignIn = WebSignIn()
 
     init() {
         chat = ChatModel(engine: engine)
+        remote.attach(engine: engine, chat: chat, models: { [weak self] in self?.modelOptions ?? [] })
+        remote.onSignedOut = { [weak self] in
+            Task { await self?.finishSignOut(revoke: false, message: "Your sign-in has ended. Sign in again.") }
+        }
+    }
+
+    /// The engine started or restarted: reconnect the chat, and start or refresh remote access.
+    func engineChanged() {
+        chat.engineChanged()
+        remote.engineChanged()
     }
 
     var consoleIsManaged: Bool { AppSettings.consoleURLIsManaged }
@@ -97,6 +109,7 @@ final class AppModel {
         chat.loadWorkspaces()
         engine.start(console: console, apiKey: token, workingDirectory: chat.folder)
         chat.attach(models: { [weak self] in self?.modelOptions ?? [] })
+        remote.signedIn(console: console, token: token, organization: account?.organization.id ?? "")
         Task { await refreshAccount() }
     }
 
@@ -195,6 +208,7 @@ final class AppModel {
         if let signedIn = AppSettings.signedInConsole { Keychain.delete(account: signedIn.absoluteString) }
         AppSettings.signedInConsole = nil
         AppSettings.account = nil
+        remote.signedOut()
         engine.stop()
         chat.reset()
         artifacts.reset()
@@ -210,6 +224,7 @@ final class AppModel {
     }
 
     func shutdown() {
+        remote.shutdown()
         engine.shutdown()
     }
 

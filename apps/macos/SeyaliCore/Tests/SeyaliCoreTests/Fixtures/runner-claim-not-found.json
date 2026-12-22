@@ -1,0 +1,5 @@
+{
+  "error": "command_not_found",
+  "message": "There's no such command for this computer.",
+  "retryable": false
+}

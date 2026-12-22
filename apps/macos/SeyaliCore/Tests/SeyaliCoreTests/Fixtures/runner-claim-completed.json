@@ -1,0 +1,5 @@
+{
+  "error": "command_completed",
+  "message": "This command was already delivered.",
+  "retryable": false
+}

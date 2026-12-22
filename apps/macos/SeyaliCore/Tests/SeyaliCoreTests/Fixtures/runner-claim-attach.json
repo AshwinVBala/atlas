@@ -1,0 +1,12 @@
+{
+  "assignment": {
+    "commandId": "rsc_2335197e8e969890036b83fbb6689fdb",
+    "kind": "remote_session_attach",
+    "title": "Quarterly numbers",
+    "prompt": null,
+    "model": null,
+    "expiresAt": 1797972011916,
+    "workspaceId": "ws_5b1e0c7d2a9f4e3b8c6d1a2f",
+    "sessionId": "ses_local1"
+  }
+}

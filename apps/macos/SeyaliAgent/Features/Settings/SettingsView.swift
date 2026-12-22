@@ -128,6 +128,7 @@ struct PreferencesView: View {
                     EmptyView()
                 }
             }
+            RemoteAccessCard()
         }
     }
 

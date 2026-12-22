@@ -1,0 +1,17 @@
+{
+  "assignment": {
+    "requestId": "rsr_627ccca17070fa463b9945b1c08a9758",
+    "kind": "remote_session_request",
+    "commandId": "rsc_4c27753f81ae3d02d7bb3edea43377fc",
+    "sessionId": "ses_new1",
+    "workspaceId": "ws_5b1e0c7d2a9f4e3b8c6d1a2f",
+    "engine": "v2",
+    "expiresAt": 1797971531900,
+    "action": "send",
+    "input": {
+      "prompt": "Add a short PS",
+      "messageId": "msg_k3j2h1",
+      "model": null
+    }
+  }
+}

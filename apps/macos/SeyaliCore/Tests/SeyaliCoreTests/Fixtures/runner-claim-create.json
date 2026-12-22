@@ -1,0 +1,15 @@
+{
+  "assignment": {
+    "commandId": "rsc_4c27753f81ae3d02d7bb3edea43377fc",
+    "kind": "remote_session_create",
+    "title": "Draft the launch email",
+    "prompt": "Draft the launch email",
+    "model": {
+      "providerId": "lpr_seyali",
+      "modelId": "qwen-coder",
+      "variant": null
+    },
+    "expiresAt": 1797972011851,
+    "workspaceId": "ws_5b1e0c7d2a9f4e3b8c6d1a2f"
+  }
+}

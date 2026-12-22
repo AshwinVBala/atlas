@@ -32,6 +32,10 @@ final class ChatModel {
     private(set) var focusRequest = 0
     /// The signed-in person, whose last model pick is remembered.
     @ObservationIgnored var userID: String?
+    /// Told when the folder list changes, and when the engine says a session list may have changed, so the phone sees
+    /// this Mac's folders and sessions.
+    @ObservationIgnored var onWorkspacesChanged: (() -> Void)?
+    @ObservationIgnored var onSessionsChanged: (() -> Void)?
 
     @ObservationIgnored private let engine: EngineController
     @ObservationIgnored private var modelSource: () -> [ModelOption] = { [] }
@@ -162,7 +166,10 @@ final class ChatModel {
         default:
             break
         }
-        if event.changesSessionList { scheduleSessionRefresh(for: event) }
+        if event.changesSessionList {
+            scheduleSessionRefresh(for: event)
+            onSessionsChanged?()
+        }
         if event.changesModels { Task { await refreshModels() } }
     }
 
@@ -327,8 +334,40 @@ final class ChatModel {
     }
 
     private func save(_ list: WorkspaceList) {
+        let changed = list.paths != workspaceList.paths || list.active != workspaceList.active
         workspaceList = list
         AppSettings.save(workspaces: list)
+        if changed { onWorkspacesChanged?() }
+    }
+
+    // MARK: Sessions started from the phone
+
+    /// Lists a folder a phone started a session in, without making it the active one. False when it is not a folder
+    /// on disk.
+    func includeRemoteFolder(_ path: String) -> Bool {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else { return false }
+        guard !workspaceList.contains(path) else { return true }
+        var list = workspaceList
+        let previous = list.active
+        let added = list.add(path)
+        list.activate(previous)
+        list.setExpanded(added, true)
+        save(list)
+        missingWorkspaces.remove(added)
+        Task { await refreshSessions(in: added) }
+        return true
+    }
+
+    /// A phone started a session here: show its folder's sessions so it appears in the sidebar at once.
+    func remoteSessionStarted(directory: String?) {
+        guard let workspace = workspaceList.workspace(containing: directory) else { return }
+        if !workspaceList.isExpanded(workspace) {
+            var list = workspaceList
+            list.setExpanded(workspace, true)
+            save(list)
+        }
+        Task { await refreshSessions(in: workspace) }
     }
 
     /// Workspaces whose sessions are on screen: the expanded ones and the active one, while they are on disk.

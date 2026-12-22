@@ -1,0 +1,6 @@
+{
+  "error": "command_session_stale",
+  "message": "A newer report was already received.",
+  "retryable": false,
+  "lastObservedAt": 1766400005000
+}

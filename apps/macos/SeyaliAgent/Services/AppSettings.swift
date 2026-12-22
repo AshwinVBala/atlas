@@ -103,9 +103,53 @@ enum AppSettings {
             .appendingPathComponent("Library/Logs/Seyali Agent", isDirectory: true)
     }
 
-    static var engineSupportDirectory: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+    // MARK: Remote sessions
+
+    private static let runnerIdKey = "RemoteRunnerID"
+    private static let remoteAccessKey = "RemoteAccess"
+    private static let remoteLastConnectedKey = "RemoteLastConnected"
+
+    /// This Mac's id as a remote-session computer: made once and kept, so the phone knows it across launches.
+    static var runnerId: String {
+        get {
+            if let saved = defaults.string(forKey: runnerIdKey), saved.count >= 8 { return saved }
+            let made = RunnerRegistration.newRunnerId()
+            defaults.set(made, forKey: runnerIdKey)
+            return made
+        }
+        set { defaults.set(newValue, forKey: runnerIdKey) }
+    }
+
+    /// What the person lets their phone reach on this Mac, per console and organization. Nil until they choose.
+    static func remoteAccess(console: URL, organization: String) -> RunnerAccess? {
+        defaults.string(forKey: "\(remoteAccessKey).\(console.absoluteString).\(organization)").flatMap(RunnerAccess.init(rawValue:))
+    }
+
+    static func setRemoteAccess(_ access: RunnerAccess, console: URL, organization: String) {
+        defaults.set(access.rawValue, forKey: "\(remoteAccessKey).\(console.absoluteString).\(organization)")
+    }
+
+    /// When the console last answered this Mac, for Settings.
+    static var remoteLastConnected: Date? {
+        get { defaults.object(forKey: remoteLastConnectedKey) as? Date }
+        set { defaults.set(newValue, forKey: remoteLastConnectedKey) }
+    }
+
+    /// The remote-session journals, one private folder per account.
+    static var remoteSessionsDirectory: URL {
+        applicationSupport.appendingPathComponent("Seyali Agent/remote", isDirectory: true)
+    }
+
+    static var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+    }
+
+    private static var applicationSupport: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
-        return base.appendingPathComponent("Seyali Agent/engine", isDirectory: true)
+    }
+
+    static var engineSupportDirectory: URL {
+        applicationSupport.appendingPathComponent("Seyali Agent/engine", isDirectory: true)
     }
 }

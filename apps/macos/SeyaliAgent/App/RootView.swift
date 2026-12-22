@@ -29,10 +29,10 @@ struct MainView: View {
             .background(Theme.canvas)
             .ignoresSafeArea(.container, edges: .top)
             .onChange(of: model.engine.generation) { _, _ in
-                model.chat.engineChanged()
+                model.engineChanged()
             }
             .onAppear {
-                model.chat.engineChanged()
+                model.engineChanged()
             }
     }
 

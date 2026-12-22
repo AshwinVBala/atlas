@@ -1,0 +1,12 @@
+{
+  "items": [
+    {
+      "kind": "remote_session_create",
+      "commandId": "rsc_4c27753f81ae3d02d7bb3edea43377fc"
+    }
+  ],
+  "sessionAccess": {
+    "ceiling": "all",
+    "optIn": false
+  }
+}

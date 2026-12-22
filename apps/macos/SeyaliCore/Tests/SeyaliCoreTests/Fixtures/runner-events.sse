@@ -1,0 +1,5 @@
+: connected
+
+event: remote_session_work_available
+data: {"type":"remote_session_work_available","cursor":"10"}
+

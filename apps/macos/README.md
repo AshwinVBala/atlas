@@ -26,7 +26,8 @@ apps/macos/
     Features/                Sign-in, Chat, Artifacts, Automations, Settings, Usage, Account
     Assets.xcassets/         App icon (filled at build time) and the neutral accent color
   SeyaliCore/                Swift package, Foundation only: everything testable without a Mac UI
-    Sources/SeyaliCore/      Console client, sign-in, engine client, event stream, transcript, MCP, artifact host
+    Sources/SeyaliCore/      Console client, sign-in, engine client, event stream, transcript, MCP, artifact host,
+                             remote-session runner (Remote/Runner*)
     Tests/SeyaliCoreTests/   XCTest suite and JSON fixtures recorded from the real console and engine
   Support/                   Info.plist, app and engine entitlements, placeholder icon
   Scripts/                   Build phases: app-icon.sh and embed-engine.sh
@@ -66,6 +67,12 @@ apps/macos/
 
    `LiveEngineTests` runs against a real `seyali serve` when `SEYALI_TEST_ENGINE_URL`,
    `SEYALI_TEST_ENGINE_PASSWORD` and `SEYALI_TEST_DIRECTORY` are set, and is skipped otherwise.
+   `RunnerLiveConsoleTests` runs the remote-session runner against a real console when `SEYALI_TEST_CONSOLE_URL`
+   (for example `http://127.0.0.1:8799`) and `SEYALI_TEST_CONSOLE_KEY` (a member's personal key) are set: it acts as
+   the phone, starts a session on a fake engine, approves a request, sends, stops, reads and attaches. To get a
+   console, from `apps/seyali-admin` run `SEYALI_ADMIN_DB=/tmp/console.db node bin/seyali-admin.ts bootstrap --owner
+   you@paraframes.org`, then `serve` with `PORT=8799`, and issue a personal key with
+   `POST /api/v1/members/<id>/keys` and the admin key.
 
 For development, a Debug build reads `SEYALI_ENGINE_PATH` (set it in the scheme's Run environment) to start an
 engine from another path.
@@ -286,6 +293,44 @@ sandboxed to scripts only, with every `http`, `https`, `ws` and `file` load bloc
 host side of MCP Apps follows the console's browser page (`apps/seyali-admin/src/ui/artifact-host.js`): it answers
 `ui/initialize` and `ping`, sends the launch input and result after `ui/notifications/initialized`, and passes
 `tools/call` to the console, asking first for any tool not marked read-only.
+
+### Remote sessions (iPhone)
+
+This Mac is a computer the person's iPhone can reach through the console, as the contract in
+`apps/seyali-admin/docs/remote-sessions.md` describes. The phone never talks to the Mac: the Mac connects out to the
+console and the console relays. The code is `SeyaliCore/Sources/SeyaliCore/Remote/Runner*.swift`, a port of the
+OpenWork runner core the Electron app uses (`packages/remote-sessions`), and `SeyaliAgent/Services/RemoteAccess.swift`.
+
+**Connection.** Once the person is signed in and the engine runs, the app mints a runner token with the personal key
+(`POST /api/den/v1/session-runners/token`) for a runner id made once per Mac (`RemoteRunnerID` in the defaults), with
+platform `darwin` and the capabilities the contract lists, `remote_session_only_v1` included, so the Mac never runs
+scheduled Automations. The token is minted again every 30 minutes and after any `401`. The app keeps the work
+announcement stream open (`GET /v1/automation-runners/events`), polls `GET /v1/automation-runner/work` when announced
+and every minute, and every two seconds while a phone follows a session. It closes the stream before the Mac sleeps
+and reconnects on wake and when the network changes. An admin's "disconnect" stops it until the person signs in again.
+
+**What it reports.** The Mac's name (System Settings, General, Sharing) and its sidebar folders, each by name with a
+workspace id that is a hash of its path, and the models the composer offers. While the person allows all sessions, the
+sessions of every folder (title, when it changed, whether it runs), newest first, at most 100. Nothing else leaves
+the Mac apart from what the phone asks for: transcript pages, and the newest page with each progress report.
+
+**Commands and requests.** A phone's new session runs in the folder it names. A folder that left the sidebar but is
+still on disk is added back without becoming the active one; one that is gone fails the command with "The folder X is
+no longer on this Mac." The session starts with the phone's title and model, and its id is made from the command id
+(`ses_` and the command id's letters and digits), so a retry finds the same session. It appears in the sidebar at
+once, and messages the phone sends show in the open chat as they arrive. Requests read a transcript page, send a
+message under the phone's message id (the engine never adds the same id twice), stop the turn this Mac sent last, and
+answer a permission (once or reject, never always) or a question.
+
+**The journal.** Every claimed command and request is written to `~/Library/Application Support/Seyali Agent/remote/<account>/journal.json`
+(folder `0700`, file `0600`, one per console, organization, member and runner id) before anything happens to a session,
+and every result before it is acknowledged. After a crash the app resends what was not acknowledged and never runs a
+command twice. An unreadable journal stops remote sessions rather than being replaced. Failures go to
+`~/Library/Logs/Seyali Agent/remote.log`, never prompts or transcripts.
+
+**Settings.** Preferences has an iPhone card: iPhone access (Off, Sessions started on iPhone, All sessions; choices the
+organization does not allow are disabled and its limit shows with a lock), and the connection with when the console
+last answered. Until the person chooses, what the organization sets applies.
 
 ### Automations and usage
 

@@ -1,0 +1,5 @@
+{
+  "error": "command_session_retired",
+  "message": "This command no longer holds the session.",
+  "retryable": false
+}
