@@ -103,7 +103,7 @@ import {
   normalizeBrandDeepLink,
   resolveDesktopDistribution,
 } from "./desktop-distribution.mjs";
-import { readBuilderConfigDistribution, rendererDistributionInfo } from "./desktop-brand-config.mjs";
+import { brandAppIconPath, readBuilderConfigDistribution, rendererDistributionInfo } from "./desktop-brand-config.mjs";
 import {
   applyWindowsTaskbarIcon,
   windowsBrandAppUserModelId,
@@ -216,10 +216,11 @@ const DESKTOP_DISTRIBUTION = DEV_BRAND_CONFIG
   });
 // The local server names the product in the agent's prompt; a branded build names itself.
 if (DESKTOP_DISTRIBUTION.branded) process.env.OPENWORK_PRODUCT_NAME = DESKTOP_DISTRIBUTION.appName;
-const RENDERER_DISTRIBUTION = rendererDistributionInfo(
-  DESKTOP_DISTRIBUTION,
-  DEV_BRAND_CONFIG ? path.dirname(path.resolve(APP_ROOT, DEV_BRAND_CONFIG)) : app.getAppPath(),
-);
+const BRAND_ROOT = DEV_BRAND_CONFIG ? path.dirname(path.resolve(APP_ROOT, DEV_BRAND_CONFIG)) : app.getAppPath();
+const RENDERER_DISTRIBUTION = rendererDistributionInfo(DESKTOP_DISTRIBUTION, BRAND_ROOT);
+const BRAND_APP_ICON_PATH = DESKTOP_DISTRIBUTION.branded
+  ? brandAppIconPath(BRAND_ROOT, DESKTOP_DISTRIBUTION.logo, existsSync)
+  : null;
 const TAURI_APP_IDENTIFIER = DESKTOP_DISTRIBUTION.appIdentifier;
 const DEV_APP_IDENTIFIER = `${DESKTOP_DISTRIBUTION.appIdentifier}.dev`;
 const DESKTOP_PROTOCOL_SCHEME = DESKTOP_DISTRIBUTION.protocolScheme;
@@ -553,12 +554,14 @@ const linuxDesktopIntegration = createLinuxDesktopIntegration({
   dialog,
   appName: APP_NAME,
   distribution: DESKTOP_DISTRIBUTION.flavor,
+  iconFile: BRAND_APP_ICON_PATH,
 });
 
 // Resolve and cache the app icon (reused for BrowserWindow + mac dock).
 // Packaged builds ship icons via electron-builder config, but for `dev:electron`
 // the Electron default icon is shown without this.
 function resolveAppIconPath() {
+  if (DESKTOP_DISTRIBUTION.branded) return BRAND_APP_ICON_PATH;
   const candidates = [
     // Dev: match Tauri's separate dev icon so the dev app is visibly distinct.
     ...(isDevMode

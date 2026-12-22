@@ -23,7 +23,7 @@ import {
   skillShareSentence,
 } from "@/lib/created-skill"
 import { OPENWORK_NATIVE_TOOL, openWorkNativeFailure, openWorkNativeSentence } from "@/lib/openwork-native-activity"
-import { resolveExtensionIconSrc } from "@/react-app/design-system/extension-icon-src"
+import { BrandMark } from "@/components/ui/brand-mark"
 import { RAIL_LINE, RAIL_ROW, TextSentenceLine } from "./activity-rail"
 import { TextTechnicalDetails } from "./text-activity-details"
 import { splitSentence } from "@/lib/text-activity"
@@ -46,7 +46,7 @@ type CapabilityCallLineProps = ChatToolReconnectCallbacks & {
 export const OPENWORK_IDENTITY: ConnectorToolIdentity = {
   id: "openwork",
   name: "OpenWork",
-  iconUrl: resolveExtensionIconSrc("/openwork-sidebar-mark.svg"),
+  iconUrl: null,
   serviceUrl: null,
   toolNamespace: null,
   connectionId: null,
@@ -61,8 +61,6 @@ export const COMPUTER_IDENTITY: ConnectorToolIdentity = {
   connectionId: "computer",
 }
 
-const OPENWORK_MARK_SRC = resolveExtensionIconSrc("/openwork-sidebar-mark.svg")
-
 export function isOpenWorkIdentity(connector: ConnectorToolIdentity): boolean {
   if (connector.id === OPENWORK_IDENTITY.id) return true
   const icon = connector.iconUrl ?? ""
@@ -75,14 +73,7 @@ export function isOpenWorkIdentity(connector: ConnectorToolIdentity): boolean {
 }
 
 export function OpenWorkMark({ className }: { className?: string }) {
-  return (
-    <span
-      aria-hidden="true"
-      data-openwork-mark=""
-      className={cn("inline-block shrink-0 bg-current", className)}
-      style={{ maskImage: `url("${OPENWORK_MARK_SRC}")`, maskSize: "contain", maskRepeat: "no-repeat", maskPosition: "center", WebkitMaskImage: `url("${OPENWORK_MARK_SRC}")`, WebkitMaskSize: "contain", WebkitMaskRepeat: "no-repeat", WebkitMaskPosition: "center" }}
-    />
-  )
+  return <BrandMark variant="compact" ink className={className} />
 }
 
 export function ConnectorMark({ connector }: { connector: ConnectorToolIdentity }) {

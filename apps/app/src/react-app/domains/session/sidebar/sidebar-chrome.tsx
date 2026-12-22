@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import { ArrowLeft, ArrowRight, Search, SquarePen } from "lucide-react";
-import { resolveExtensionIconSrc } from "../../../design-system/extension-icon-src";
+import { BrandMark } from "@/components/ui/brand-mark";
 import { SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
 import { Button } from "@/components/ui/button";
 import { SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
@@ -16,10 +16,9 @@ export type ConversationHistoryControls = {
   onNavigate: (direction: "back" | "forward") => void;
 };
 
-export function SidebarBrand({ name, logoUrl }: { name: string; logoUrl?: string | null }) {
+export function SidebarBrand({ name }: { name: string }) {
   return <div data-sidebar-brand className="flex h-11 min-w-0 flex-1 items-center gap-1.5 pl-4 pr-1">
-    {logoUrl ? <img src={logoUrl} alt="" className="size-5 shrink-0 object-contain" />
-      : <img src={resolveExtensionIconSrc("/openwork-sidebar-mark.svg")} alt="" className="size-5 shrink-0 object-contain dark:invert" />}
+    <BrandMark variant="compact" className="size-5 shrink-0 object-contain" />
     <span className="truncate text-[15px] font-medium tracking-[-0.4px]" title={name}>{name}</span>
   </div>;
 }

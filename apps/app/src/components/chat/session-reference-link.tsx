@@ -1,11 +1,11 @@
 import * as React from "react"
-import { resolveExtensionIconSrc } from "@/react-app/design-system/extension-icon-src"
+import { BrandMark } from "@/components/ui/brand-mark"
 import { cn } from "@/lib/utils"
 import { sessionReferenceHref, type SessionReference, type SessionReferenceIdentity } from "./session-reference"
 
 export const SESSION_REFERENCE_LINK_CLASS_NAME = "inline-flex max-w-full items-baseline gap-1 rounded-sm px-1 align-baseline font-medium text-foreground underline decoration-border underline-offset-2 hover:bg-accent hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
 
-export const SESSION_REFERENCE_ICON_CLASS_NAME = "size-4 shrink-0 self-center object-contain dark:invert"
+export const SESSION_REFERENCE_ICON_CLASS_NAME = "size-4 shrink-0 self-center object-contain"
 
 type SessionReferenceLinkProps = {
   reference: SessionReference
@@ -31,12 +31,7 @@ export function SessionReferenceLink({ reference, openReference, children, class
       onAuxClick={open}
       onMouseDown={(event) => { if (event.button === 1) event.preventDefault() }}
     >
-      <img
-        src={resolveExtensionIconSrc("/openwork-sidebar-mark.svg")}
-        alt=""
-        aria-hidden="true"
-        className={SESSION_REFERENCE_ICON_CLASS_NAME}
-      />
+      <BrandMark variant="compact" className={SESSION_REFERENCE_ICON_CLASS_NAME} />
       <span className="min-w-0 max-w-64 truncate">{children ?? reference.title}</span>
     </a>
   )

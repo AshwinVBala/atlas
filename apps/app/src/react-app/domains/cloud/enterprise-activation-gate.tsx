@@ -20,7 +20,7 @@ import { PageTitlebarRegion } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { t } from "@/i18n";
-import { resolveExtensionIconSrc } from "@/react-app/design-system/extension-icon-src";
+import { BrandMark } from "@/components/ui/brand-mark";
 import { openBrowserAuthUrl } from "./open-browser-auth";
 
 function subscribeToBootstrap(onStoreChange: () => void) {
@@ -265,14 +265,7 @@ function EnterpriseActivationPage({ bootstrap }: { bootstrap: DenBootstrapConfig
           data-testid="enterprise-activation-card"
         >
           <div className="flex items-center gap-2.5">
-            {readDesktopDistributionInfo().branded && !readProductBrand().logoUrl ? <title>{productName()}</title> : <img
-              src={readProductBrand().logoUrl ?? resolveExtensionIconSrc("/openwork-mark.svg")}
-              alt=""
-              width={26}
-              height={26}
-              className={readProductBrand().logoUrl ? "max-h-[26px] shrink-0 object-contain object-left" : "max-h-[26px] shrink-0 object-contain object-left dark:invert"}
-              aria-hidden="true"
-            />}
+            <BrandMark width={26} height={26} className="max-h-[26px] shrink-0 object-contain object-left" />
             <span className="text-[15px] font-semibold tracking-tight text-foreground">
               {productName()}
             </span>

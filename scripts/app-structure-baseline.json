@@ -64,12 +64,6 @@
     {
       "file": "apps/app/src/components/chat/capability-call-line.tsx",
       "rule": "legacy-react-app",
-      "target": "apps/app/src/react-app/design-system/extension-icon-src",
-      "count": 1
-    },
-    {
-      "file": "apps/app/src/components/chat/capability-call-line.tsx",
-      "rule": "legacy-react-app",
       "target": "apps/app/src/react-app/kernel/connector-tool-identity",
       "count": 1
     },
@@ -386,12 +380,6 @@
       "count": 1
     },
     {
-      "file": "apps/app/src/components/chat/session-reference-link.tsx",
-      "rule": "legacy-react-app",
-      "target": "apps/app/src/react-app/design-system/extension-icon-src",
-      "count": 1
-    },
-    {
       "file": "apps/app/src/components/chat/subagent-run-line.tsx",
       "rule": "legacy-react-app",
       "target": "apps/app/src/react-app/domains/session/status/session-activity-store",
@@ -479,12 +467,6 @@
       "file": "apps/app/src/components/markdown/markdown.tsx",
       "rule": "legacy-react-app",
       "target": "apps/app/src/react-app/domains/session/artifacts/resolve-open-target",
-      "count": 1
-    },
-    {
-      "file": "apps/app/src/components/markdown/session-reference-html.ts",
-      "rule": "legacy-react-app",
-      "target": "apps/app/src/react-app/design-system/extension-icon-src",
       "count": 1
     },
     {

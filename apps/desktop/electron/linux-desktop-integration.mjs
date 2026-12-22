@@ -211,6 +211,7 @@ export function createLinuxDesktopIntegration({
   platform = process.platform,
   homeDir = os.homedir(),
   resourcesPath = process.resourcesPath,
+  iconFile = null,
   runCommand = defaultCommandRunner,
 }) {
   const rawAppImagePath = typeof env.APPIMAGE === "string" ? env.APPIMAGE.trim() : "";
@@ -227,7 +228,7 @@ export function createLinuxDesktopIntegration({
   ]));
   const iconSources = Object.fromEntries(ICON_SIZES.map((size) => [
     size,
-    path.join(resourcesPath ?? "", "icons", "linux", `${size}x${size}.png`),
+    iconFile ?? path.join(resourcesPath ?? "", "icons", "linux", `${size}x${size}.png`),
   ]));
   const statePath = path.join(configHome, "openwork", "desktop-integration.json");
 

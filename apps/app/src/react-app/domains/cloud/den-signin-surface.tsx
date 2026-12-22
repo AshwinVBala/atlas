@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 
 import { t } from "../../../i18n";
-import { resolveExtensionIconSrc } from "../../design-system/extension-icon-src";
+import { BrandMark } from "@/components/ui/brand-mark";
 import { DEFAULT_DEN_BASE_URL } from "../../../app/lib/den";
 import { PageTitlebarRegion } from "@/components/page";
 import { Button } from "@/components/ui/button";
@@ -209,14 +209,14 @@ export function DenSignInSurface(props: DenSignInSurfaceProps) {
         <div className="relative z-10 flex min-h-dvh items-center justify-center px-6 py-16">
           <div className="w-full max-w-[720px] rounded-3xl border border-border bg-background px-8 pb-12 pt-10 sm:px-16 sm:pb-16 sm:pt-14">
             <div className="flex items-center gap-2.5">
-              <img
-                src={props.logoUrl ?? resolveExtensionIconSrc("/openwork-mark.svg")}
+              {props.logoUrl ? <img
+                src={props.logoUrl}
                 alt=""
                 width={26}
                 height={26}
-                className={`max-h-[26px] shrink-0 object-contain object-left ${props.logoUrl ? "" : "dark:invert"}`}
+                className="max-h-[26px] shrink-0 object-contain object-left"
                 aria-hidden="true"
-              />
+              /> : <BrandMark width={26} height={26} className="max-h-[26px] shrink-0 object-contain object-left" />}
               <span className="text-[15px] font-semibold tracking-tight text-foreground">
                 {appName}
               </span>

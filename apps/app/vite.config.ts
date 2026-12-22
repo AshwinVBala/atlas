@@ -10,7 +10,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { devOpenworkProxy } from "./dev-openwork-proxy";
 import { devDenProxy } from "./dev-den-proxy";
 import { MCP_APP_SANDBOX_PROXY_VERSION } from "../server/src/mcp-app-sandbox";
-import { readBuilderConfigDistribution, rendererDistributionInfo } from "../desktop/electron/desktop-brand-config.mjs";
+import { brandDocumentHtml, readBuilderConfigDistribution, rendererDistributionInfo } from "../desktop/electron/desktop-brand-config.mjs";
 
 const portValue = Number.parseInt(process.env.PORT ?? "", 10);
 const devPort = Number.isFinite(portValue) && portValue > 0 ? portValue : 5173;
@@ -88,10 +88,6 @@ function readBrandDistribution() {
 
 const brandDistribution = readBrandDistribution();
 
-function escapeHtml(value: string) {
-  return value.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
-}
-
 export default defineConfig(({ command, isPreview }) => {
   const denProxy = devDenProxy(command === "serve" && !isPreview ? process.env : {});
   const openworkProxy = devOpenworkProxy(command === "serve" && !isPreview ? process.env : {});
@@ -116,7 +112,7 @@ export default defineConfig(({ command, isPreview }) => {
         name: "openwork-brand-document",
         transformIndexHtml: {
           order: "pre",
-          handler: (html) => html.replaceAll("__OPENWORK_APP_NAME__", escapeHtml(brandDistribution?.branded ? brandDistribution.appName : "OpenWork")),
+          handler: (html) => brandDocumentHtml(html, brandDistribution),
         },
       },
       {

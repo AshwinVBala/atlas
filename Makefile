@@ -7,7 +7,6 @@
 #   make cli-all       seyali for macOS, Linux, Windows    -> dist/seyali/cli/<target>/seyali[.exe]
 #   make desktop       Seyali Agent installer for this OS  -> apps/desktop/dist-electron/
 #   make test          engine and desktop tests for the Seyali changes
-#   make unbrand       restore the stock icons the desktop build overwrites
 
 SHELL := bash
 .SHELLFLAGS := -eu -o pipefail -c
@@ -58,7 +57,7 @@ SHA256 := $(shell command -v sha256sum >/dev/null 2>&1 && echo sha256sum || echo
 
 ENGINE_ENV := OPENCODE_VERSION=$(SEYALI_VERSION) SEYALI_MODEL_HOSTS='$(SEYALI_MODEL_HOSTS)' SEYALI_GATEWAY_ORIGIN='$(SEYALI_GATEWAY_ORIGIN)'
 
-.PHONY: help engine-deps cli cli-all sidecar brand-assets unbrand desktop-deps desktop test clean
+.PHONY: help engine-deps cli cli-all sidecar brand-assets desktop-deps desktop test clean
 
 help:
 	@sed -n '1,13p' Makefile
@@ -93,16 +92,12 @@ STAGED_ENGINE := $(DESKTOP)/resources/sidecars/opencode2$(call exe,$(TARGET))
 sidecar: cli
 	$(SIDECAR_ENV) node $(DESKTOP)/scripts/prepare-sidecar.mjs
 
-# The installer icons come from the logo; the window icon on Windows and Linux reads resources/icons.
+# The app reads its logo from branding/: installer, window, dock, taskbar, notification and in-app marks.
 brand-assets:
 	@test -f "$(SEYALI_LOGO)" || { echo "Missing $(SEYALI_LOGO): add the ParaFrames logo (1024x1024 PNG)."; exit 1; }
+	@test "$$(wc -c < "$(SEYALI_LOGO)")" -le 524288 || { echo "$(SEYALI_LOGO) is over 512 KB, so the app would show no logo: export a smaller PNG."; exit 1; }
 	mkdir -p $(DESKTOP)/branding/seyali
 	cp "$(SEYALI_LOGO)" $(DESKTOP)/branding/seyali/icon.png
-	cp "$(SEYALI_LOGO)" $(DESKTOP)/resources/icons/icon.png
-	cp "$(SEYALI_LOGO)" $(DESKTOP)/resources/icons/linux/512x512.png
-
-unbrand:
-	git checkout -- $(DESKTOP)/resources/icons/icon.png $(DESKTOP)/resources/icons/linux/512x512.png
 
 desktop-deps:
 	pnpm install --frozen-lockfile
@@ -119,7 +114,8 @@ test:
 	cd $(ENGINE)/packages/core && bun test test/config
 	cd $(ENGINE)/packages/core && bun run typecheck
 	cd $(ENGINE)/packages/cli && bun run typecheck
-	node --test $(DESKTOP)/electron/desktop-distribution.test.mjs $(DESKTOP)/electron/cli-install.test.mjs
+	node --test $(DESKTOP)/electron/desktop-distribution.test.mjs $(DESKTOP)/electron/cli-install.test.mjs \
+	  $(DESKTOP)/electron/desktop-brand-config.test.mjs $(DESKTOP)/electron/linux-desktop-integration.test.mjs
 
 clean:
 	rm -rf $(OUT) $(CLI_DIST) $(DESKTOP)/branding/seyali

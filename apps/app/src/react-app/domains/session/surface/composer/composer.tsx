@@ -76,7 +76,7 @@ import { useSessionReferencesMaybe, type SessionReferenceCandidate } from "@/com
 import { formatRelativeTime } from "@/app/utils";
 import { filterSessionReferenceCandidates } from "./session-reference-search";
 import { AgentFace } from "@/react-app/design-system/agent-face";
-import { resolveExtensionIconSrc } from "@/react-app/design-system/extension-icon-src";
+import { BrandMark } from "@/components/ui/brand-mark";
 import { ComputerKindIcon } from "./computer-picker";
 import { computerPickerRows } from "./computer-picker-model";
 
@@ -1724,7 +1724,7 @@ export const ReactSessionComposer = memo(function ReactSessionComposer(props: Co
         {owner ? (
           <AgentFace name={owner.name} size="sm" className="mt-0.5 size-4" />
         ) : (
-          <img src={resolveExtensionIconSrc("/openwork-sidebar-mark.svg")} alt="" aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 object-contain opacity-80 dark:invert" />
+          <BrandMark variant="compact" className="mt-0.5 size-3.5 shrink-0 object-contain opacity-80" />
         )}
         <span className="min-w-0 flex-1">
           <span className="flex items-center justify-between gap-3">

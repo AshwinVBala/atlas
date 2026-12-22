@@ -2,6 +2,7 @@ import type { ModelRef, SuggestedPlugin } from "./types";
 import { t } from "../i18n";
 import { getDenMcpUrl } from "./lib/den";
 import { canonicalMcpServerName } from "./mcp";
+import { brandMarkSrc } from "@/components/ui/brand-mark";
 import {
   BUILT_IN_OPENWORK_EXTENSION_MANIFESTS,
   extensionContribution,
@@ -153,7 +154,7 @@ export const MCP_QUICK_CONNECT: McpDirectoryInfo[] = [
     oauth: true,
     managedBy: "openwork-connect",
     kind: "mcp",
-    iconSrc: "/openwork-mark.svg",
+    get iconSrc() { return brandMarkSrc() ?? undefined; },
     defaultHidden: true,
   },
   {
@@ -164,7 +165,7 @@ export const MCP_QUICK_CONNECT: McpDirectoryInfo[] = [
     command: ["npx", "-y", "openwork-ui-mcp"],
     oauth: false,
     kind: "ui-control",
-    iconSrc: "/openwork-mark.svg",
+    get iconSrc() { return brandMarkSrc() ?? undefined; },
     defaultHidden: true,
   },
   ...BUILT_IN_OPENWORK_EXTENSION_MANIFESTS.map(extensionManifestToDirectoryInfo),

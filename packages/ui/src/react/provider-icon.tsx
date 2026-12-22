@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { isOpaqueProviderId, providerLogoCandidates } from "./provider-logo-src";
 import { OpenWorkMark } from "./openwork-mark";
@@ -12,6 +12,7 @@ export type ProviderIconProps = {
   size?: number;
   monogramClassName?: string;
   remoteLogos?: boolean;
+  brandMark?: ReactNode;
 };
 
 export function ProviderIcon(props: ProviderIconProps) {
@@ -154,7 +155,7 @@ export function ProviderIcon(props: ProviderIconProps) {
           <path d="M2 12l10 5 10-5" />
         </svg>
       ) : isOpenWork ? (
-        <OpenWorkMark size={size} />
+        props.brandMark === undefined ? <OpenWorkMark size={size} /> : props.brandMark
       ) : logoUrl ? (
         <img
           src={logoUrl}

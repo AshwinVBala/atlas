@@ -5,7 +5,7 @@ import { humanizeCapabilityName } from "./composer-plus-menu-model";
 import { agentFaceColor, agentFaceLetter } from "@/react-app/design-system/agent-face";
 import { composerConnectorLogoUrls } from "@/react-app/design-system/connector-logos";
 import { composerPillTitle, type ComposerPill } from "./composer-pills";
-import { resolveExtensionIconSrc } from "@/react-app/design-system/extension-icon-src";
+import { brandMarkSource } from "@/components/ui/brand-mark";
 
 type IconElement = readonly [tag: "path" | "rect" | "circle" | "line", attrs: Readonly<Record<string, string>>];
 
@@ -100,7 +100,8 @@ export function personalAgentBadge(name: string): ComposerBadge {
 }
 
 function openworkMarkSlot(): ComposerBadge["slot"] {
-  return { logoUrls: [resolveExtensionIconSrc("/openwork-sidebar-mark.svg")], fallback: "message-square", invertInDark: true };
+  const mark = brandMarkSource("compact");
+  return { logoUrls: mark ? [mark.src] : [], fallback: "message-square", invertInDark: mark?.stock ?? false };
 }
 
 export function sessionReferenceBadge(title: string, options?: { unavailable?: boolean }): ComposerBadge {

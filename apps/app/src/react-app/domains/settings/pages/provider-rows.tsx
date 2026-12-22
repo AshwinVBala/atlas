@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 import type { LocalProviderEngineState } from "../../connections/provider-auth/local-provider-engine-state";
 import type { ProviderCredentialHealth } from "../../connections/provider-auth/credential-health";
 import { ProviderIcon } from "../../../design-system/provider-icon";
-import { resolveExtensionIconSrc } from "@/react-app/design-system/extension-icon-src";
+import { brandMarkSource } from "@/components/ui/brand-mark";
 
 export function cleanProviderSlug(id: string | null | undefined): string | undefined {
   const slug = id?.trim().toLowerCase();
@@ -24,15 +24,16 @@ export function formatGatewayModelPreview(names: readonly string[]): string | nu
 export type ProviderStatusTone = "ready" | "attention" | "neutral" | "locked" | "error";
 
 export function ProviderTile({ providerId, name, size = "md" }: { providerId: string; name?: string; size?: "sm" | "md" }) {
-  const filled = providerId === "openwork";
+  const stockMark = providerId === "openwork" ? brandMarkSource() : null;
+  const filled = stockMark?.stock === true;
   return (
     <div className={cn(
       "flex shrink-0 items-center justify-center overflow-hidden border shadow-sm",
       size === "md" ? "size-10 rounded-xl" : "size-9 rounded-[11px]",
       filled ? "border-transparent bg-dls-text text-dls-surface" : "border-dls-border bg-dls-surface text-dls-text",
     )}>
-      {filled
-        ? <img src={resolveExtensionIconSrc("/openwork-mark.svg")} alt="" className={cn("brightness-0 invert dark:invert-0", size === "md" ? "size-5" : "size-[18px]")} />
+      {filled && stockMark
+        ? <img src={stockMark.src} alt="" className={cn("brightness-0 invert dark:invert-0", size === "md" ? "size-5" : "size-[18px]")} />
         : <ProviderIcon providerId={providerId} providerName={name} size={size === "md" ? 20 : 18} />}
     </div>
   );

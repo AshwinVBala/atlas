@@ -81,7 +81,7 @@ export SEYALI_MODEL_HOSTS='*.internal.paraframes.org'  # every host seyali may s
 export SEYALI_GATEWAY_ORIGIN=https://ai.internal.paraframes.org       # your Den AI Gateway
 ```
 
-Put the logo at `branding/paraframes-logo.png`: a 1024×1024 square PNG with a transparent background.
+Put the logo at `branding/paraframes-logo.png`: a 1024×1024 square PNG with a transparent background, no larger than 512 KB.
 
 ---
 
@@ -115,7 +115,7 @@ make desktop      # → apps/desktop/dist-electron/seyali-agent-<os>-<arch>-<ver
 
 `make desktop` does the following:
 1. `pnpm install`.
-2. Copies the logo into the installer and window icons (`make unbrand` restores the stock icons in the checkout).
+2. Copies the logo to `apps/desktop/branding/seyali/icon.png`. The installer, the window, dock and taskbar icons, notifications and every logo in the app use it.
 3. Builds `seyali` for this OS and installs it as the app's engine (`apps/desktop/scripts/prepare-sidecar.mjs` with `SEYALI_ENGINE_BINARY`) instead of downloading upstream OpenCode v2.
 4. Packages with `apps/desktop/electron-builder.seyali.yml`:
    - app name **Seyali Agent**

@@ -1,10 +1,9 @@
 /** @jsxImportSource react */
-import { readProductBrand } from "@/app/lib/desktop";
 import { useEffect, type Ref } from "react";
 
 import { t } from "../../../i18n";
 import { useBootState } from "../../shell/boot-state";
-import { resolveExtensionIconSrc } from "@/react-app/design-system/extension-icon-src";
+import { BrandMark } from "@/components/ui/brand-mark";
 import {
   Page,
   PageTitlebarRegion,
@@ -59,14 +58,7 @@ export function WelcomePage({
           <div className="relative flex min-h-dvh items-center justify-center px-6 py-16">
             <div className="relative z-10 w-full max-w-[720px] rounded-3xl border border-border bg-background px-8 pb-12 pt-10 sm:px-16 sm:pb-16 sm:pt-14">
               <div className="flex items-center gap-2.5">
-                <img
-                  src={readProductBrand().logoUrl ?? resolveExtensionIconSrc("/openwork-mark.svg")}
-                  alt=""
-                  width={26}
-                  height={26}
-                  className={readProductBrand().logoUrl ? "shrink-0 object-contain" : "shrink-0 dark:invert"}
-                  aria-hidden="true"
-                />
+                <BrandMark width={26} height={26} className="shrink-0 object-contain" />
                 <span className="text-[15px] font-semibold tracking-tight text-foreground">
                   {appName}
                 </span>

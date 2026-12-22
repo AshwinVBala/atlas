@@ -2,7 +2,7 @@ import { type Token, type Tokens, Renderer } from "marked";
 import { Tokenizer } from "htmlparser2";
 import { sessionReferenceHref, type SessionReference } from "@/components/chat/session-reference";
 import { SESSION_REFERENCE_ICON_CLASS_NAME, SESSION_REFERENCE_LINK_CLASS_NAME } from "@/components/chat/session-reference-link";
-import { resolveExtensionIconSrc } from "@/react-app/design-system/extension-icon-src";
+import { brandMarkImageClass, brandMarkSource } from "@/components/ui/brand-mark";
 
 export type ResolveSessionReference = (value: string) => SessionReference | undefined;
 
@@ -11,10 +11,15 @@ function escape(value: string) {
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;").replace(/`/g, "&#96;");
 }
 
+function markHtml() {
+  const mark = brandMarkSource("compact");
+  return mark ? `<img src="${escape(mark.src)}" alt="" aria-hidden="true" class="${brandMarkImageClass(mark, SESSION_REFERENCE_ICON_CLASS_NAME)}">` : "";
+}
+
 export function sessionReferenceHtml(reference: SessionReference) {
   const href = escape(sessionReferenceHref(reference));
   const title = escape(reference.title);
-  return `<a href="${href}" data-openwork-session-reference="${href}" aria-label="Open ${reference.archived ? "archived task" : "task"}: ${title}" title="${title}" class="${SESSION_REFERENCE_LINK_CLASS_NAME}"><img src="${escape(resolveExtensionIconSrc("/openwork-sidebar-mark.svg"))}" alt="" aria-hidden="true" class="${SESSION_REFERENCE_ICON_CLASS_NAME}"><span class="min-w-0 max-w-64 truncate">${title}</span></a>`;
+  return `<a href="${href}" data-openwork-session-reference="${href}" aria-label="Open ${reference.archived ? "archived task" : "task"}: ${title}" title="${title}" class="${SESSION_REFERENCE_LINK_CLASS_NAME}">${markHtml()}<span class="min-w-0 max-w-64 truncate">${title}</span></a>`;
 }
 
 function children(token: Token): Token[] {

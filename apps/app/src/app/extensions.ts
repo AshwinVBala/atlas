@@ -1,4 +1,5 @@
 import { readProductBrand } from "@/app/lib/desktop";
+import { brandMarkSrc } from "@/components/ui/brand-mark";
 export type ReloadReason = "plugins" | "skills" | "mcp" | "config" | "agents" | "commands";
 
 export type OpenWorkExtensionSourceFormat =
@@ -148,7 +149,7 @@ export const BUILT_IN_OPENWORK_EXTENSION_MANIFESTS: OpenWorkExtensionManifest[] 
     name: `${readProductBrand().appName} Browser`,
     description: `Automate the built-in browser panel that stays visible inside ${readProductBrand().appName}.`,
     source: { format: "openwork-builtin", origin: "builtin", trusted: true },
-    icon: { src: "/openwork-mark.svg" },
+    get icon() { return { src: brandMarkSrc() ?? undefined }; },
     composer: { prompt: `Use the ${readProductBrand().appName} Browser extension to ` },
     setup: {
       instructions: `${readProductBrand().appName} Browser is ready by default in desktop workspaces.`,
