@@ -49,6 +49,8 @@ const gatewayProviderPattern = "ipr_*"
 
 /** Organization providers the desktop receives from Den or the Seyali Admin Console are named `lpr_<id>`. */
 const organizationProviderPattern = "lpr_*"
+/** Integration the Seyali Agent desktop app's local server assigns to providers whose keys it supplies. */
+const desktopProviderKeyIntegration = "openwork-provider-key"
 
 function list(value: string | undefined) {
   return (value ?? "")
@@ -97,6 +99,9 @@ export function policies() {
     { action: "integration.use", resource: providerID, effect: "allow" },
     { action: "integration.use", resource: gatewayProviderPattern, effect: "allow" },
     { action: "integration.use", resource: organizationProviderPattern, effect: "allow" },
+    // The desktop app's local server marks providers whose keys it supplies with this integration. provider.use above
+    // still decides which providers may run.
+    { action: "integration.use", resource: desktopProviderKeyIntegration, effect: "allow" },
     ...integrations,
     // Hosted web search sends queries to third parties.
     { action: "websearch.use", resource: "*", effect: "deny" },

@@ -72,6 +72,12 @@ describe("Paraframes baseline policy", () => {
       expect(ManagedPolicy.decision(statements, "provider.use", id)).toBe("deny")
   })
 
+  test("allows keys the desktop app supplies, while provider.use still limits providers", () => {
+    expect(ManagedPolicy.decision(statements, "integration.use", "openwork-provider-key")).toBe("allow")
+    expect(ManagedPolicy.decision(statements, "integration.use", "github-copilot")).toBe("deny")
+    expect(ManagedPolicy.decision(statements, "provider.use", "openai")).toBe("deny")
+  })
+
   test("allows only the compiled-in gateway as an integration", () => {
     expect(Paraframes.gatewayOrigin).toBe("https://example.com")
     expect(ManagedPolicy.decision(statements, "integration.connect", "https://example.com")).toBe("allow")
