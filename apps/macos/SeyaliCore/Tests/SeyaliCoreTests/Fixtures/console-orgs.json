@@ -1,0 +1,12 @@
+{
+  "orgs": [
+    {
+      "id": "org_seyali",
+      "slug": "paraframes",
+      "name": "ParaFrames",
+      "role": "member"
+    }
+  ],
+  "activeOrgId": "org_seyali",
+  "activeOrgSlug": "paraframes"
+}

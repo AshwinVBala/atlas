@@ -1,0 +1,78 @@
+{
+  "usage": {
+    "groupBy": "model",
+    "days": 30,
+    "from": "2026-11-23",
+    "to": "2026-12-22",
+    "timezone": "UTC",
+    "requestCount": 1,
+    "totalTokens": 1500,
+    "unreportedRequests": 0,
+    "totalCostMicroUsd": 0,
+    "unpricedRequests": 1,
+    "series": [
+      {
+        "id": "qwen-coder",
+        "label": "qwen-coder"
+      }
+    ],
+    "daily": [
+      {
+        "date": "2026-12-22",
+        "totalTokens": 1500,
+        "values": {
+          "qwen-coder": 1500
+        },
+        "totalCostMicroUsd": 0,
+        "costValues": {
+          "qwen-coder": null
+        }
+      }
+    ],
+    "filterOptions": [
+      {
+        "id": "qwen-coder",
+        "label": "qwen-coder"
+      }
+    ]
+  },
+  "tokenMix": [
+    {
+      "seriesId": "qwen-coder",
+      "measuredRequests": 1,
+      "uncachedInputTokens": 1000,
+      "outputTokens": 500,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0
+    }
+  ],
+  "models": [
+    {
+      "id": "qwen-coder",
+      "name": "qwen-coder",
+      "providerName": "ParaFrames",
+      "providerId": "lpr_seyali",
+      "upstreamModelId": "qwen-coder",
+      "seriesId": "qwen-coder",
+      "price": null
+    },
+    {
+      "id": "gpt-5",
+      "name": "gpt-5",
+      "providerName": "ParaFrames",
+      "providerId": "lpr_seyali",
+      "upstreamModelId": "gpt-5",
+      "seriesId": "gpt-5",
+      "price": null
+    },
+    {
+      "id": "claude-opus",
+      "name": "claude-opus",
+      "providerName": "ParaFrames",
+      "providerId": "lpr_seyali",
+      "upstreamModelId": "claude-opus",
+      "seriesId": "claude-opus",
+      "price": null
+    }
+  ]
+}

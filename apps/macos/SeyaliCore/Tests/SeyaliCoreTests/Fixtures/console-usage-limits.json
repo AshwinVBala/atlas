@@ -1,0 +1,13 @@
+{
+  "serverTime": "2026-12-22T17:34:47.340Z",
+  "organizationId": "org_seyali",
+  "memberId": "mem_g-urr-3FvmJ9CIPj",
+  "state": "unlimited",
+  "coverage": {
+    "complete": false,
+    "unpricedRequests": 1,
+    "historicalCoverage": "tracked_since_epoch",
+    "trackingStartedAt": "2026-12-22T17:34:47.333Z"
+  },
+  "buckets": []
+}

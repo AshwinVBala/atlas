@@ -1,0 +1,42 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "tools": [
+      {
+        "name": "open_app",
+        "title": "Request tracker",
+        "description": "Equipment requests",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {}
+            }
+          },
+          "additionalProperties": false
+        },
+        "annotations": {
+          "title": "Request tracker",
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "openWorldHint": false
+        },
+        "_meta": {
+          "ui": {
+            "resourceUri": "ui://openwork/apps/cob_01mafd3v2jkxs375d9efzhz94w/revisions/cov_01mafd3v69ayb9vcyfrdzbds62/index.html",
+            "visibility": [
+              "model",
+              "app"
+            ]
+          },
+          "ui/resourceUri": "ui://openwork/apps/cob_01mafd3v2jkxs375d9efzhz94w/revisions/cov_01mafd3v69ayb9vcyfrdzbds62/index.html"
+        }
+      }
+    ]
+  }
+}

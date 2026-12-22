@@ -1,0 +1,63 @@
+{
+  "managedOpencodeConfig": {
+    "name": "seyali-agent-rules",
+    "hash": "ec18bfdc0f3f591dc0fff4fd9e28ffd34de7e869935fa1b8aa8acc0dad013bb2",
+    "version": 1,
+    "source": "Seyali Admin Console",
+    "config": {
+      "policies": [
+        {
+          "action": "tool.use",
+          "resource": "shell:*",
+          "effect": "allow"
+        },
+        {
+          "action": "experimental.tool.auto",
+          "resource": "shell:*",
+          "effect": "deny"
+        },
+        {
+          "action": "tool.use",
+          "resource": "external_directory:*",
+          "effect": "allow"
+        },
+        {
+          "action": "experimental.tool.auto",
+          "resource": "external_directory:*",
+          "effect": "deny"
+        },
+        {
+          "action": "tool.use",
+          "resource": "webfetch:*",
+          "effect": "deny"
+        },
+        {
+          "action": "mcp.use",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "mcp.use",
+          "resource": "openwork-cloud",
+          "effect": "allow"
+        },
+        {
+          "action": "mcp.use",
+          "resource": "openwork-direct-*",
+          "effect": "allow"
+        }
+      ]
+    },
+    "locked": true
+  },
+  "defaultModel": {
+    "providerID": "lpr_seyali",
+    "modelID": "qwen-coder",
+    "source": "organization"
+  },
+  "connectEnabled": true,
+  "dashboardEnabled": true,
+  "automationsEnabled": true,
+  "desktopAutomationsEnabled": true,
+  "cloudAutomationsEnabled": false
+}

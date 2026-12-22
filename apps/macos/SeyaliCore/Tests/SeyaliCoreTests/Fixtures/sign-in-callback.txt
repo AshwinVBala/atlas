@@ -1,0 +1,1 @@
+seyali-agent://den-auth?grant=sgr_EXAMPLEgrantEXAMPLEgrantEXAMPLEgr&denBaseUrl=https%3A%2F%2Fseyali-admin.internal.paraframes.org

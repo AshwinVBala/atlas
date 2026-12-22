@@ -1,0 +1,55 @@
+{
+  "llmProviders": [
+    {
+      "id": "lpr_seyali",
+      "providerId": "seyali",
+      "name": "ParaFrames",
+      "source": "custom",
+      "hasApiKey": true,
+      "credentialMode": "per_member",
+      "hasMyCredential": true,
+      "updatedAt": "2026-12-22T17:34:47.312Z",
+      "providerConfig": {
+        "npm": "@ai-sdk/openai-compatible",
+        "env": [
+          "SEYALI_API_KEY"
+        ],
+        "options": {
+          "baseURL": "https://seyali-admin.internal.paraframes.org/v1"
+        }
+      },
+      "models": [
+        {
+          "id": "qwen-coder",
+          "name": "qwen-coder",
+          "config": {
+            "id": "qwen-coder",
+            "name": "qwen-coder",
+            "tool_call": true
+          }
+        },
+        {
+          "id": "gpt-5",
+          "name": "gpt-5",
+          "config": {
+            "id": "gpt-5",
+            "name": "gpt-5",
+            "tool_call": true
+          }
+        },
+        {
+          "id": "claude-opus",
+          "name": "claude-opus",
+          "config": {
+            "id": "claude-opus",
+            "name": "claude-opus",
+            "tool_call": true
+          }
+        }
+      ],
+      "pinnedModelIds": [
+        "qwen-coder"
+      ]
+    }
+  ]
+}

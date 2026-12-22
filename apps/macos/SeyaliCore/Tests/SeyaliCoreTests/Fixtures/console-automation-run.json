@@ -1,0 +1,31 @@
+{
+  "run": {
+    "id": "arn_vrhnr_wLr_-8anMS",
+    "automationId": "aut_cFMfdCG_RyiaGtr-",
+    "revisionId": "arv_lHZeSjk3chK4CzfQ",
+    "trigger": "manual",
+    "scheduledFor": null,
+    "idempotencyKey": "aut_cFMfdCG_RyiaGtr-:manual:arn_vrhnr_wLr_-8anMS",
+    "status": "queued",
+    "leaseOwner": null,
+    "leaseExpiresAt": null,
+    "heartbeatAt": null,
+    "attemptCount": 0,
+    "executionTarget": "cloud",
+    "executionThread": null,
+    "providerId": "lpr_seyali",
+    "modelId": "qwen-coder",
+    "modelVariant": null,
+    "startedAt": null,
+    "finishedAt": null,
+    "error": null,
+    "resultSummary": null,
+    "usage": {
+      "inputTokens": null,
+      "outputTokens": null,
+      "costMicros": null
+    },
+    "createdAt": 1797960887369,
+    "updatedAt": 1797960887369
+  }
+}

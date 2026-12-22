@@ -1,0 +1,1 @@
+{"data":[{"id":"per_29ed0e808001fjd5K1AFmXVRTW","sessionID":"ses_d612f1883ffeCRkyfFFnNlHhvj","action":"shell","resources":["echo hello-from-tool"],"metadata":{"required":true},"source":{"type":"tool","messageID":"msg_29ed0e7d5001g0gxP6KSBsBIzY","id":"call_1"}}]}

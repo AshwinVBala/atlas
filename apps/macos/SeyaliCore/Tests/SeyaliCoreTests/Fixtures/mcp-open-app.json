@@ -1,0 +1,18 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "A list of equipment requests."
+      }
+    ],
+    "structuredContent": {
+      "appId": "cob_01mafd3v2jkxs375d9efzhz94w",
+      "revisionId": "cov_01mafd3v69ayb9vcyfrdzbds62",
+      "title": "Request tracker",
+      "input": {}
+    }
+  }
+}

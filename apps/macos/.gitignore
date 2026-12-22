@@ -1,0 +1,10 @@
+# Filled at build time by Scripts/app-icon.sh from branding/paraframes-logo.png or the placeholder.
+SeyaliAgent/Assets.xcassets/AppIcon.appiconset/*.png
+SeyaliAgent/Assets.xcassets/AppIcon.appiconset/.source
+# Xcode and SwiftPM state
+xcuserdata/
+*.xcuserstate
+SeyaliCore/.build/
+SeyaliCore/.swiftpm/
+DerivedData/
+build/

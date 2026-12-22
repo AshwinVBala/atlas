@@ -1,0 +1,202 @@
+import Foundation
+
+public struct ConsoleUser: Codable, Hashable, Sendable {
+    public var id: String
+    public var email: String
+    public var name: String
+
+    public init(id: String, email: String, name: String) {
+        self.id = id
+        self.email = email
+        self.name = name
+    }
+}
+
+public struct ConsoleOrganization: Codable, Hashable, Sendable {
+    public var id: String
+    public var slug: String
+    public var name: String
+
+    public init(id: String, slug: String, name: String) {
+        self.id = id
+        self.slug = slug
+        self.name = name
+    }
+}
+
+/// `POST /api/den/v1/auth/desktop-handoff/exchange`. `token` is the member's personal key.
+public struct DesktopHandoffExchange: Codable, Sendable {
+    public var token: String
+    public var user: ConsoleUser
+    public var organization: ConsoleOrganization
+}
+
+/// `GET /api/den/v1/me`.
+public struct ConsoleMe: Codable, Sendable {
+    public var user: ConsoleUser
+}
+
+/// `GET /api/den/v1/me/orgs`.
+public struct ConsoleOrgs: Codable, Sendable {
+    public struct Entry: Codable, Hashable, Sendable {
+        public var id: String
+        public var slug: String
+        public var name: String
+        public var role: String?
+    }
+
+    public var orgs: [Entry]
+    public var activeOrgId: String?
+}
+
+/// One model the console offers this member, from `GET /api/den/v1/llm-providers`.
+public struct ConsoleProviderModel: Codable, Hashable, Sendable {
+    public var id: String
+    public var name: String
+}
+
+public struct ConsoleProvider: Codable, Hashable, Sendable {
+    public var id: String
+    public var providerId: String?
+    public var name: String
+    public var models: [ConsoleProviderModel]
+    public var pinnedModelIds: [String]?
+}
+
+public struct ConsoleProviderList: Codable, Sendable {
+    public var llmProviders: [ConsoleProvider]
+}
+
+/// `GET /api/den/v1/me/desktop-config`. Only the fields this app reads.
+public struct ConsoleDesktopConfig: Codable, Sendable {
+    public struct DefaultModel: Codable, Hashable, Sendable {
+        public var providerID: String
+        public var modelID: String
+    }
+
+    public var defaultModel: DefaultModel?
+    public var automationsEnabled: Bool?
+    public var cloudAutomationsEnabled: Bool?
+}
+
+/// `GET /api/den/v1/gateway/usage/me?days=30`.
+public struct ConsoleUsage: Codable, Sendable {
+    public struct Series: Codable, Hashable, Sendable {
+        public var id: String
+        public var label: String
+    }
+
+    public struct Day: Codable, Hashable, Sendable {
+        public var date: String
+        public var totalTokens: Int
+        public var values: [String: Int]
+        public var totalCostMicroUsd: Int
+        public var costValues: [String: Int?]
+    }
+
+    public struct Summary: Codable, Sendable {
+        public var days: Int
+        public var from: String
+        public var to: String
+        public var requestCount: Int
+        public var totalTokens: Int
+        public var totalCostMicroUsd: Int
+        public var unpricedRequests: Int?
+        public var series: [Series]
+        public var daily: [Day]
+    }
+
+    public struct Price: Codable, Hashable, Sendable {
+        public var input: Double
+        public var output: Double
+    }
+
+    public struct Model: Codable, Hashable, Sendable {
+        public var id: String
+        public var name: String
+        public var price: Price?
+    }
+
+    public var usage: Summary
+    public var models: [Model]
+
+    public struct ModelTotal: Hashable, Sendable, Identifiable {
+        public var model: String
+        public var tokens: Int
+        /// Nil when some of the model's use has no price, so the true cost is unknown.
+        public var costMicroUsd: Int?
+        public var id: String { model }
+    }
+
+    /// Tokens and cost per model over the whole period, most tokens first.
+    public var totalsByModel: [ModelTotal] {
+        var tokens: [String: Int] = [:]
+        var cost: [String: Int] = [:]
+        var unpriced: Set<String> = []
+        for day in usage.daily {
+            for (model, value) in day.values { tokens[model, default: 0] += value }
+            for (model, value) in day.costValues {
+                if let value = value {
+                    cost[model, default: 0] += value
+                } else {
+                    unpriced.insert(model)
+                }
+            }
+        }
+        return tokens.map { entry in
+            ModelTotal(model: entry.key, tokens: entry.value, costMicroUsd: unpriced.contains(entry.key) ? nil : (cost[entry.key] ?? 0))
+        }
+        .sorted { $0.tokens == $1.tokens ? $0.model < $1.model : $0.tokens > $1.tokens }
+    }
+}
+
+/// `GET /api/den/v1/gateway/usage-limits/me`.
+public struct ConsoleUsageLimits: Codable, Sendable {
+    public struct Bucket: Codable, Hashable, Sendable, Identifiable {
+        public var id: String
+        public var timeframe: String
+        public var policyName: String
+        public var allowanceMicroUsd: Int
+        public var usedMicroUsd: Int
+        public var remainingMicroUsd: Int
+        public var resetAt: String
+        public var hardLimit: Bool
+
+        public var fractionUsed: Double {
+            allowanceMicroUsd > 0 ? min(1, Double(usedMicroUsd) / Double(allowanceMicroUsd)) : 0
+        }
+    }
+
+    public struct Coverage: Codable, Sendable {
+        public var complete: Bool?
+        public var unpricedRequests: Int
+    }
+
+    public var state: String
+    public var coverage: Coverage
+    public var buckets: [Bucket]
+}
+
+/// One artifact from `GET /api/den/v1/mcp-apps`.
+public struct ConsoleArtifact: Codable, Hashable, Sendable, Identifiable {
+    public var connectionId: String
+    public var toolName: String
+    public var resourceUri: String
+    public var title: String
+    public var description: String?
+    public var pluginName: String?
+    public var isOwner: Bool?
+    public var canDelete: Bool?
+
+    public var id: String { connectionId }
+}
+
+public struct ConsoleArtifactList: Codable, Sendable {
+    public var apps: [ConsoleArtifact]
+}
+
+/// Formats micro-dollars as dollars, e.g. `$1.25`.
+public func formatMicroUsd(_ micro: Int) -> String {
+    let dollars = Double(micro) / 1_000_000
+    return String(format: dollars < 0.01 && dollars > 0 ? "$%.4f" : "$%.2f", dollars)
+}

@@ -1,0 +1,244 @@
+# Seyali Agent for Mac (SwiftUI)
+
+A native macOS app for Seyali Agent, ParaFrames' coding and work agent. It signs in to the Seyali Admin Console,
+runs the bundled `seyali` engine on the Mac, and offers chat with the agent on a folder, artifacts, cloud
+Automations and usage. The Windows build stays on Electron (`apps/desktop`).
+
+MIT licensed, like the rest of `apps/`.
+
+## Requirements
+
+- Xcode 16 or later. The project uses Xcode 16 synchronized folders (`objectVersion = 77`), so new Swift files in
+  `SeyaliAgent/` are picked up without editing the project.
+- macOS 14 or later, to build and to run.
+- The `seyali` engine built for macOS (see below). Bun builds it, so a Mac with Bun installed is enough.
+
+## Layout
+
+```
+apps/macos/
+  SeyaliAgent.xcodeproj/     Xcode project (hand-written) and the shared SeyaliAgent scheme
+  project.yml                The same project for XcodeGen, if the project file ever needs regenerating
+  SeyaliAgent/               App sources (synchronized folder): SwiftUI views and the models behind them
+    App/                     App entry, root and sidebar views, AppModel
+    Services/                Engine process, keychain, sign-in window, preferences
+    Features/                Sign-in, Chat, Artifacts, Automations, Usage, Account
+    Assets.xcassets/         App icon (filled at build time) and accent color
+  SeyaliCore/                Swift package, Foundation only: everything testable without a Mac UI
+    Sources/SeyaliCore/      Console client, sign-in, engine client, event stream, transcript, MCP, artifact host
+    Tests/SeyaliCoreTests/   XCTest suite and JSON fixtures recorded from the real console and engine
+  Support/                   Info.plist, app and engine entitlements, placeholder icon
+  Scripts/                   Build phases: app-icon.sh and embed-engine.sh
+```
+
+## Build and run
+
+1. Build the engine on the Mac, from the repository root:
+
+   ```bash
+   make cli
+   ```
+
+   On Apple silicon this writes `dist/seyali/cli/darwin-arm64/seyali`. The Xcode build phase "Embed seyali
+   Engine" copies it into `Seyali Agent.app/Contents/MacOS/seyali` and signs it. Without it the build stops with
+   "The seyali engine for darwin-arm64 is missing. Run `make cli`...".
+
+   A Release build has both Apple silicon and Intel slices. Build both engines with `make cli-all`, or set
+   Architectures to `arm64` for the Release configuration if you only ship to Apple silicon.
+
+2. Open `apps/macos/SeyaliAgent.xcodeproj`. Xcode resolves the local `SeyaliCore` package by itself.
+
+3. In the SeyaliAgent target, Signing & Capabilities, pick your Team. Debug builds also run with "Sign to Run
+   Locally" and no team.
+
+4. Run the SeyaliAgent scheme. On first launch, check the console address and click Sign In. The browser sign-in
+   page opens in a sheet; after single sign-on the console hands the app a one-time code, which the app exchanges
+   for the member's personal key.
+
+5. Tests: Product > Test runs `SeyaliCoreTests`, or from a terminal:
+
+   ```bash
+   cd apps/macos/SeyaliCore && swift test
+   ```
+
+   `LiveEngineTests` runs against a real `seyali serve` when `SEYALI_TEST_ENGINE_URL`,
+   `SEYALI_TEST_ENGINE_PASSWORD` and `SEYALI_TEST_DIRECTORY` are set, and is skipped otherwise.
+
+For development, a Debug build reads `SEYALI_ENGINE_PATH` (set it in the scheme's Run environment) to start an
+engine from another path.
+
+### Release: Developer ID and notarization
+
+1. Set the Team, and for the Release configuration set Signing Certificate to "Developer ID Application".
+2. Product > Archive, then Distribute App > Direct Distribution. Xcode signs, uploads for notarization and staples
+   the ticket.
+3. Check the engine kept its entitlements (Bun's runtime needs JIT):
+
+   ```bash
+   codesign -d --entitlements - "Seyali Agent.app/Contents/MacOS/seyali"
+   codesign --verify --deep --strict --verbose=2 "Seyali Agent.app"
+   spctl --assess --type execute --verbose "Seyali Agent.app"
+   ```
+
+   The first command must list `com.apple.security.cs.allow-jit`, `allow-unsigned-executable-memory` and
+   `disable-library-validation` (from `Support/Engine.entitlements`, the same set the Electron app gives the
+   engine). If an export re-signed the engine without them, sign it again and notarize by hand:
+
+   ```bash
+   codesign --force --options runtime --timestamp --entitlements Support/Engine.entitlements \
+     --sign "Developer ID Application: <name> (<team>)" "Seyali Agent.app/Contents/MacOS/seyali"
+   codesign --force --options runtime --timestamp --entitlements Support/SeyaliAgent.entitlements \
+     --sign "Developer ID Application: <name> (<team>)" "Seyali Agent.app"
+   ditto -c -k --keepParent "Seyali Agent.app" SeyaliAgent.zip
+   xcrun notarytool submit SeyaliAgent.zip --keychain-profile <profile> --wait
+   xcrun stapler staple "Seyali Agent.app"
+   ```
+
+### If the project file does not open
+
+The project file is written by hand. If Xcode refuses it, regenerate it from `project.yml`:
+
+```bash
+brew install xcodegen
+cd apps/macos && xcodegen generate
+```
+
+## App icon
+
+The "Fill App Icon" build phase makes every icon size from `branding/paraframes-logo.png` (1024 by 1024, kept out
+of git) with `sips`, or from `Support/placeholder-icon.png` when the logo is missing. The generated PNGs are
+ignored by git, so the logo never ends up in a commit.
+
+## Managed settings
+
+IT can set the console address with a configuration profile (MDM managed preferences) for the domain
+`org.paraframes.seyali-agent`:
+
+| Key | Type | Meaning |
+|---|---|---|
+| `ConsoleURL` | String | The Seyali Admin Console, for example `https://seyali-admin.internal.paraframes.org`. When set by a profile, people cannot change it in the app. |
+
+Without a profile the sign-in screen shows `https://seyali-admin.internal.paraframes.org` and remembers what the
+person types. To try a value locally: `defaults write org.paraframes.seyali-agent ConsoleURL https://console.example.org`.
+
+## How it works
+
+### Sign-in
+
+1. The app opens `<console>/desktop/sign-in?desktopScheme=seyali-agent` in an `ASWebAuthenticationSession`
+   that shares the browser's sign-in state.
+2. After single sign-on the console redirects to
+   `seyali-agent://den-auth?grant=sgr_...&denBaseUrl=<console>`. The app refuses a link whose `denBaseUrl` is not
+   the console it opened.
+3. `POST <console>/api/den/v1/auth/desktop-handoff/exchange` with `{"grant": "..."}` returns
+   `{token, user, organization}`. The token is the member's personal key, named "Seyali Agent desktop" in the
+   console. It goes in the login keychain (generic password, service `org.paraframes.seyali-agent.console-key`,
+   account = console address).
+4. Signing out calls `POST <console>/api/den/api/auth/sign-out`, which revokes the key, then deletes it from the
+   keychain.
+
+A console without the `desktopScheme` change answers with `openwork://` links, which only the Electron app
+receives. The sign-in screen's "Have a sign-in code?" accepts the code the console page shows instead.
+
+### Engine
+
+`EngineController` starts `Contents/MacOS/seyali serve --stdio --hostname 127.0.0.1 --port 0` with only this
+environment:
+
+| Variable | Value |
+|---|---|
+| `PATH` | `/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin` |
+| `HOME`, `TMPDIR`, `USER`, `LOGNAME`, `SHELL`, `LANG` | The person's own |
+| `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_STATE_HOME` | `~/Library/Application Support/Seyali Agent/engine/{config,data,cache,state}` |
+| `PARAFRAMES_MODEL_BASE_URL` | `<console>/v1` (Seyali Guard) |
+| `PARAFRAMES_MODEL_API_KEY` | The member's personal key |
+| `OPENCODE_SERVER_PASSWORD` | A random password for the engine's HTTP Basic auth (user `opencode`) |
+
+In stdio mode the engine prints `{"url":"http://127.0.0.1:<port>"}` when it listens, hides the password from
+the commands it runs, and exits when its standard input closes, so it stops with the app even after a force quit.
+The app checks `GET /api/info` (its `pid` must be the child's), restarts the engine after a crash (with a growing
+delay, at most 5 times in 5 minutes) and logs its output to `~/Library/Logs/Seyali Agent/engine.log`.
+
+The engine fetches the member's agent rules from `<console>/seyali/v1/policy` with the same key, as the CLI does,
+so rules that say "ask" reach the app as permission requests. `Info.plist` sets `NSAllowsLocalNetworking` so the
+app may talk plain HTTP to the engine on `127.0.0.1`. The app is not sandboxed (the agent edits files and runs
+commands in the chosen folder); hardened runtime is on.
+
+### Chat
+
+All calls go to the engine's v2 API with `Authorization: Basic opencode:<password>`:
+
+| What | Call |
+|---|---|
+| Sessions in the folder | `GET /api/session?directory=<folder>&order=desc&limit=100&archived=false&parentID=null` |
+| New session | `POST /api/session` with `{title, model: {providerID, id}, location: {directory}}` |
+| Rename, delete | `PATCH /api/session/:id` with `{title}`, `DELETE /api/session/:id` |
+| Messages | `GET /api/session/:id/message?order=desc&limit=200` (shown oldest first) |
+| Send | `POST /api/session/:id/prompt` with `{text}` |
+| Change model | `POST /api/session/:id/model` with `{model}` |
+| Stop | `POST /api/session/:id/interrupt` |
+| Permission requests | `GET /api/session/:id/permission`, then `POST /api/session/:id/permission/:requestID/reply` with `{decision: "once" \| "always" \| "reject"}` |
+| Models | `GET /api/model?location[directory]=<folder>` |
+| Live events | `GET /api/event` (server-sent events) |
+
+The transcript applies these events as they arrive: `session.execution.started`, `.succeeded`, `.failed`,
+`.interrupted`; `session.inbox.enqueued` and `.cancelled` (the person's messages); `session.step.started`,
+`.ended`, `.failed`; `session.text.started`, `.delta`, `.ended`; `session.reasoning.started`, `.delta`, `.ended`;
+`session.tool.input.started`, `.delta`, `.ended`, `session.tool.called`, `.success`, `.failed`. `permission.asked`
+and `permission.replied` drive the approval sheet. Session list events (`session.created`, `.renamed`, `.deleted`
+and the execution events) refresh the sidebar; `model.updated` refreshes the models. When the stream drops, the
+app reconnects and reloads the open session.
+
+The approval sheet offers Allow Once and Deny, and Always Allow only when the request carries patterns the engine
+can remember. Rules the console sets to "ask" never offer Always.
+
+### Models
+
+The console offers one provider, `lpr_seyali`, whose models are the ones the member may use
+(`GET /api/den/v1/llm-providers`), and the organization's default (`GET /api/den/v1/me/desktop-config`). The engine
+reaches the same models through its compiled-in `paraframes` provider, pointed at Seyali Guard by
+`PARAFRAMES_MODEL_BASE_URL`. So a console model `qwen-coder` runs as `paraframes/qwen-coder` in the engine and is
+stored as `{providerId: "lpr_seyali", modelId: "qwen-coder"}` in an Automation. No engine config file is written.
+
+### Artifacts
+
+The list comes from `GET /api/den/v1/mcp-apps`. Opening one talks MCP (JSON-RPC over HTTP) to
+`<console>/mcp/agent/connections/<id>` with the personal key: `initialize`, `tools/list`, `tools/call open_app`,
+then `resources/read` for the `text/html;profile=mcp-app` page. The page runs in a `WKWebView` inside a frame
+sandboxed to scripts only, with every `http`, `https`, `ws` and `file` load blocked and navigation refused. The
+host side of MCP Apps follows the console's browser page (`apps/seyali-admin/src/ui/artifact-host.js`): it answers
+`ui/initialize` and `ping`, sends the launch input and result after `ui/notifications/initialized`, and passes
+`tools/call` to the console, asking first for any tool not marked read-only.
+
+### Automations and usage
+
+Automations use the console's Automation API: list, create in the cloud (`POST /api/den/v1/cloud-automations`),
+run now, turn on or off, archive, run history and run details, and cancel a run. Usage shows
+`GET /api/den/v1/gateway/usage-limits/me` and 30 days of `GET /api/den/v1/gateway/usage/me`.
+
+## What this app does not do yet
+
+Compared with the Electron app, these are not implemented:
+
+- Running Automations on this Mac (the desktop Automation runner). Automations made here run in the cloud only.
+- The built-in browser panel and computer use.
+- Library management: sharing skills, agents and commands, and publishing from chat.
+- Connector setup and per-person connector keys.
+- Skills authoring and slash commands.
+- Sharing artifacts with people or groups, copying their organization link, and deleting them.
+- Attachments, file mentions and images in the composer.
+- Questions the agent asks with forms, shell mode, compaction controls, session forking and reverting changes.
+- Reasoning effort (model variants) in the model picker.
+- Settings beyond the account, engine restart and usage.
+- More than one window, and notifications when a session finishes.
+- Automatic updates.
+
+## Reporting build errors
+
+Send these with the report:
+
+1. `xcodebuild -version` and `sw_vers`.
+2. The failing step from Xcode's Report navigator (right-click the build, Copy Transcript), or the end of
+   `xcodebuild -project apps/macos/SeyaliAgent.xcodeproj -scheme SeyaliAgent -configuration Debug build 2>&1 | tail -200`.
+3. For package errors, `cd apps/macos/SeyaliCore && swift build 2>&1 | tail -100`.
+4. For problems at run time, `~/Library/Logs/Seyali Agent/engine.log`.

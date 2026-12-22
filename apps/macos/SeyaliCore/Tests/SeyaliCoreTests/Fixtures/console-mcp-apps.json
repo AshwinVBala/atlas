@@ -1,0 +1,18 @@
+{
+  "apps": [
+    {
+      "connectionId": "cob_01mafd3v2jkxs375d9efzhz94w",
+      "serverName": "openwork-app-host-connect-20626732931a",
+      "toolName": "open_app",
+      "projectedToolName": "openwork-app-host-connect-20626732931a_open_app",
+      "resourceUri": "ui://openwork/apps/cob_01mafd3v2jkxs375d9efzhz94w/revisions/cov_01mafd3v69ayb9vcyfrdzbds62/index.html",
+      "title": "Request tracker",
+      "description": "Equipment requests",
+      "pluginId": "plg_01mafd3v687hyvj42s08rdfjnv",
+      "pluginName": "Request tracker",
+      "requiresApproval": false,
+      "isOwner": true,
+      "canDelete": true
+    }
+  ]
+}

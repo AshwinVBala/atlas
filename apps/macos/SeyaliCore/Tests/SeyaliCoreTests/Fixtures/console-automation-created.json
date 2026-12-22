@@ -1,0 +1,49 @@
+{
+  "automation": {
+    "id": "aut_cFMfdCG_RyiaGtr-",
+    "organizationId": "org_seyali",
+    "ownerMemberId": "mem_g-urr-3FvmJ9CIPj",
+    "name": "Morning build check",
+    "state": "active",
+    "currentRevisionId": "arv_lHZeSjk3chK4CzfQ",
+    "nextDueAt": 1798032600000,
+    "latestRunAt": null,
+    "latestSuccessfulRunId": null,
+    "needsAttentionReason": null,
+    "createdAt": 1797960887360,
+    "updatedAt": 1797960887360,
+    "archivedAt": null
+  },
+  "revision": {
+    "id": "arv_lHZeSjk3chK4CzfQ",
+    "automationId": "aut_cFMfdCG_RyiaGtr-",
+    "version": 1,
+    "instructions": "Check the build and summarize failures.",
+    "schedule": {
+      "kind": "daily",
+      "timezone": "America/New_York",
+      "hour": 8,
+      "minute": 30
+    },
+    "model": {
+      "providerId": "lpr_seyali",
+      "modelId": "qwen-coder",
+      "variant": null
+    },
+    "action": {
+      "kind": "agent",
+      "instructions": "Check the build and summarize failures.",
+      "model": {
+        "providerId": "lpr_seyali",
+        "modelId": "qwen-coder",
+        "variant": null
+      }
+    },
+    "executionTarget": "cloud",
+    "workspaceId": null,
+    "maximumRuntimeMs": 900000,
+    "digest": "e228d78253344e9315b475ad40a7752ba87cd36917dc6b3f1f2e8e0ef6a84463",
+    "createdAt": 1797960887360
+  },
+  "latestRun": null
+}

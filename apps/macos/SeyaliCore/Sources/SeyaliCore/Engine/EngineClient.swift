@@ -1,0 +1,168 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+/// The engine's v2 HTTP API (`seyali serve`), with HTTP Basic auth as user `opencode` and the launch password.
+public struct EngineClient: Sendable {
+    public static let username = "opencode"
+
+    public let baseURL: URL
+    private let password: String
+    private let transport: any HTTPTransport
+
+    public init(baseURL: URL, password: String, transport: any HTTPTransport = URLSessionTransport(session: URLSessionTransport.loopbackSession())) {
+        self.baseURL = baseURL
+        self.password = password
+        self.transport = transport
+    }
+
+    public var authorization: String {
+        "Basic " + Data("\(EngineClient.username):\(password)".utf8).base64EncodedString()
+    }
+
+    public func info() async throws -> EngineInfo {
+        try await transport.json(try request("GET", "/api/info"), as: EngineInfo.self)
+    }
+
+    // MARK: Sessions
+
+    /// Top-level sessions in `directory`, newest first.
+    public func sessions(directory: String, limit: Int = 100) async throws -> [EngineSession] {
+        struct Page: Decodable { var data: [EngineSession] }
+        let query = [URLQueryItem(name: "directory", value: directory), URLQueryItem(name: "order", value: "desc"),
+                     URLQueryItem(name: "limit", value: String(limit)), URLQueryItem(name: "archived", value: "false"),
+                     URLQueryItem(name: "parentID", value: "null")]
+        let page = try await transport.json(try request("GET", "/api/session", query: query), as: Page.self)
+        return page.data.filter { $0.parentID == nil }
+    }
+
+    public func session(id: String) async throws -> EngineSession {
+        struct Envelope: Decodable { var data: EngineSession }
+        return try await transport.json(try request("GET", "/api/session/\(segment(id))"), as: Envelope.self).data
+    }
+
+    public func createSession(directory: String, title: String? = nil, model: EngineModelRef? = nil) async throws -> EngineSession {
+        struct Body: Encodable {
+            var title: String?
+            var model: EngineModelRef?
+            var location: EngineLocation
+        }
+        struct Envelope: Decodable { var data: EngineSession }
+        let body = Body(title: title, model: model, location: EngineLocation(directory: directory))
+        return try await transport.json(try request("POST", "/api/session", body: body), as: Envelope.self).data
+    }
+
+    public func rename(sessionID: String, title: String) async throws {
+        _ = try await transport.checked(try request("PATCH", "/api/session/\(segment(sessionID))", body: ["title": JSONValue.string(title)]))
+    }
+
+    public func delete(sessionID: String) async throws {
+        _ = try await transport.checked(try request("DELETE", "/api/session/\(segment(sessionID))"))
+    }
+
+    /// The newest `limit` messages (at most 200), oldest first.
+    public func messages(sessionID: String, limit: Int = 200) async throws -> [EngineMessage] {
+        struct Page: Decodable { var data: [EngineMessage] }
+        let query = [URLQueryItem(name: "order", value: "desc"), URLQueryItem(name: "limit", value: String(min(max(limit, 1), 200)))]
+        let page = try await transport.json(try request("GET", "/api/session/\(segment(sessionID))/message", query: query), as: Page.self)
+        return page.data.reversed()
+    }
+
+    /// Queues a user message and starts the agent. Returns once it is queued; progress arrives on the event stream.
+    public func prompt(sessionID: String, text: String) async throws {
+        _ = try await transport.checked(try request("POST", "/api/session/\(segment(sessionID))/prompt", body: ["text": JSONValue.string(text)]))
+    }
+
+    /// Changes the model from the session's next model call on.
+    public func switchModel(sessionID: String, model: EngineModelRef) async throws {
+        struct Body: Encodable { var model: EngineModelRef }
+        _ = try await transport.checked(try request("POST", "/api/session/\(segment(sessionID))/model", body: Body(model: model)))
+    }
+
+    /// Stops the running agent. Returns false when nothing was running.
+    @discardableResult
+    public func interrupt(sessionID: String) async throws -> Bool {
+        struct Answer: Decodable { var interrupted: Bool }
+        return try await transport.json(try request("POST", "/api/session/\(segment(sessionID))/interrupt", body: JSONValue.object([:])), as: Answer.self).interrupted
+    }
+
+    // MARK: Permissions
+
+    public func permissions(sessionID: String) async throws -> [PermissionRequest] {
+        struct Envelope: Decodable { var data: [PermissionRequest] }
+        return try await transport.json(try request("GET", "/api/session/\(segment(sessionID))/permission"), as: Envelope.self).data
+    }
+
+    public func reply(sessionID: String, requestID: String, decision: PermissionDecision, message: String? = nil) async throws {
+        struct Body: Encodable {
+            var decision: PermissionDecision
+            var message: String?
+        }
+        let path = "/api/session/\(segment(sessionID))/permission/\(segment(requestID))/reply"
+        _ = try await transport.checked(try request("POST", path, body: Body(decision: decision, message: message)))
+    }
+
+    // MARK: Models
+
+    /// Chat models the engine can run in `directory`. The engine lists them shortly after it starts, so an empty
+    /// answer right after launch is normal; listen for `model.updated`.
+    public func models(directory: String) async throws -> [EngineModel] {
+        struct Envelope: Decodable { var data: [EngineModel] }
+        let query = [URLQueryItem(name: "location[directory]", value: directory)]
+        return try await transport.json(try request("GET", "/api/model", query: query), as: Envelope.self).data
+    }
+
+    // MARK: Events
+
+    /// `GET /api/event` for `SSEConnection`.
+    public func eventsRequest() -> URLRequest {
+        var request = URLRequest(url: baseURL.appendingPathComponent("api/event"))
+        request.httpMethod = "GET"
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        request.setValue(authorization, forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 24 * 60 * 60
+        return request
+    }
+
+    // MARK: Requests
+
+    private func segment(_ value: String) -> String {
+        value.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_."))) ?? value
+    }
+
+    func request(_ method: String, _ path: String, query: [URLQueryItem] = []) throws -> URLRequest {
+        try request(method, path, query: query, body: nil)
+    }
+
+    func request<Body: Encodable>(_ method: String, _ path: String, body: Body) throws -> URLRequest {
+        try request(method, path, query: [], body: try jsonBody(body))
+    }
+
+    private func request(_ method: String, _ path: String, query: [URLQueryItem], body: Data?) throws -> URLRequest {
+        guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
+            throw SeyaliError.engineUnavailable("The engine address is not valid.")
+        }
+        components.percentEncodedPath = path
+        if !query.isEmpty {
+            components.percentEncodedQuery = query.map { item in
+                "\(EngineClient.encodeQuery(item.name))=\(EngineClient.encodeQuery(item.value ?? ""))"
+            }.joined(separator: "&")
+        }
+        guard let url = components.url else { throw SeyaliError.engineUnavailable("The engine address is not valid.") }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.setValue(authorization, forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let body = body {
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        return request
+    }
+
+    /// Encodes everything but unreserved characters, so `location[directory]` and paths with `&` or `+` survive.
+    static func encodeQuery(_ value: String) -> String {
+        value.addingPercentEncoding(withAllowedCharacters: CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")) ?? value
+    }
+}

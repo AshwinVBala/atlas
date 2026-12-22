@@ -1,0 +1,14 @@
+{
+  "token": "sey_EXAMPLEpersonalkey",
+  "user": {
+    "id": "mem_g-urr-3FvmJ9CIPj",
+    "email": "dev@paraframes.org",
+    "name": "dev@paraframes.org"
+  },
+  "organization": {
+    "id": "org_seyali",
+    "slug": "paraframes",
+    "name": "ParaFrames"
+  },
+  "connectEnabled": true
+}
