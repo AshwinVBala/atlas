@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { lazy, Suspense, useCallback, useMemo, useRef, useState, type ReactNode } from "react"
 import { useLocation, useNavigate, useHref } from "react-router"
 import { useQuery } from "@tanstack/react-query"
@@ -128,7 +129,7 @@ function OrganizationPage({ children, durable }: { children?: ReactNode; durable
       !session || !access || !action || (origin && !known) ? <main className="grid h-full place-content-center gap-4 p-6">
         <h1 className="font-semibold">{title}</h1>
         <p role="status">{isError || policy.isError ? "Couldn’t verify organization access." : "Organization settings are unavailable for this account."}</p>
-        <Button onClick={leave}>Back to OpenWork</Button>
+        <Button onClick={leave}>Back to {readProductBrand().appName}</Button>
         {isError || policy.isError ? <Button variant="outline" onClick={() => { void refresh(); void policy.refetch() }}>Try again</Button> : null}
       </main> : <Suspense fallback={pending}>
         {path === "/dashboard" || path === "/dashboard/" || !location.pathname.startsWith(organizationRoot)

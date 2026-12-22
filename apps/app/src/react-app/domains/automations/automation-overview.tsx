@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import { useState, type ReactNode } from "react"
 import { Archive, ArrowLeft, CalendarClock, ChevronRight, Clock3, Cloud, Ellipsis, Monitor, Pause, Pencil, Play, SlidersHorizontal } from "lucide-react"
 import type { AutomationDetail, AutomationRun } from "@openwork/types/automations"
@@ -81,7 +82,7 @@ function TaskSettings({ detail, model }: { detail: AutomationDetail; model: stri
     <dl className="divide-y divide-border/70">
       <Setting icon={CalendarClock} label="Schedule"><span title={formatAutomationSchedule(schedule)}>{shortSchedule(schedule, zone)}</span>{zone && (schedule.kind === "weekly" || schedule.kind === "daily") ? <span className="ml-2 text-xs text-muted-foreground" title={zone}>{scheduleZone(zone)}</span> : null}</Setting>
       <Setting icon={Clock3} label="Next run">{next}</Setting>
-      <Setting icon={cloud ? Cloud : Monitor} label="Runs on">{cloud ? "Cloud computer" : "Desktop computer"}<span className="ml-2 text-xs text-muted-foreground">{cloud ? "Works while your computer is off" : "Keep OpenWork open and connected"}</span></Setting>
+      <Setting icon={cloud ? Cloud : Monitor} label="Runs on">{cloud ? "Cloud computer" : "Desktop computer"}<span className="ml-2 text-xs text-muted-foreground">{cloud ? "Works while your computer is off" : `Keep ${readProductBrand().appName} open and connected`}</span></Setting>
     </dl>
     <Collapsible className="border-t border-border/70">
       <CollapsibleTrigger className="group flex min-h-11 w-full items-center gap-2.5 text-sm text-muted-foreground hover:text-foreground">
@@ -91,7 +92,7 @@ function TaskSettings({ detail, model }: { detail: AutomationDetail; model: stri
         <dl className="divide-y divide-border/70 border-t border-border/70">
           <Setting label="Model">{model === "openwork-cloud/default" ? "Cloud default" : model}</Setting>
           <Setting label="Time limit">{duration < 60 ? `${duration} seconds` : `${Math.round(duration / 60)} min`}</Setting>
-          <Setting label="Integrations">Your available OpenWork Connect tools</Setting>
+          <Setting label="Integrations">Your available {readProductBrand().appName} Connect tools</Setting>
           <Setting label="Revision">{revision.version}</Setting>
         </dl>
       </CollapsibleContent>

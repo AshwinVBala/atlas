@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { toggleWorkbenchArchive } from "@/react-app/domains/session/chat/workbench-archive-shortcut";
 /** @jsxImportSource react */
 import { cloudMcpModelContext } from "@/react-app/domains/connections/cloud-mcp-model-context";
@@ -413,7 +414,7 @@ function describeTaskCreateError(error: unknown) {
     lower.includes("internal_error") ||
     lower.includes("unexpected server error")
   ) {
-    return "OpenCode is unavailable for this workspace. Retry once it restarts, or restart OpenWork if the problem continues.";
+    return `OpenCode is unavailable for this workspace. Retry once it restarts, or restart ${readProductBrand().appName} if the problem continues.`;
   }
   return message;
 }
@@ -4206,7 +4207,7 @@ export function SessionRoute() {
           .catch(() => null);
       }
       if (!list) {
-        throw new Error("OpenWork server is unavailable. Start or reconnect the server before creating a workspace.");
+        throw new Error(`${readProductBrand().appName} server is unavailable. Start or reconnect the server before creating a workspace.`);
       }
       const createdId = resolveWorkspaceListSelectedId(list) || list.workspaces[list.workspaces.length - 1]?.id || "";
       let targetWorkspaceId = createdId;

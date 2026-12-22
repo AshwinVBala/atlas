@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { createPortal } from "react-dom";
 import { DashboardConnectionCard } from "./dashboard-connection-card";
@@ -494,7 +495,7 @@ function McpAppTileContent({
           if (!target) return { phase: "error", message: "This tool no longer advertises an interactive artifact." };
           const { endpoint, app } = target;
           attempt.endpoint = endpoint;
-          if (!app.launchId) throw new OpenworkServerError(422, "missing_launch_context", "This artifact has no live launch context. Update OpenWork and run the tile again.");
+          if (!app.launchId) throw new OpenworkServerError(422, "missing_launch_context", `This artifact has no live launch context. Update ${readProductBrand().appName} and run the tile again.`);
           acquiredLaunchId = app.launchId;
           ownedLaunches.current.set(app.launchId, endpoint);
           holdLease({ origin: { ...endpoint, sessionId: null, readOnly: false }, app });

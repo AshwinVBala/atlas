@@ -11,6 +11,7 @@ export type ProviderIconProps = {
   className?: string;
   size?: number;
   monogramClassName?: string;
+  remoteLogos?: boolean;
 };
 
 export function ProviderIcon(props: ProviderIconProps) {
@@ -33,7 +34,7 @@ export function ProviderIcon(props: ProviderIconProps) {
   const hasInlineMark = isAnthropic || isOpenAI || isOpenCode || isOpenWork
     || isBedrock || isAzure || isLiteLLM || isTrueFoundry;
 
-  const candidates = hasInlineMark
+  const candidates = hasInlineMark || props.remoteLogos === false
     ? []
     : providerLogoCandidates({ providerId: props.providerId, providerName: props.providerName, baseUrl: props.baseUrl });
   const [candidateIndex, setCandidateIndex] = useState(0);

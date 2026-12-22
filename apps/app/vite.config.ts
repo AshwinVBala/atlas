@@ -10,6 +10,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { devOpenworkProxy } from "./dev-openwork-proxy";
 import { devDenProxy } from "./dev-den-proxy";
 import { MCP_APP_SANDBOX_PROXY_VERSION } from "../server/src/mcp-app-sandbox";
+import { readBuilderConfigDistribution, rendererDistributionInfo } from "../desktop/electron/desktop-brand-config.mjs";
 
 const portValue = Number.parseInt(process.env.PORT ?? "", 10);
 const devPort = Number.isFinite(portValue) && portValue > 0 ? portValue : 5173;
@@ -78,6 +79,19 @@ const shortBuildSha = buildSha ? buildSha.slice(0, 7) : "";
 
 const isElectronPackagedBuild = process.env.OPENWORK_ELECTRON_BUILD === "1";
 
+function readBrandDistribution() {
+  const configPath = process.env.OPENWORK_DESKTOP_BRAND_CONFIG?.trim();
+  if (!configPath) return null;
+  const resolved = resolve(appRoot, "..", "..", configPath);
+  return rendererDistributionInfo(readBuilderConfigDistribution(resolved), resolve(resolved, ".."));
+}
+
+const brandDistribution = readBrandDistribution();
+
+function escapeHtml(value: string) {
+  return value.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
+}
+
 export default defineConfig(({ command, isPreview }) => {
   const denProxy = devDenProxy(command === "serve" && !isPreview ? process.env : {});
   const openworkProxy = devOpenworkProxy(command === "serve" && !isPreview ? process.env : {});
@@ -94,9 +108,17 @@ export default defineConfig(({ command, isPreview }) => {
       "import.meta.env.VITE_OPENWORK_APP_VERSION": JSON.stringify(buildAppVersion),
       "import.meta.env.VITE_OPENWORK_BUILD_SHA": JSON.stringify(shortBuildSha),
       "import.meta.env.VITE_OPENWORK_MCP_APP_SANDBOX_VERSION": JSON.stringify(MCP_APP_SANDBOX_PROXY_VERSION),
+      "import.meta.env.VITE_OPENWORK_DISTRIBUTION": JSON.stringify(brandDistribution ? JSON.stringify(brandDistribution) : ""),
     },
     optimizeDeps: { include: ["react/compiler-runtime"], esbuildOptions: { target: "esnext" } },
     plugins: [
+      {
+        name: "openwork-brand-document",
+        transformIndexHtml: {
+          order: "pre",
+          handler: (html) => html.replaceAll("__OPENWORK_APP_NAME__", escapeHtml(brandDistribution?.branded ? brandDistribution.appName : "OpenWork")),
+        },
+      },
       {
         name: "openwork-dev-server-id",
         configureServer(server) {

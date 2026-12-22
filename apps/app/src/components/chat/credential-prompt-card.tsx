@@ -1,5 +1,6 @@
 "use client"
 
+import { readProductBrand } from "@/app/lib/desktop";
 import { useId, useRef, useState, useSyncExternalStore } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import type { DynamicToolUIPart } from "ai"
@@ -67,7 +68,7 @@ function failureState(error: unknown, name: string): { phase: Phase; message: st
     if (error.status === 409) return { phase: "entry", message: `${name} changed. Ask the agent to check it, then try again.` }
     if (error.status === 502) return { phase: "entry", message: `Couldn't reach ${name} to check the key. Try again.` }
   }
-  return { phase: "entry", message: "OpenWork couldn't confirm the key was saved. Try again." }
+  return { phase: "entry", message: `${readProductBrand().appName} couldn't confirm the key was saved. Try again.` }
 }
 
 export function CredentialPromptCard({ part, continueToolCallId = part.toolCallId }: {
@@ -194,7 +195,7 @@ export function CredentialPromptCard({ part, continueToolCallId = part.toolCallI
     : prompt.target.type === "mcp_connection_member_key" ? `Add your ${what} for ${name}`
     : `Add the ${what} for ${name}`
   const blockedLine = blocked === "read_only" ? "This conversation is read-only."
-    : blocked === "signed_out" ? "Sign in to OpenWork Cloud to add this key here."
+    : blocked === "signed_out" ? `Sign in to ${readProductBrand().cloudName} to add this key here.`
     : blocked === "denied" ? "You can't change this key. Ask an organization admin."
     : blocked === "gone" ? "Ask the agent to set it up again."
     : null
@@ -212,7 +213,7 @@ export function CredentialPromptCard({ part, continueToolCallId = part.toolCallI
         {settled ? <span aria-label="Saved key, hidden" className="shrink-0 font-mono text-muted-foreground">••••••••</span> : null}
         {settled && !blocked ? <Button variant="ghost" size="sm" onClick={() => { setReplacing(true); setError(null) }}>{plural ? "Replace" : "Replace key"}</Button> : null}
         {blocked && blocked !== "read_only" && blocked !== "gone" && dashboardUrl ? (
-          <a className={buttonVariants({ variant: "ghost", size: "sm" })} href={dashboardUrl} target="_blank" rel="noopener noreferrer">Open in OpenWork Cloud</a>
+          <a className={buttonVariants({ variant: "ghost", size: "sm" })} href={dashboardUrl} target="_blank" rel="noopener noreferrer">Open in {readProductBrand().cloudName}</a>
         ) : null}
       </div>
       {blockedLine && !settled ? <p className="px-3 pb-2 text-muted-foreground">{blockedLine}</p> : null}

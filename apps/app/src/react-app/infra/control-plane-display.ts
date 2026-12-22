@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from "react";
 import { HOSTED_DEFAULT_DEN_BASE_URL, isHostedDenHost, readDenBootstrapConfig, readDenSettings, resolveDenBaseUrls } from "@/app/lib/den";
 import { denSettingsChangedEvent } from "@/app/lib/den-session-events";
-import { readDesktopDistributionInfo } from "@/app/lib/desktop";
+import { readDesktopDistributionInfo, readProductBrand } from "@/app/lib/desktop";
+import { openworkServicesOffered } from "@/app/lib/enterprise-activation";
 
 
 export function formatControlPlaneHost(value: string) {
@@ -22,9 +23,11 @@ export function resolveControlPlaneDisplay({ baseUrl, brandAppName, distribution
   const isHosted = isHostedDenHost(new URL(origin).hostname);
   const host = formatControlPlaneHost(origin);
   const brand = brandAppName?.trim();
+  const product = readProductBrand();
   const enterprise = distributionFlavor === "enterprise";
   const serviceName = isHosted ? "OpenWork Cloud"
     : brand && brand !== "OpenWork" ? brand
+    : product.branded ? product.controlPlaneName
     : enterprise ? "OpenWork Enterprise" : host;
   const deploymentLabel = isHosted ? "Hosted" : enterprise ? "Enterprise" : "Self-hosted";
   return { origin, host, isHosted, serviceName, deploymentLabel };
@@ -47,4 +50,8 @@ export function useControlPlaneDisplay({ baseUrl, brandAppName }: { baseUrl?: st
     brandAppName: brandAppName ?? (flavor === "enterprise" ? null : readDenBootstrapConfig().brandAppName),
     distributionFlavor: flavor,
   });
+}
+
+export function useOpenworkServicesOffered() {
+  return openworkServicesOffered(useSyncExternalStore(subscribe, readBaseUrl, readBaseUrl));
 }

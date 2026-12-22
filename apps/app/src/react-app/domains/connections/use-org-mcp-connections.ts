@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { featureAnalytics } from "@/app/lib/analytics";
 
@@ -25,7 +26,7 @@ export type OrgMcpConnectFailure =
 export function orgMcpConnectFailureMessage(failure: OrgMcpConnectFailure): string {
   switch (failure) {
     case "missing_context":
-      return "Sign in to OpenWork Cloud and select an organization before connecting.";
+      return `Sign in to ${readProductBrand().cloudName} and select an organization before connecting.`;
     case "missing_authorization_url":
       return "The connection did not return a sign-in URL. Check its OAuth configuration and try again.";
     case "timeout":

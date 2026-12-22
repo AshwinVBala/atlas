@@ -10,6 +10,8 @@ import {
 import { useMessageList } from "@/components/chat/message-list-provider"
 import { cn } from "@/lib/utils"
 import { useOrgRestrictions } from "@/react-app/domains/cloud/desktop-config-provider"
+import { readDenSettings } from "@/app/lib/den"
+import { openworkServicesOffered } from "@/app/lib/enterprise-activation"
 import { BoltIcon, CubeIcon, DocumentChartBarIcon, GlobeAltIcon, SparklesIcon } from "@heroicons/react/24/solid"
 
 const CSV_PROMPT =
@@ -42,12 +44,13 @@ export function TaskSuggestions({ className }: TaskSuggestionsProps) {
   const orgRestrictions = useOrgRestrictions()
   const organizationPrompts = orgRestrictions.onboardingPrompts
   const organizationPromptDescriptions = orgRestrictions.onboardingPromptDescriptions
+  const organizationProvidesModels = !openworkServicesOffered(readDenSettings().baseUrl)
 
   if (!displaySuggestions) {
     return null
   }
 
-  const noProviders = providerConnectedCount === 0
+  const noProviders = providerConnectedCount === 0 && !organizationProvidesModels
   const hasOrganizationPrompts = organizationPrompts !== undefined
 
   return (

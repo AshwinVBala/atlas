@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import type { CloudChatTurn } from "@openwork/types/den/remote-sessions"
 import { useQueryClient } from "@tanstack/react-query"
 
@@ -28,7 +29,7 @@ type RunIntent = {
 
 const RETRY_WINDOW_MS = 30 * 60 * 1000
 const REGISTERED_RETRY_WINDOW_MS = 10 * 60 * 1000
-const accountChanged = () => new Error("Your OpenWork account changed. Return to the original account to retry.")
+const accountChanged = () => new Error(`Your ${readProductBrand().appName} account changed. Return to the original account to retry.`)
 const compactId = () => crypto.randomUUID().replaceAll("-", "")
 
 async function digest(value: string) {

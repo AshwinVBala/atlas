@@ -8,6 +8,7 @@ import { ActionContextMenu } from "@/components/ui/action-context-menu";
 import { ProviderIcon } from "@/react-app/design-system/provider-icon";
 import { AutoPickerRecovery, useObservedAutoAccessSnapshot } from "@/react-app/domains/cloud/auto-access-ui";
 import { freeAutoSwitchedOff } from "@/app/lib/inference-access";
+import { useOpenworkServicesOffered } from "@/react-app/infra/control-plane-display";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { MenuAction } from "@/components/ui/action-menu-model";
 import { Command, CommandCollection, CommandGroup, CommandGroupLabel, CommandHeader, CommandInput, CommandItem, CommandList, CommandPanel } from "@/components/ui/command";
@@ -165,6 +166,7 @@ function ModelPickerRows({ options, current, query, onQueryChange, onSelect, foc
   const failed = catalogState?.state === "error" || retryFailed;
   const emptyMessage = !loading && !hasOptions && !failed ? catalogState?.emptyMessage : undefined;
   const empty = !loading && !hasOptions && !query.trim() && !failed && !emptyMessage;
+  const openworkServicesOffered = useOpenworkServicesOffered();
   const retained = retainedSelection && modelRefKey(retainedSelection.model) === modelRefKey(current)
     && !options.some((option) => modelRefKey(option) === modelRefKey(current) && !option.disabled) ? retainedSelection : undefined;
   const retainedCopy = retained ? retainedModelCopy(retained.reason) : null;
@@ -221,7 +223,7 @@ function ModelPickerRows({ options, current, query, onQueryChange, onSelect, foc
           <Button size="sm" variant="outline" className="mt-2" onClick={providerRecovery ? () => onQueryChange(providerRecovery.query) : clearSearch}>{providerRecovery ? `Show all ${providerRecovery.label} models` : "Clear search"}</Button>
         </div> : null}
         {empty ? <div role="status" className="flex flex-col items-center gap-1 px-4 py-7 text-center text-sm" data-testid="model-catalog-empty">
-          <p>No models yet</p><p className="text-muted-foreground">{onConnectProvider ? <>Connect a provider, or turn OpenWork Free back on in {onOpenProviderSettings ? <button type="button" className="text-foreground underline-offset-2 hover:underline focus-visible:underline focus-visible:outline-none" onClick={onOpenProviderSettings}>AI providers</button> : "AI providers"}.</> : "Your organization manages model access. Ask your workspace owner or admin."}</p>
+          <p>No models yet</p><p className="text-muted-foreground">{onConnectProvider ? <>Connect a provider{openworkServicesOffered ? ", or turn OpenWork Free back on" : ""} in {onOpenProviderSettings ? <button type="button" className="text-foreground underline-offset-2 hover:underline focus-visible:underline focus-visible:outline-none" onClick={onOpenProviderSettings}>AI providers</button> : "AI providers"}.</> : "Your organization manages model access. Ask your workspace owner or admin."}</p>
         </div> : null}
         <CommandList>
           {(group: ModelGroup) => <CommandGroup key={group.value} items={group.items}>

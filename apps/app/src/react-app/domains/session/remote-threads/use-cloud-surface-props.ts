@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { useCallback, useMemo, useRef, useState } from "react"
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { SessionStatus } from "@opencode-ai/sdk/v2/client"
@@ -131,7 +132,7 @@ export function useCloudSurfaceProps({ entry, scope, navigation, workspaceId, se
   const workspaceFiles: CloudWorkspaceFiles | null = navigation.cloudFiles?.client && navigation.cloudFiles.workspaceId ? navigation.cloudFiles : null
   const isCurrent = () => mounted.current && isDenSessionSnapshotCurrent(account) && cloudSessionDraftScope(getVerifiedDenIdentity()) === scope
   const assertCurrent = () => {
-    if (!isCurrent()) throw new Error("Your OpenWork account changed. Return to the original account to retry.")
+    if (!isCurrent()) throw new Error(`Your ${readProductBrand().appName} account changed. Return to the original account to retry.`)
   }
   const unavailable = entry.stale || entry.status?.error?.code === "session_access_denied" || entry.status?.error?.code === "unknown_session"
   const cloudSendBlockedReason = unavailable ? "Can’t reach this chat. Reconnect before sending."
@@ -244,7 +245,7 @@ export function useCloudSurfaceProps({ entry, scope, navigation, workspaceId, se
     draftStorage: { workspaceId: "remote", sessionId: remoteSessionRouteId(entry.start.key) },
     isControlTarget: true,
     developerMode,
-    modelLabel: settings.modelOptions.find(option => option.modelID === settings.selectedModel.modelID)?.title ?? "OpenWork",
+    modelLabel: settings.modelOptions.find(option => option.modelID === settings.selectedModel.modelID)?.title ?? readProductBrand().appName,
     onModelClick: () => settings.onModelPickerOpenChange(true),
     providerConnectedCount: settings.modelOptions.length,
     cloudSendBlockedReason,

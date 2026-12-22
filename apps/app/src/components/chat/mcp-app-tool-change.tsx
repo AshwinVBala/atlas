@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { useState } from "react"
 import { mcpAppToolNameSchema } from "@openwork/types/mcp-app"
 import { Button } from "@/components/ui/button"
@@ -24,7 +25,7 @@ export function changedMcpAppTool(result: unknown, calledTool: string): string |
 }
 
 export function mcpAppToolRepairPrompt({ appId, title, tool }: { appId: string; title: string; tool: string }): string {
-  return `Fix the existing artifact “${title}” (artifact ID: ${appId}). Its tool “${tool}” changed at its provider since the artifact was published, so OpenWork blocks its calls to it. Follow the build-an-app skill: read the artifact with read_app using this artifact ID, find what the tool takes and returns now, then save the fix with update_app under this same artifact ID, changing its code where the tool changed. Do not create a copy. Tell me what you changed.`
+  return `Fix the existing artifact “${title}” (artifact ID: ${appId}). Its tool “${tool}” changed at its provider since the artifact was published, so ${readProductBrand().appName} blocks its calls to it. Follow the build-an-app skill: read the artifact with read_app using this artifact ID, find what the tool takes and returns now, then save the fix with update_app under this same artifact ID, changing its code where the tool changed. Do not create a copy. Tell me what you changed.`
 }
 
 export function McpAppChangedToolPrompt({ tool, onFix, className }: {

@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import { useEffect, useState } from "react";
 import { ArrowUpRight, ChevronDown, ChevronRight } from "lucide-react";
 
@@ -195,7 +196,7 @@ export function AgentAccessCard(props: {
       if (result.status === "skipped") {
         setError(
           result.skippedReason === "unsupported"
-            ? "This OpenWork server does not support engine refresh yet. Update OpenWork, then retry."
+            ? `This ${readProductBrand().appName} server does not support engine refresh yet. Update ${readProductBrand().appName}, then retry.`
             : "Select a workspace before refreshing the engine connection.",
         );
       }
@@ -371,7 +372,7 @@ export function AgentAccessCard(props: {
         <div className="space-y-1">
           <div className="text-base font-semibold text-dls-text">Agent access to connected services</div>
           <div className="max-w-[62ch] text-sm text-dls-secondary">
-            Lets agents use the exact OpenWork Cloud tools for this active workspace and organization.
+            Lets agents use the exact {readProductBrand().cloudName} tools for this active workspace and organization.
           </div>
         </div>
         <SettingsStatusBadge label={summary.statusLabel} tone={summary.tone} />

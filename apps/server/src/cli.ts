@@ -27,7 +27,7 @@ import { runtimeStorageDir } from "./runtime-db.js";
 import { keepOpenworkRuntimeConfigFileFresh, writeOpenworkRuntimeConfigFile } from "./openwork-runtime-config.js";
 import { migrateOpenworkCloudMcpRuntimeConfig } from "./cloud-mcp-health.js";
 import { migrateWorkspaceRuntimeConfigToEngineGlobal } from "./runtime-opencode-config-store.js";
-import { resolveOpencodeModelsUrl } from "./opencode-models-url.js";
+import { resolveOpencodeModelsEnv } from "./opencode-models-url.js";
 import { startWorkerActivityHeartbeat } from "./worker-activity-heartbeat.js";
 import {
   checkForUpdate,
@@ -146,14 +146,14 @@ if (manageEngine) {
     fallbackDir: join(runtimeStorageDir(config), "managed-opencode-workdir"),
   });
   await mkdir(managedOpencodeCwd, { recursive: true });
-  const opencodeModelsUrl = await resolveOpencodeModelsUrl();
+  const opencodeModelsEnv = await resolveOpencodeModelsEnv();
   const engineEnv: Record<string, string | undefined> = {
     ...(process.env.OPENWORK_DEV_MODE ? { OPENWORK_DEV_MODE: process.env.OPENWORK_DEV_MODE } : {}),
     ...(process.env.OPENWORK_UI_CONTROL_DISCOVERY ? { OPENWORK_UI_CONTROL_DISCOVERY: process.env.OPENWORK_UI_CONTROL_DISCOVERY } : {}),
     OPENWORK_SERVER_URL: serverUrl,
     OPENWORK_SERVER_TOKEN: config.token,
     OPENCODE_CONFIG: runtimeConfigPath,
-    OPENCODE_MODELS_URL: opencodeModelsUrl,
+    ...opencodeModelsEnv,
   };
   const engineStateDir = join(runtimeStorageDir(config), "opencode-v1", "state");
   const engineSpawnTemplate: EngineSpawnTemplate = {

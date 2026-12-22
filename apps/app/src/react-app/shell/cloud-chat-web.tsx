@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { useCallback, useId, useMemo, useRef, useState, type ReactNode } from "react"
 import { ComputerHeaderProvider, SessionHeaderComputerSlot } from "../domains/session/surface/composer/session-computer-header"
 import { useMutation, useQuery } from "@tanstack/react-query"
@@ -78,9 +79,9 @@ function CloudChatSignIn() {
   const signIn = useMutation({
     mutationFn: async () => {
       const input = parseManualAuthInput(code)
-      if (!input) throw new Error("Enter the sign-in code from your OpenWork server.")
+      if (!input) throw new Error(`Enter the sign-in code from your ${readProductBrand().appName} server.`)
       if (input.baseUrl && denOriginComparisonKey(input.baseUrl) !== denOriginComparisonKey(settings.baseUrl)) {
-        throw new Error("This sign-in code belongs to a different OpenWork server.")
+        throw new Error(`This sign-in code belongs to a different ${readProductBrand().appName} server.`)
       }
       const result = await exchangeHandoffAndSignIn(input.grant, {
         baseUrl: settings.baseUrl,
@@ -101,7 +102,7 @@ function CloudChatSignIn() {
           markDesktopSignInInitiated()
         }}
       >
-        Sign in to OpenWork
+        Sign in to {readProductBrand().appName}
       </Button>
       <details className="w-full text-sm">
         <summary className="cursor-pointer text-muted-foreground">Use a sign-in code</summary>
@@ -135,7 +136,7 @@ function ChooseCloudChatOrganization({ client, signOut }: { client: DenClient; s
         <p role="alert" className="text-sm text-muted-foreground">Couldn’t load your organizations.</p>
         <Button onClick={() => void organizations.refetch()}>Retry</Button>
       </> : null}
-      {organizations.data?.orgs.length === 0 ? <p className="text-sm text-muted-foreground">Ask an admin to invite you to an OpenWork organization.</p> : null}
+      {organizations.data?.orgs.length === 0 ? <p className="text-sm text-muted-foreground">Ask an admin to invite you to an {readProductBrand().appName} organization.</p> : null}
       {organizations.data?.orgs.map((org) => (
         <Button key={org.id} variant="outline" onClick={() => select.mutate(org)} disabled={select.isPending}>{org.name || org.slug}</Button>
       ))}
@@ -158,7 +159,7 @@ export function CloudChatWeb() {
   if (auth.status === "checking") return <CloudChatNotice><ChatLoading /></CloudChatNotice>
   if (auth.status === "unavailable") return (
     <CloudChatNotice>
-      <h1 className="text-lg font-semibold">Couldn’t verify your OpenWork sign-in</h1>
+      <h1 className="text-lg font-semibold">Couldn’t verify your {readProductBrand().appName} sign-in</h1>
       <Button onClick={() => void auth.refresh()}>Retry</Button>
     </CloudChatNotice>
   )

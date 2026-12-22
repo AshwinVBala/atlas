@@ -4,6 +4,8 @@ const UNBRANDED = Object.freeze({
   /** @type {string | null} */ sharedProtocolScheme: null,
   /** @type {string | null} */ cliCommand: null,
   /** @type {"managed" | null} */ updates: null,
+  /** @type {string | null} */ controlPlaneName: null,
+  /** @type {string | null} */ logo: null,
 });
 
 export const PUBLIC_DESKTOP_DISTRIBUTION = Object.freeze({
@@ -39,6 +41,7 @@ export const ENTERPRISE_DESKTOP_DISTRIBUTION = Object.freeze({
 const BRAND_APP_ID = /^[a-z0-9][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*){2,}$/;
 const BRAND_SCHEME = /^[a-z][a-z0-9+.-]{1,31}$/;
 const BRAND_COMMAND = /^[a-z][a-z0-9-]{0,31}$/;
+const BRAND_LOGO = /^(?!.*\.\.)[a-z0-9][a-z0-9_./-]{0,127}\.(png|svg)$/i;
 // Den's sign-in hands off to `openwork://den-auth`, so a branded build keeps answering on the shared scheme.
 const SHARED_PROTOCOL_SCHEME = "openwork";
 
@@ -58,16 +61,28 @@ export function desktopBrand(value) {
   const cliCommand = typeof value.cliCommand === "string" && BRAND_COMMAND.test(value.cliCommand.trim())
     ? value.cliCommand.trim()
     : null;
+  // Optional: what the organization's own server is called in the app, in place of Den and OpenWork Cloud.
+  const controlPlaneName = typeof value.controlPlaneName === "string" && value.controlPlaneName.trim().length <= 64
+    ? value.controlPlaneName.trim() || null
+    : null;
+  // Optional: the sidebar logo, a PNG or SVG path inside the app package.
+  const logo = typeof value.logo === "string" && BRAND_LOGO.test(value.logo.trim()) ? value.logo.trim() : null;
   return Object.freeze({
     branded: true,
     appName,
     appIdentifier,
     protocolScheme,
     cliCommand,
+    controlPlaneName,
+    logo,
     sharedProtocolScheme: SHARED_PROTOCOL_SCHEME,
     // A branded build is distributed by its organization's IT, never from OpenWork's release feed.
     updates: "managed",
   });
+}
+
+export function browserNewTabUrl(distribution) {
+  return distribution.branded ? "about:blank" : undefined;
 }
 
 /** Rewrites a link on a brand's own scheme to the shared scheme every parser in the app understands. */

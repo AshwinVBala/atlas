@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import {
   Select,
   SelectContent,
@@ -63,7 +64,7 @@ function desktopNotificationPreferenceLabel(value: DesktopNotificationPreference
 
 export function PreferencesView(props: PreferencesViewProps) {
   const linkDestinationItems = [
-    { value: "openwork", label: "OpenWork" },
+    { value: "openwork", label: readProductBrand().appName },
     { value: "external", label: t("settings.links.external") },
   ];
   const followUpItems = [

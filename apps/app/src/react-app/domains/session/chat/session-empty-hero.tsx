@@ -38,6 +38,7 @@ import { consumePendingChatSeed, pendingChatSeedEvent } from "./pending-chat-see
 import { hideEmptyHeroIntroduction } from "./empty-hero-introduction";
 import { hasOrganizationStarterPrompts } from "./connected-app-starters";
 import { onboardingConnectorLogo } from "@/react-app/design-system/connector-logos";
+import { useOpenworkServicesOffered } from "@/react-app/infra/control-plane-display";
 
 type HeroSuggestion = {
   title: string;
@@ -167,6 +168,7 @@ export function SessionEmptyHero(props: SessionEmptyHeroProps) {
   const orgRestrictions = useOrgRestrictions();
   const checkDesktopRestriction = useCheckDesktopRestriction();
   const canAddProviders = !checkDesktopRestriction({ restriction: "allowCustomProviders" });
+  const organizationProvidesModels = !useOpenworkServicesOffered();
   const platform = usePlatform();
   const denAuth = useDenAuth();
   const signIn = useCloudSignIn();
@@ -308,7 +310,7 @@ export function SessionEmptyHero(props: SessionEmptyHeroProps) {
         </div>
       ) : null}
 
-      {!showModelsHint && canAddProviders && props.providerCount === 0 && props.onOpenProviderAuth ? (
+      {!showModelsHint && canAddProviders && !organizationProvidesModels && props.providerCount === 0 && props.onOpenProviderAuth ? (
         <button
           type="button"
           className="flex w-full items-start gap-3 rounded-xl border border-blue-7/50 bg-blue-2/40 p-3.5 text-left transition-colors hover:bg-blue-3/50"

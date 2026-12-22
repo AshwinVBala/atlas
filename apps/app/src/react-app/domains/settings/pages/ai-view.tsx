@@ -5,6 +5,7 @@ import { DisconnectProviderDialog, PersonalProviders } from "./audience-rows";
 import { Button } from "@/components/ui/button";
 import type { DesktopFreePreferences } from "@/app/lib/openwork-server";
 import { t } from "@/i18n";
+import { readProductBrand } from "@/app/lib/desktop";
 import { gatewayConnectProviderKey, type GatewayConnectProvider, isCloudManagedProviderKey, type LiveGatewayProvider } from "../../connections/provider-auth/cloud-provider-config";
 import { isKeylessZenProvider } from "../../connections/provider-auth/provider-policy";
 import type { ProviderLoadState } from "../../connections/provider-auth/store";
@@ -123,7 +124,7 @@ export function GatewayReadyRow({ provider }: { provider: LiveGatewayProvider })
       tile={<ProviderTile providerId={provider.providerId} name={provider.name} />}
       name={provider.name}
       status={<ProviderStatus tone="ready">Ready to use</ProviderStatus>}
-      meta={<ProviderMeta id={provider.id} parts={["OpenWork Gateway", modelCount === 1 ? "1 model" : `${modelCount} models`]} />}
+      meta={<ProviderMeta id={provider.id} parts={[readProductBrand().gatewayName, modelCount === 1 ? "1 model" : `${modelCount} models`]} />}
     />
   );
 }
@@ -133,8 +134,8 @@ export function aiProvidersDescription(input: { signedIn: boolean; organizationN
     ? "Models your agents can use in this workspace. Your keys stay on this device unless you share them."
     : "Models your agents can use in this workspace. Keys you add here stay on this device.";
   return input.signedIn
-    ? `${base} Providers from ${input.organizationName || "your organization"} are included automatically and run through the OpenWork Gateway.`
-    : `${base} Sign in to OpenWork to also get the providers your organization already pays for.`;
+    ? `${base} Providers from ${input.organizationName || "your organization"} are included automatically and run through the ${readProductBrand().gatewayName}.`
+    : `${base} Sign in to ${readProductBrand().appName} to also get the providers your organization already pays for.`;
 }
 
 export function AiSettingsView(props: AiSettingsViewProps) {
@@ -264,10 +265,10 @@ export function AiSettingsView(props: AiSettingsViewProps) {
     {props.cloudProvidersView ?? (organization.length || props.gatewayConnectProviders?.length ? <section className="flex flex-col gap-3">
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-base font-medium text-dls-text">From {props.organizationName || "your organization"}</h2>
-        {props.onOpenDen ? <Button variant="ghost" onClick={props.onOpenDen}>Open in Den</Button> : null}
+        {props.onOpenDen ? <Button variant="ghost" onClick={props.onOpenDen}>{t("extensions.open_in_den")}</Button> : null}
       </div>
       <ProviderList>
-        {organization.map((provider) => <ProviderRow key={provider.id} scope="organization" tile={<ProviderTile providerId={provider.id} name={provider.name} />} name={provider.name} status={<CredentialHealthStatus health={providerHealth(provider.id)} />} meta={<ProviderMeta id={cleanProviderSlug(provider.id)} parts={["Managed in Den"]} />} actions={providerHealth(provider.id) === "rejected" ? <span className="text-xs text-muted-foreground">Contact your admin</span> : null} />)}
+        {organization.map((provider) => <ProviderRow key={provider.id} scope="organization" tile={<ProviderTile providerId={provider.id} name={provider.name} />} name={provider.name} status={<CredentialHealthStatus health={providerHealth(provider.id)} />} meta={<ProviderMeta id={cleanProviderSlug(provider.id)} parts={[`Managed in ${readProductBrand().controlPlaneName}`]} />} actions={providerHealth(provider.id) === "rejected" ? <span className="text-xs text-muted-foreground">Contact your admin</span> : null} />)}
         {props.gatewayConnectProviders?.map((provider) => <GatewayConnectRow key={gatewayConnectProviderKey(provider)} provider={provider} busy={props.connectingGatewayProviderId === gatewayConnectProviderKey(provider)} onConnect={props.onConnectGatewayProvider} onCancel={props.onCancelGatewayConnect} />)}
       </ProviderList>
     </section> : null)}

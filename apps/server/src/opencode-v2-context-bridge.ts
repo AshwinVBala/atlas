@@ -625,6 +625,7 @@ export async function createV2ContextBridge(
     await browser.close(); await server.stop(); await plugin.dispose(); throw error;
   }) : undefined;
   return { url: `http://127.0.0.1:${server.port}/read`, token, browser: { url: browser.url, token: browser.token },
+    ...(sandboxConfig?.productName ? { productName: sandboxConfig.productName } : {}),
     ...(sandbox ? { sandbox: { url: sandbox.url, token: sandbox.token } } : {}),
     close: async () => { questions.abort(); eventWatches?.close(); await Promise.all(openQuestions.values()); await sandbox?.close(); await browser.close(); await server.stop(); await plugin.dispose(); } };
 }

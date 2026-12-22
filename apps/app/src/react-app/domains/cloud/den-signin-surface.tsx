@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import { useControlPlaneDisplay } from "@/react-app/infra/control-plane-display";
 import type { Ref } from "react";
 import {
@@ -62,7 +63,7 @@ const errorBannerClass =
 export function DenSignInSurface(props: DenSignInSurfaceProps) {
   const display = useControlPlaneDisplay({ brandAppName: props.appName });
   const variant: DenSignInSurfaceVariant = props.variant ?? "panel";
-  const appName = props.appName?.trim() || "OpenWork";
+  const appName = props.appName?.trim() || readProductBrand().appName;
 
   const panelContent = (
     <div className={`${settingsPanelClass} space-y-4`}>

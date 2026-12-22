@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import type { ToolApproval } from "@openwork/types/den/tool-permissions";
 
 import { t } from "@/i18n";
@@ -77,7 +78,7 @@ export function approvalWords(approval: ToolApproval): { title: string; line?: s
   const automation = approval.context.kind === "automation";
   return {
     title: t("tool_approvals.title", {
-      who: automation ? automationApprovalName(approval.context) : "OpenWork",
+      who: automation ? automationApprovalName(approval.context) : readProductBrand().appName,
       tool: approval.toolTitle || t("tool_approvals.tool_fallback"),
       connection: approval.connectionName || t("tool_approvals.connection_fallback"),
     }),

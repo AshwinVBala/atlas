@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { useId, useRef, useState } from "react"
 import { ChevronRight, EyeOff, KeyRound, Lock, Monitor, SquareTerminal } from "lucide-react"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -222,8 +223,8 @@ function SecretRequest({ sessionId, request, site, secret }: { sessionId: string
             </div>
             <div className="mt-0.5 text-[12px] leading-5 text-dls-secondary" data-testid="session-computer-credential-field">{browserSecretKindLabel(secret.kind)}, into {SECRET_FIELDS.get(secret.field) ?? "a field on this page"}.</div>
             <div className="mt-0.5 text-[12px] leading-5 text-dls-secondary">{where
-              ? "OpenWork fills it without showing it to the agent, and sends it only to the sites you allowed for it. Check the address is the site you meant."
-              : "OpenWork can't tell which site this is for, so it won't be filled."}</div>
+              ? `${readProductBrand().appName} fills it without showing it to the agent, and sends it only to the sites you allowed for it. Check the address is the site you meant.`
+              : `${readProductBrand().appName} can't tell which site this is for, so it won't be filled.`}</div>
             {hidden ? <div className="mt-2 text-[12px] font-medium leading-5 text-amber-11" data-testid="session-computer-credential-hidden">This request has {hidden === 1 ? "1 hidden character" : `${hidden} hidden characters`}, shown as &lt;U+…&gt;. Don't fill it unless you expected that.</div> : null}
             {error ? <div role="alert" className="mt-1 text-[12px] leading-5 text-red-11">{error}</div> : null}
           </div>
@@ -422,14 +423,14 @@ function ValuesRequest({ sessionId, request, site, use, fills }: { sessionId: st
   }
   const sent = use?.kind === "request"
   const explained = use ? (sent
-      ? `OpenWork gets each value${running > 0 ? `, running ${running === 1 ? "the command" : "the commands"} on ${request.computer} as you,` : ""} and sends this one request with them. The agent sees the answer with every value hidden. Check the address is the site you meant.`
-      : `OpenWork gets each value${running > 0 ? `, running ${running === 1 ? "the command that prints it" : "the commands that print them"},` : ""} and runs this command on ${request.computer} as you with them. The agent chose it and sees what it prints with every value hidden. Approve only what you recognize.`)
-    : !where ? "OpenWork can't tell which site this is for, so nothing will be filled."
-    : running > 0 && keyed && !pastingField ? `OpenWork runs ${one ? "it" : "each one"} on ${request.computer} as you, with the key ${pasting ? "you paste here" : "you kept for this chat"}, and types the result into the field. The agent chose the command. Approve only what you recognize.`
-    : !pasting && running > 0 ? `OpenWork runs ${one ? "it" : "each one"} on ${request.computer} as you and types the result into the field. The agent chose the command. Approve only what you recognize.`
-    : running > 0 ? `OpenWork runs each command on ${request.computer} as you and types what it prints, and types what you paste here. Approve only what you recognize.`
-    : pasting ? `Paste ${one ? "it" : "each one"} here. OpenWork types ${one ? "it" : "them"} into the page. Check the address is the site you meant.`
-    : `OpenWork types what you kept for this chat into the page. Check the address is the site you meant.`
+      ? `${readProductBrand().appName} gets each value${running > 0 ? `, running ${running === 1 ? "the command" : "the commands"} on ${request.computer} as you,` : ""} and sends this one request with them. The agent sees the answer with every value hidden. Check the address is the site you meant.`
+      : `${readProductBrand().appName} gets each value${running > 0 ? `, running ${running === 1 ? "the command that prints it" : "the commands that print them"},` : ""} and runs this command on ${request.computer} as you with them. The agent chose it and sees what it prints with every value hidden. Approve only what you recognize.`)
+    : !where ? `${readProductBrand().appName} can't tell which site this is for, so nothing will be filled.`
+    : running > 0 && keyed && !pastingField ? `${readProductBrand().appName} runs ${one ? "it" : "each one"} on ${request.computer} as you, with the key ${pasting ? "you paste here" : "you kept for this chat"}, and types the result into the field. The agent chose the command. Approve only what you recognize.`
+    : !pasting && running > 0 ? `${readProductBrand().appName} runs ${one ? "it" : "each one"} on ${request.computer} as you and types the result into the field. The agent chose the command. Approve only what you recognize.`
+    : running > 0 ? `${readProductBrand().appName} runs each command on ${request.computer} as you and types what it prints, and types what you paste here. Approve only what you recognize.`
+    : pasting ? `Paste ${one ? "it" : "each one"} here. ${readProductBrand().appName} types ${one ? "it" : "them"} into the page. Check the address is the site you meant.`
+    : `${readProductBrand().appName} types what you kept for this chat into the page. Check the address is the site you meant.`
   const keptUse = use !== undefined && fills.some((fill) => fill.unlock === undefined && fill.ask !== undefined && fill.kept === true)
   const always = where !== null && request.standing !== false && !pasting
   const everywhere = always && request.credential?.everywhere === true
@@ -480,7 +481,7 @@ function ValuesRequest({ sessionId, request, site, use, fills }: { sessionId: st
                       : <div className="text-[12px] leading-5 text-dls-secondary" data-testid="session-computer-credential-field">{use ? row.field : <>Into {row.field}</>}{keptHere && !typed[index] ? ", from what you kept for this chat" : ""}{fill.needs !== undefined && !typed[index] ? <>, with <span className="font-mono">{fill.needs}</span> set</> : null}</div>}
                     {pasteControl(fill, index)}
                     {!asked && !key && fill.remembered === true && !typed[index] ? (
-                      <div className="text-[12px] leading-5 text-dls-secondary" data-testid="session-computer-credential-remembered">You asked OpenWork to remember this command. You are still asked before each use.</div>
+                      <div className="text-[12px] leading-5 text-dls-secondary" data-testid="session-computer-credential-remembered">You asked {readProductBrand().appName} to remember this command. You are still asked before each use.</div>
                     ) : null}
                     {where && canRemember && !asked && !key && fill.remembered !== true && !typed[index] ? (
                       <label className="flex items-center gap-2 text-[12px] leading-5 text-dls-secondary">

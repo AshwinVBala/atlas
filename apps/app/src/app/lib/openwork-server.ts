@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { z } from "zod";
 import { claudeCodeSignInSchema, parseClaudeAgentIntegrationList } from "./claude-agent";
 import type { McpStatusMap } from "../types";
@@ -1740,7 +1741,7 @@ export function createOpenworkServerClient(options: { baseUrl: string; token?: s
         hostToken, method: "POST", body: { orgId, ...(token ? { token } : {}) }, timeoutMs: timeouts.cloudMcpReconcile,
       });
       const shared = z.object({ inferenceProviderId: z.string().min(1), name: z.string() }).safeParse(payload);
-      if (!shared.success) throw new OpenworkServerError(502, "share_unconfirmed", "OpenWork did not confirm the share. Check AI Providers before trying again.");
+      if (!shared.success) throw new OpenworkServerError(502, "share_unconfirmed", `${readProductBrand().appName} did not confirm the share. Check AI Providers before trying again.`);
       return shared.data;
     },
     refreshGatewayProviderCatalog: async (signal?: AbortSignal): Promise<void> => {

@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { ConnectionCard } from "@/components/chat/connection-card";
 import type { ConnectorToolIdentity } from "@/react-app/kernel/connector-tool-identity";
 import type { ChatToolReconnectCallbacks } from "@/components/tools/use-chat-tool-reconnect";
@@ -18,7 +19,7 @@ export function DashboardConnectionCard({ toolName, toolCallId, output, onConnec
       const settings = readDenSettings();
       const token = settings.authToken?.trim() ?? "";
       const organizationId = settings.activeOrgId?.trim() ?? "";
-      if (!token || !organizationId) throw new Error("Sign in to OpenWork to connect your account.");
+      if (!token || !organizationId) throw new Error(`Sign in to ${readProductBrand().appName} to connect your account.`);
       const scope = { baseUrl: settings.baseUrl, token, organizationId };
       const isCurrent = () => {
         const current = readDenSettings();
@@ -26,7 +27,7 @@ export function DashboardConnectionCard({ toolName, toolCallId, output, onConnec
           baseUrl: current.baseUrl, token: current.authToken?.trim() ?? "", organizationId: current.activeOrgId?.trim() ?? "",
         }) && current.apiBaseUrl === settings.apiBaseUrl;
       };
-      const assertCurrent = () => { if (!isCurrent()) throw new Error("Your OpenWork account changed. Try connecting again."); };
+      const assertCurrent = () => { if (!isCurrent()) throw new Error(`Your ${readProductBrand().appName} account changed. Try connecting again.`); };
       const client = createDenClient({ baseUrl: settings.baseUrl, apiBaseUrl: settings.apiBaseUrl, token });
       const connections = await client.listMcpConnections(organizationId, "usable");
       assertCurrent();

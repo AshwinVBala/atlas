@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { isManagedGatewayTransport } from "./inference-error-transport";
 import { GATEWAY_QUOTA_ADAPTER, PROVIDER_BUDGET_ERROR_CODE } from "@openwork/types/den/inference";
 import { gatewayModelCredentialSetId } from "@/app/lib/gateway-usable-model";
@@ -320,7 +321,7 @@ function errorTitle(kind: OpencodeSessionErrorKind, fallback: string) {
   if (kind === "session-group-assignment") return "Couldn’t assign this conversation to its group";
   if (kind === "config-invalid") return "OpenCode can’t use a config file";
   if (kind === "disk-full") return "Storage error reported";
-  if (kind === "database-error") return "OpenWork couldn’t access its saved data";
+  if (kind === "database-error") return `${readProductBrand().appName} couldn’t access its saved data`;
   if (kind === "aborted") return "Task interrupted";
   if (kind === "provider-timeout") return "Provider did not respond in time";
   if (kind === "provider-incomplete") return "The model response was interrupted";
@@ -355,7 +356,7 @@ function errorDescription(kind: OpencodeSessionErrorKind, gatewayAuth: GatewayAu
     return "A storage limit was reported by the task runtime or a connected service. This does not necessarily mean your computer is full. Check the affected service or workspace before freeing local disk space.";
   }
   if (kind === "database-error") {
-    return "Try again. If this keeps happening, check the available disk space on the device running this task and restart OpenWork. For a cloud workspace, contact its administrator.";
+    return `Try again. If this keeps happening, check the available disk space on the device running this task and restart ${readProductBrand().appName}. For a cloud workspace, contact its administrator.`;
   }
   if (kind === "aborted") {
     return "OpenCode stopped before the task finished. Output and files already produced are kept.";

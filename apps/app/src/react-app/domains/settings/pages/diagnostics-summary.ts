@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { t } from "@/i18n";
 import type { OpenworkCloudMcpHealth } from "@/app/lib/openwork-server";
 import { cloudMcpDisplaySummary } from "@/react-app/domains/connections/cloud-mcp-reconciler";
@@ -48,7 +49,7 @@ export function summarizeDiagnostics(input: {
   return {
     tone: "error",
     label: "Needs attention",
-    detail: `${summary.stageLabel}. Copy the report and send it to OpenWork support.`,
+    detail: `${summary.stageLabel}. Copy the report and send it to ${readProductBrand().appName} support.`,
   };
 }
 
@@ -59,7 +60,7 @@ export function diagnosticsVersionLine(input: {
   const parts: string[] = [];
   const reported = input.health?.compatibility?.openwork.app?.version;
   const app = input.appVersion?.trim() || (typeof reported === "string" ? reported.trim() : "");
-  if (app) parts.push(`OpenWork ${app.startsWith("v") ? app : `v${app}`}`);
+  if (app) parts.push(`${readProductBrand().appName} ${app.startsWith("v") ? app : `v${app}`}`);
   const engine = input.health?.compatibility?.opencode.actualVersion?.trim();
   if (engine) parts.push(`OpenCode ${engine}`);
   return parts.length > 0 ? parts.join(", ") : null;

@@ -1,3 +1,21 @@
+import { thirdPartyRequestsAllowed } from "@/app/lib/enterprise-activation";
+
+const BUNDLED_ICON_SLUGS: Record<string, string> = {
+  context7: "/ext-context7.svg",
+  github: "/ext-github.svg",
+  googleworkspace: "/ext-google-workspace.svg",
+  hubspot: "/ext-hubspot.svg",
+  linear: "/ext-linear.svg",
+  microsoft: "/ext-microsoft-365.svg",
+  microsoft365: "/ext-microsoft-365.svg",
+  notion: "/ext-notion.svg",
+  ollama: "/ext-ollama.svg",
+  openai: "/ext-openai.svg",
+  sentry: "/ext-sentry.svg",
+  slack: "/ext-slack.svg",
+  stripe: "/ext-stripe.svg",
+};
+
 export function resolveExtensionIconSrc(iconSrc: string): string {
   if (!iconSrc.startsWith("/")) {
     return iconSrc;
@@ -16,12 +34,16 @@ export function resolveExtensionIconUrl(input: {
     return resolveExtensionIconSrc(input.iconSrc);
   }
 
+  const remote = thirdPartyRequestsAllowed();
+
   if (input.iconSlug) {
-    return `https://cdn.simpleicons.org/${input.iconSlug}`;
+    if (remote) return `https://cdn.simpleicons.org/${input.iconSlug}`;
+    const bundled = BUNDLED_ICON_SLUGS[input.iconSlug.toLowerCase()];
+    if (bundled) return resolveExtensionIconSrc(bundled);
   }
 
   const serviceUrl = input.serviceUrl?.trim();
-  if (!serviceUrl?.match(/^https?:\/\//i)) {
+  if (!remote || !serviceUrl?.match(/^https?:\/\//i)) {
     return undefined;
   }
 

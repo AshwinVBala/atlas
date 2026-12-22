@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { useSessionManagementStore } from "@/react-app/domains/session/sidebar/session-management-store";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isStandingChatSessionId } from "@/react-app/domains/agents/agent-chat-mode";
@@ -619,7 +620,7 @@ export function useWorkspaceRouteState(input: UseWorkspaceRouteStateInput) {
 
       const connection = await withRouteRefreshTimeout(
         resolveOpenworkConnection(),
-        "OpenWork server connection",
+        `${readProductBrand().appName} server connection`,
       );
       if (!attempt.isCurrent()) return;
       const cloud = connection.source === "cloud-engine" ? cloudWorkspaceConnection(readDenSettings()) : null;

@@ -38,7 +38,7 @@ import {
   type OpencodeV2ProviderSpec,
   UNSET_API_KEY,
 } from "./managed-opencode-v2.js";
-import { resolveOpencodeModelsUrl } from "./opencode-models-url.js";
+import { resolveOpencodeModelsEnv } from "./opencode-models-url.js";
 import { runtimeStorageDir } from "./runtime-db.js";
 import {
   isEngineGlobalRuntimeConfigId,
@@ -761,6 +761,7 @@ export function createEngineV2Preview(options: {
   autoUpgradeError?: (error: string) => void;
 }): EngineV2Preview {
   const { config } = options;
+  const productName = config.productName ?? "OpenWork";
   const waits = { ...ENGINE_V2_UPKEEP_WAITS, ...options.waits };
   const rootDir = join(runtimeStorageDir(config), "opencode-v2", "state");
   const workspaceDir = join(rootDir, "workspace");
@@ -1001,7 +1002,7 @@ export function createEngineV2Preview(options: {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([refresh, new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new ApiError(503, "sandbox_engine_refresh_failed", "OpenWork is still applying your sandbox setting. Try again in a moment.")), 30_000);
+        timer = setTimeout(() => reject(new ApiError(503, "sandbox_engine_refresh_failed", `${productName} is still applying your sandbox setting. Try again in a moment.`)), 30_000);
         timer.unref();
       })]);
     } finally {
@@ -1018,7 +1019,7 @@ export function createEngineV2Preview(options: {
       if (!await needsChange()) return;
       await withEngineSwitchFence(config, { from: "v2", to: "v2", rejectActive: true, operation: async () => {
         const active = sidecar;
-        if (!active) throw new ApiError(503, "sandbox_unavailable", "OpenWork stopped before it could apply your sandbox setting. Try again. Nothing ran.");
+        if (!active) throw new ApiError(503, "sandbox_unavailable", `${productName} stopped before it could apply your sandbox setting. Try again. Nothing ran.`);
         if (!await policy.requiresSandbox()) {
           try { await policy.verifySandboxHostAuthority(); }
           catch (error) { if (!await policy.requiresSandbox()) throw error; }
@@ -1029,15 +1030,15 @@ export function createEngineV2Preview(options: {
         policy.setProjectIsolationTransition(true);
         const resume = allowRunning;
         await stopRuntime();
-        if (stopping || !enabled || !resume) throw new ApiError(503, "sandbox_unavailable", "OpenWork stopped while applying your sandbox setting. Start it and try again.");
+        if (stopping || !enabled || !resume) throw new ApiError(503, "sandbox_unavailable", `${productName} stopped while applying your sandbox setting. Start it and try again.`);
         allowRunning = true;
         try { await start(); }
         catch (error) {
           recordStartError(error);
-          throw new ApiError(503, "sandbox_engine_refresh_failed", "Your sandbox setting is saved, but OpenWork couldn’t apply it. Try again. Nothing ran.");
+          throw new ApiError(503, "sandbox_engine_refresh_failed", `Your sandbox setting is saved, but ${productName} couldn’t apply it. Try again. Nothing ran.`);
         }
         if (!sidecar || sidecar.projectConfigDisabled !== await policy.requiresSandbox()) {
-          throw new ApiError(503, "sandbox_engine_permission_changed", "Your sandbox permissions changed while OpenWork was applying them. Send your message again.");
+          throw new ApiError(503, "sandbox_engine_permission_changed", `Your sandbox permissions changed while ${productName} was applying them. Send your message again.`);
         }
       } });
     })();
@@ -1062,8 +1063,8 @@ export function createEngineV2Preview(options: {
     if (!await policy.requiresSandbox()) return;
     const active = sidecar;
     if (!active || !contextBridge?.sandbox) throw new ApiError(503, "sandbox_unavailable", "The sandbox is not ready. Wait a moment and send your message again.");
-    if (!active.projectConfigDisabled) throw new ApiError(503, "sandbox_engine_restart_required", "Restart OpenWork to apply your sandbox setting, then send your message again.");
-    if (version?.replace(/^v/, "") !== OPENCODE_V2_VERSION) throw new ApiError(503, "sandbox_engine_unsupported", "This version of OpenWork can’t enforce your sandbox setting. Update OpenWork and try again.");
+    if (!active.projectConfigDisabled) throw new ApiError(503, "sandbox_engine_restart_required", `Restart ${productName} to apply your sandbox setting, then send your message again.`);
+    if (version?.replace(/^v/, "") !== OPENCODE_V2_VERSION) throw new ApiError(503, "sandbox_engine_unsupported", `This version of ${productName} can’t enforce your sandbox setting. Update ${productName} and try again.`);
     const plugins = await active.fetchJson("/api/plugin", { directory, timeoutMs: 10_000 });
     const instance = engineInstanceId();
     const expected = join(rootDir, ...(instance ? ["instances", instance] : []), "sandbox-plugin");
@@ -1071,7 +1072,7 @@ export function createEngineV2Preview(options: {
     const installed = data.filter(isRecord).some(plugin => plugin.id === "openwork.sandbox"
       && isRecord(plugin.state) && plugin.state.status === "active"
       && isRecord(plugin.source) && plugin.source.type === "local" && plugin.source.path === expected);
-    if (plugins.status !== 200 || !installed) throw new ApiError(503, "sandbox_unavailable", "OpenWork couldn’t verify that the sandbox is ready. Restart OpenWork and try again.");
+    if (plugins.status !== 200 || !installed) throw new ApiError(503, "sandbox_unavailable", `${productName} couldn’t verify that the sandbox is ready. Restart ${productName} and try again.`);
   }
 
   function checkMcpHealth(): void {
@@ -1236,7 +1237,7 @@ export function createEngineV2Preview(options: {
       const activity = await probeV2EngineIdle(active);
       if (activity === "busy") throw new ApiError(409, "engine_busy", "Wait for current tasks to finish before reloading.");
       if (activity === "unknown") {
-        throw new ApiError(409, "engine_activity_unavailable", "OpenWork could not check whether tasks have finished. The engine was not reloaded.");
+        throw new ApiError(409, "engine_activity_unavailable", `${productName} could not check whether tasks have finished. The engine was not reloaded.`);
       }
       const response = await active.fetchJson("/api/location/reload", { method: "POST", timeoutMs }).catch(() => undefined);
       if (response?.status !== 204) throw new ApiError(502, "opencode_reload_failed", "OpenCode v2 reload did not complete.");
@@ -1290,7 +1291,7 @@ export function createEngineV2Preview(options: {
     if (!enabled || !allowRunning) return;
     await mkdir(workspaceDir, { recursive: true });
     await rm(join(rootDir, "cloud-skills"), { recursive: true, force: true });
-    const opencodeModelsUrl = await resolveOpencodeModelsUrl();
+    const opencodeModelsEnv = await resolveOpencodeModelsEnv();
     await applySandboxSettings(config);
     contextBridge = options.hostReadRequest ? await createV2ContextBridge(options.hostReadRequest, connection, options.prepareDriveUpload, options.fileSends, config, options.providerSession) : undefined;
     providerSessionBridge = options.providerSession ? await createV2ProviderSessionBridge(() =>
@@ -1316,7 +1317,7 @@ export function createEngineV2Preview(options: {
       bin: resolved.bin,
       rootDir,
       instanceId: engineInstanceId(),
-      env: { ...systemProxyEnv, OPENCODE_MODELS_URL: opencodeModelsUrl },
+      env: { ...systemProxyEnv, ...opencodeModelsEnv },
       skills: [globalSkills.openwork, globalSkills.agentLegacy],
       agentPermissions: async () => {
         const policy = (await readGlobalRuntimeOpencodeConfig(config)).managedPolicy;
@@ -1595,7 +1596,7 @@ export function createEngineV2Preview(options: {
 
   async function stop(): Promise<void> {
     stopping = true;
-    autoUpgradeAbort.abort(new Error("Automatic upgrade paused while OpenWork closes."));
+    autoUpgradeAbort.abort(new Error(`Automatic upgrade paused while ${productName} closes.`));
     await autoUpgradeJob;
     await v2OnlyJob;
     await stopRuntime();

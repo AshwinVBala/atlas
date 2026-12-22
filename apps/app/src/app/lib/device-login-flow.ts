@@ -1,8 +1,9 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { DenActivationError } from "./enterprise-activation";
 
 const NETWORK_TIMEOUT_MS = 10_000;
 export const DESKTOP_DEVICE_CLIENT_ID = "openwork-desktop-device";
-export const DEVICE_LOGIN_UNSUPPORTED = "This OpenWork server doesn't support device sign-in yet. Use the sign-in link instead.";
+export const DEVICE_LOGIN_UNSUPPORTED = `This ${readProductBrand().appName} server doesn't support device sign-in yet. Use the sign-in link instead.`;
 const FAILED = "Device sign-in failed. Try again or use the sign-in link.";
 const MAX_LIFETIME_MS = 15 * 60_000;
 const SERVER_DEVICE_UNAVAILABLE = "Device sign-in is not available on this server. Use the sign-in link instead.";

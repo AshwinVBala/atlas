@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import { useChatEngineClient } from "@/react-app/domains/models/use-chat-engine-client";
 import { cloudMcpModelContext } from "@/react-app/domains/connections/cloud-mcp-model-context";
 import { orgDefaultModelForEngine } from "@/react-app/domains/models/org-default-model";
@@ -215,6 +216,8 @@ import { buildFeedbackUrl } from "@/app/lib/feedback";
 import { getDenInferenceUrl, markFeatureUsed, isDenOrgAdminRole, readDenSettings, type DenSettings } from "@/app/lib/den";
 import { denDashboardUrl } from "@/app/lib/den-dashboard-links";
 import { useOpenOrganizationPage } from "@/react-app/infra/organization-navigation";
+import { useOpenworkServicesOffered } from "@/react-app/infra/control-plane-display";
+import { useShellConfig } from "@/react-app/shell/shell-config";
 import { readActiveWorkspaceId, writeActiveWorkspaceId } from "./session-memory";
 import { useUiStateStore } from "./ui-state-store";
 import {
@@ -1108,6 +1111,8 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
   const openGateway = useCallback(() => {
     manage(cloudSession.baseUrl, "gatewayProviders", props.embedded ? props.onClose : undefined);
   }, [cloudSession.baseUrl, manage, props.embedded, props.onClose]);
+  const openworkServicesOffered = useOpenworkServicesOffered();
+  const { config: shellConfig } = useShellConfig();
   const openProvidersInDen = useCallback(() => {
     platform.openLink(denDashboardUrl(cloudSession.baseUrl, "gatewayProviders"));
   }, [cloudSession.baseUrl, platform]);
@@ -1428,7 +1433,7 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
     const client = selectedWorkspaceEndpoint?.client ?? openworkClient;
     const workspaceId = runtimeWorkspaceId?.trim() ?? "";
     if (!client || !workspaceId) {
-      setLocalProviderError("OpenWork server is not connected for this workspace.");
+      setLocalProviderError(`${readProductBrand().appName} server is not connected for this workspace.`);
       return;
     }
 
@@ -2021,7 +2026,7 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
       },
     },
   });
-  const openProviderCloudPage = deviceShare.resolved && !deviceShare.canShare ? undefined : openProvidersInDen;
+  const openProviderCloudPage = !openworkServicesOffered || (deviceShare.resolved && !deviceShare.canShare) ? undefined : openProvidersInDen;
   const [startOnTeam, setStartOnTeam] = useState(false);
   const teamReturnPath = `${selectedWorkspaceId ? workspaceSettingsRoute(selectedWorkspaceId, "ai") : "/settings/ai"}?add=team`;
   const returningToTeam = route.tab === "ai" && providerAudience && cloudSession.isSignedIn && cloudSession.hasActiveOrg && new URLSearchParams(location.search).get("add") === "team";
@@ -2373,8 +2378,10 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
           <GeneralSettingsView
             onNavigateTab={(tab) => navigateSettingsPath(tab)}
             developerMode={developerMode}
-            onSendFeedback={() => platform.openLink(buildFeedbackUrl({ entrypoint: "settings" }))}
-            onReportIssue={() => platform.openLink("https://github.com/different-ai/openwork/issues/new?template=bug.yml")}
+            feedback={shellConfig.feedbackButton ? {
+              onSendFeedback: () => platform.openLink(buildFeedbackUrl({ entrypoint: "settings" })),
+              onReportIssue: () => platform.openLink("https://github.com/different-ai/openwork/issues/new?template=bug.yml"),
+            } : undefined}
           />
         );
       case "permissions":
@@ -2494,7 +2501,7 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
             autoBusy={autoBusy}
             autoError={autoError}
             onSetAutoEnabled={autoClient ? setAutoEnabled : undefined}
-            showOpenWorkModelsDeviceRow={openWorkModelsRow.showDeviceRow}
+            showOpenWorkModelsDeviceRow={openWorkModelsRow.showDeviceRow && openworkServicesOffered}
             organizationProviderIds={organizationProviderIds}
             onOpenDen={openProviderCloudPage}
             cloudProvidersView={
@@ -2506,7 +2513,7 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
                 onOpenDen={openProviderCloudPage}
                 onManageGateway={openProviderCloudPage ? openGateway : undefined}
                 onManageProvider={deviceShare.canShare ? id => manage(cloudSession.baseUrl, { providerId: id }, props.embedded ? props.onClose : undefined) : undefined}
-                onOpenModelConnections={() => { void platform.openLink(denDashboardUrl(readDenSettings().baseUrl, "modelConnections")); }}
+                onOpenModelConnections={openworkServicesOffered ? () => { void platform.openLink(denDashboardUrl(readDenSettings().baseUrl, "modelConnections")); } : undefined}
                 {...cloudGatewayProps}
                 checkDesktopAppRestriction={checkDesktopRestriction}
                 cloudOrgProviders={providerAuthSnapshot.cloudOrgProviders}
@@ -3016,12 +3023,12 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
         }}
         onSubmitOAuth={providerAuthStore.completeProviderAuthOAuth}
         onRefreshProviders={providerAuthStore.refreshProviders}
-        hideOpenWorkModelsDeviceRow={!openWorkModelsRow.showDeviceRow}
+        hideOpenWorkModelsDeviceRow={!openWorkModelsRow.showDeviceRow || !openworkServicesOffered}
         openWorkModelsState={visibleAutoPreferences ? !visibleAutoPreferences.enabled ? "off" : visibleAutoPreferences.available ? "included" : "unavailable" : undefined}
         organizationName={cloudSession.activeOrgName}
         organizationProviderIds={organizationProviderIds}
         organizationProviderCount={cloudSession.isSignedIn ? new Set([...providerAuthSnapshot.cloudOrgProviders.map((provider) => provider.id), ...Object.keys(settingsImportedCloudProviders), ...gatewayConnectProviders.map((provider) => provider.cloudProviderId)]).size : undefined}
-        onOpenDen={cloudSession.isSignedIn ? openProvidersInDen : undefined}
+        onOpenDen={cloudSession.isSignedIn && openworkServicesOffered ? openProvidersInDen : undefined}
         onClose={() => {
           setStartOnTeam(false);
           setReturnToModels(false);

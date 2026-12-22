@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import {
   useCallback,
   useContext,
@@ -320,7 +321,7 @@ export function DenAuthProvider({ children }: DenAuthProviderProps) {
       setError(
         nextError instanceof Error
           ? nextError.message
-          : "Failed to restore OpenWork Cloud session.",
+          : `Failed to restore ${readProductBrand().cloudName} session.`,
       );
       updateStatus(failureStatus);
     }

@@ -340,6 +340,7 @@ export async function resolveServerConfig(cli: CliArgs): Promise<ServerConfig> {
     DEFAULT_LOG_FORMAT;
 
   const envLogRequests = parseBoolean(process.env.OPENWORK_LOG_REQUESTS);
+  const productName = process.env.OPENWORK_PRODUCT_NAME?.trim().slice(0, 64) || undefined;
   const logRequests = cli.logRequests ?? envLogRequests ?? fileConfig.logRequests ?? DEFAULT_LOG_REQUESTS;
 
   const authorizedRoots =
@@ -374,5 +375,6 @@ export async function resolveServerConfig(cli: CliArgs): Promise<ServerConfig> {
     logRequests,
     ...(process.env.OPENWORK_FRESH_INSTALL_ENGINE === "v2" ? { freshInstallEngine: "v2" } : {}),
     engineAutoUpgrade: process.env.OPENWORK_ENGINE_AUTO_UPGRADE !== "0",
+    ...(productName ? { productName } : {}),
   };
 }

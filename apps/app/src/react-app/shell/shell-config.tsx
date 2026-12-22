@@ -1,5 +1,7 @@
 /** @jsxImportSource react */
 import { createContext, useCallback, use, useMemo, useState, type ReactNode } from "react";
+import { readProductBrand } from "@/app/lib/desktop";
+import type { ProductBrand } from "@openwork/types/product-brand";
 
 export type ShellConfig = {
   appName: string;
@@ -16,32 +18,35 @@ export type ShellConfig = {
   notifications: boolean;
 };
 
-export const DEFAULT_SHELL_CONFIG: ShellConfig = {
-  appName: "OpenWork",
-  statusBar: true,
-  sidebar: true,
-  docsButton: true,
-  feedbackButton: true,
-  cloudSignin: true,
-  welcomePage: true,
-  starterCards: true,
-  modelPicker: true,
-  browser: true,
-  addWorkspace: true,
-  notifications: true,
-};
+export function defaultShellConfig(brand: ProductBrand = readProductBrand()): ShellConfig {
+  return {
+    appName: brand.appName,
+    statusBar: true,
+    sidebar: true,
+    docsButton: !brand.branded,
+    feedbackButton: !brand.branded,
+    cloudSignin: true,
+    welcomePage: true,
+    starterCards: true,
+    modelPicker: true,
+    browser: true,
+    addWorkspace: true,
+    notifications: true,
+  };
+}
 
 const STORAGE_KEY = "openwork.shell-config";
 
 function readShellConfig(): ShellConfig {
-  if (typeof window === "undefined") return DEFAULT_SHELL_CONFIG;
+  const defaults = defaultShellConfig();
+  if (typeof window === "undefined") return defaults;
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULT_SHELL_CONFIG;
+    if (!raw) return defaults;
     const parsed = JSON.parse(raw);
-    return { ...DEFAULT_SHELL_CONFIG, ...parsed };
+    return { ...defaults, ...parsed };
   } catch {
-    return DEFAULT_SHELL_CONFIG;
+    return defaults;
   }
 }
 
@@ -73,8 +78,9 @@ export function ShellConfigProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const reset = useCallback(() => {
-    setConfig(DEFAULT_SHELL_CONFIG);
-    writeShellConfig(DEFAULT_SHELL_CONFIG);
+    const defaults = defaultShellConfig();
+    setConfig(defaults);
+    writeShellConfig(defaults);
   }, []);
 
   const value = useMemo<ShellConfigContextValue>(

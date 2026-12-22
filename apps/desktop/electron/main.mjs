@@ -96,12 +96,14 @@ import { automationRunnerDisabledReason, createComputerDescriber, createDesktopA
 import { createComputerRequestAnswers } from "./session-runner-computer-requests.mjs";
 import { applyDesktopEngineForcePolicy } from "./engine-force-policy.mjs";
 import {
+  browserNewTabUrl,
   desktopActivationRequired,
   enterpriseActivationComplete,
   enterprisePreactivationCommandAllowed,
   normalizeBrandDeepLink,
   resolveDesktopDistribution,
 } from "./desktop-distribution.mjs";
+import { readBuilderConfigDistribution, rendererDistributionInfo } from "./desktop-brand-config.mjs";
 import {
   applyWindowsTaskbarIcon,
   windowsBrandAppUserModelId,
@@ -203,12 +205,21 @@ const pty = require(["node", "pty"].join("-"));
 const NATIVE_DEEP_LINK_EVENT = "openwork:deep-link-native";
 const AUTOMATION_RUNNER_CREDENTIAL_REJECTED_EVENT = "openwork:automation-runner:credential-rejected";
 const isDevMode = process.env.OPENWORK_DEV_MODE === "1";
-const DESKTOP_DISTRIBUTION = resolveDesktopDistribution({
-  isPackaged: app.isPackaged,
-  packageFlavor: Reflect.get(desktopPackageMetadata, "openworkDistribution"),
-  environmentFlavor: process.env.OPENWORK_DESKTOP_DISTRIBUTION,
-  packageBrand: Reflect.get(desktopPackageMetadata, "openworkBrand"),
-});
+const DEV_BRAND_CONFIG = !app.isPackaged ? process.env.OPENWORK_DESKTOP_BRAND_CONFIG?.trim() : "";
+const DESKTOP_DISTRIBUTION = DEV_BRAND_CONFIG
+  ? readBuilderConfigDistribution(path.resolve(APP_ROOT, DEV_BRAND_CONFIG))
+  : resolveDesktopDistribution({
+    isPackaged: app.isPackaged,
+    packageFlavor: Reflect.get(desktopPackageMetadata, "openworkDistribution"),
+    environmentFlavor: process.env.OPENWORK_DESKTOP_DISTRIBUTION,
+    packageBrand: Reflect.get(desktopPackageMetadata, "openworkBrand"),
+  });
+// The local server names the product in the agent's prompt; a branded build names itself.
+if (DESKTOP_DISTRIBUTION.branded) process.env.OPENWORK_PRODUCT_NAME = DESKTOP_DISTRIBUTION.appName;
+const RENDERER_DISTRIBUTION = rendererDistributionInfo(
+  DESKTOP_DISTRIBUTION,
+  DEV_BRAND_CONFIG ? path.dirname(path.resolve(APP_ROOT, DEV_BRAND_CONFIG)) : app.getAppPath(),
+);
 const TAURI_APP_IDENTIFIER = DESKTOP_DISTRIBUTION.appIdentifier;
 const DEV_APP_IDENTIFIER = `${DESKTOP_DISTRIBUTION.appIdentifier}.dev`;
 const DESKTOP_PROTOCOL_SCHEME = DESKTOP_DISTRIBUTION.protocolScheme;
@@ -1505,6 +1516,7 @@ function assertBrowserSecretsSender(event) {
 }
 
 browserPanel = createBrowserPanel({
+  newTabUrl: browserNewTabUrl(DESKTOP_DISTRIBUTION),
   // Organization policy is checked before any remembered or in-chat consent.
   approveFiles: (sessionId, request, signal) => browserUploadPermissions.approve(sessionId, request, signal),
   // A password or code is typed only on a site the person confirmed in the chat.
@@ -1896,6 +1908,10 @@ let runtimeDisposedForQuit = false;
 let runtimeDisposeInProgress = false;
 let runtimeBootstrapPromise = null;
 
+function escapeShutdownHtml(value) {
+  return String(value).replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
+}
+
 const SHUTDOWN_SCREEN_HTML = `<!doctype html>
 <html>
   <head>
@@ -1913,7 +1929,7 @@ const SHUTDOWN_SCREEN_HTML = `<!doctype html>
   <body>
     <main>
       <div class="spinner" aria-hidden="true"></div>
-      <div class="title">Stopping OpenWork services</div>
+      <div class="title">Stopping ${escapeShutdownHtml(DESKTOP_DISTRIBUTION.appName)} services</div>
       <div class="body">Closing local workers and background services...</div>
     </main>
   </body>
@@ -3281,7 +3297,7 @@ async function createMainWindowInner() {
     onRepeatedCrash: (details) => {
       dialog.showErrorBox(
         `${APP_NAME} could not recover`,
-        `The app renderer stopped repeatedly (${details.reason ?? "unknown reason"}). Quit and reopen OpenWork. Your workspace files were not deleted.`,
+        `The app renderer stopped repeatedly (${details.reason ?? "unknown reason"}). Quit and reopen ${DESKTOP_DISTRIBUTION.appName}. Your workspace files were not deleted.`,
       );
     },
   });
@@ -3402,7 +3418,7 @@ ipcMain.on("openwork:app-packaged-sync", (event) => {
   event.returnValue = app.isPackaged;
 });
 ipcMain.on("openwork:desktop-distribution-sync", (event) => {
-  event.returnValue = DESKTOP_DISTRIBUTION;
+  event.returnValue = RENDERER_DISTRIBUTION;
 });
 ipcMain.on("openwork:window-fullscreen-sync", (event) => {
   event.returnValue = BrowserWindow.fromWebContents(event.sender)?.isFullScreen() ?? false;
@@ -3772,8 +3788,8 @@ or use: pnpm dev:worktree`);
     if (firstLaunchWorkspaceFailure) {
       runDetachedTask("show default workspace warning", () => dialog.showMessageBox(win, {
         type: "warning",
-        message: "OpenWork could not prepare its default folder",
-        detail: `OpenWork is open without a workspace. Use Add workspace in the sidebar to choose another folder.\n\n${firstLaunchWorkspaceFailure.error}`,
+        message: `${DESKTOP_DISTRIBUTION.appName} could not prepare its default folder`,
+        detail: `${DESKTOP_DISTRIBUTION.appName} is open without a workspace. Use Add workspace in the sidebar to choose another folder.\n\n${firstLaunchWorkspaceFailure.error}`,
         buttons: ["Continue"],
       }));
     }
@@ -3804,7 +3820,7 @@ or use: pnpm dev:worktree`);
     startupFailed = true;
     dialog.showErrorBox(
       `${APP_NAME} could not start`,
-      "OpenWork hit an unexpected startup error. Quit and reopen the app. If it continues, switch to a Stable build and share the diagnostics with support.",
+      `${DESKTOP_DISTRIBUTION.appName} hit an unexpected startup error. Quit and reopen the app. If it continues, switch to a Stable build and share the diagnostics with support.`,
     );
     app.quit();
   });

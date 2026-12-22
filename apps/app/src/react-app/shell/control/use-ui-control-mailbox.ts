@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { useEffect, type RefObject } from "react";
 import type { OpenworkAffordanceRequest } from "@openwork/types/openwork-affordance";
 import {
@@ -20,7 +21,7 @@ function hasAffordanceId(input: unknown): input is OpenworkAffordanceRequest {
 async function handleRequest(item: OpenworkUiControlRequest, api: OpenworkControlAPI): Promise<unknown> {
   if (item.kind === "context") return { ok: true, context: api.context() };
   if (!hasAffordanceId(item.input)) {
-    return { ok: false, error: "Missing OpenWork affordance id." };
+    return { ok: false, error: `Missing ${readProductBrand().appName} affordance id.` };
   }
   if (item.kind === "query") return api.query(item.input);
   return api.command(item.input);
@@ -53,7 +54,7 @@ export function useUiControlMailbox(apiRef: RefObject<OpenworkControlAPI | null>
             let result: unknown;
             try {
               const api = apiRef.current;
-              if (!api) throw new Error("OpenWork control surface is not available yet.");
+              if (!api) throw new Error(`${readProductBrand().appName} control surface is not available yet.`);
               result = await handleRequest(item, api);
             } catch (error) {
               result = { ok: false, error: error instanceof Error ? error.message : String(error) };

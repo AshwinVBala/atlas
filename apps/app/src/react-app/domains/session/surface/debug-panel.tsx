@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -158,7 +159,7 @@ export function SessionDebugPanel(props: {
       ["Render source", thread.model.renderSource],
     ] as const : [["Startup phase", props.workspace?.startupPhase ?? "Unknown"]] as const),
     ["Workspace", props.workspaceId || "None"],
-    ["OpenWork server", data?.server?.version ?? "Unavailable"],
+    [`${readProductBrand().appName} server`, data?.server?.version ?? "Unavailable"],
     ["Build", build.data?.gitSha ?? import.meta.env.VITE_OPENWORK_BUILD_SHA ?? "Unknown"],
     ["Sync failures", reconcileHealth?.consecutiveFailures ?? 0],
     ["Last checked", data?.checkedAt ?? "—"],

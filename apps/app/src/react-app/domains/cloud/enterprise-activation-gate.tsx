@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import { useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 
 import {
@@ -142,7 +143,7 @@ function EnterpriseActivationPage({ bootstrap }: { bootstrap: DenBootstrapConfig
     const baseUrl = normalizeOrganizationServerInput(activeServerInput);
     if (!baseUrl) {
       setServerInput(activeServerInput);
-      setServerError("Enter a valid OpenWork server address.");
+      setServerError(`Enter a valid ${readProductBrand().appName} server address.`);
       return;
     }
 
@@ -228,11 +229,11 @@ function EnterpriseActivationPage({ bootstrap }: { bootstrap: DenBootstrapConfig
         return;
       }
       setStatusMessage(status === "opening"
-        ? "Your browser is taking a while to open. Sign in when the page appears. If OpenWork doesn't open afterwards, copy the sign-in code from that page and paste it here."
-        : "Finish signing in in your browser. If OpenWork doesn't open afterwards, copy the sign-in code from that page and paste it here.");
+        ? `Your browser is taking a while to open. Sign in when the page appears. If ${readProductBrand().appName} doesn't open afterwards, copy the sign-in code from that page and paste it here.`
+        : `Finish signing in in your browser. If ${readProductBrand().appName} doesn't open afterwards, copy the sign-in code from that page and paste it here.`);
     } catch (error) {
       setStatusMessage(null);
-      const message = activationErrorMessage(error, "Unable to save this OpenWork server.");
+      const message = activationErrorMessage(error, `Unable to save this ${readProductBrand().appName} server.`);
       if (message === linkingCancelledMessage) {
         setAuthError(message);
       } else {
@@ -264,12 +265,12 @@ function EnterpriseActivationPage({ bootstrap }: { bootstrap: DenBootstrapConfig
           data-testid="enterprise-activation-card"
         >
           <div className="flex items-center gap-2.5">
-            {readDesktopDistributionInfo().branded ? <title>{productName()}</title> : <img
-              src={resolveExtensionIconSrc("/openwork-mark.svg")}
+            {readDesktopDistributionInfo().branded && !readProductBrand().logoUrl ? <title>{productName()}</title> : <img
+              src={readProductBrand().logoUrl ?? resolveExtensionIconSrc("/openwork-mark.svg")}
               alt=""
               width={26}
               height={26}
-              className="max-h-[26px] shrink-0 object-contain object-left dark:invert"
+              className={readProductBrand().logoUrl ? "max-h-[26px] shrink-0 object-contain object-left" : "max-h-[26px] shrink-0 object-contain object-left dark:invert"}
               aria-hidden="true"
             />}
             <span className="text-[15px] font-semibold tracking-tight text-foreground">

@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import { useEffect, type Ref } from "react";
 
 import { t } from "../../../i18n";
@@ -11,6 +12,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { ScrollArea, ScrollAreaViewport } from "@/components/ui/scroll-area";
 import { useShellConfig } from "../../shell/shell-config";
+import { useOpenworkServicesOffered } from "@/react-app/infra/control-plane-display";
 
 type WelcomePageProps = {
   ref?: Ref<HTMLDivElement>;
@@ -42,6 +44,7 @@ export function WelcomePage({
   const { config: shellConfig } = useShellConfig();
   const appName = shellConfig.appName;
   const { markRouteReady } = useBootState();
+  const openworkServicesOffered = useOpenworkServicesOffered();
 
   useEffect(() => {
     markRouteReady();
@@ -57,11 +60,11 @@ export function WelcomePage({
             <div className="relative z-10 w-full max-w-[720px] rounded-3xl border border-border bg-background px-8 pb-12 pt-10 sm:px-16 sm:pb-16 sm:pt-14">
               <div className="flex items-center gap-2.5">
                 <img
-                  src={resolveExtensionIconSrc("/openwork-mark.svg")}
+                  src={readProductBrand().logoUrl ?? resolveExtensionIconSrc("/openwork-mark.svg")}
                   alt=""
                   width={26}
                   height={26}
-                  className="shrink-0 dark:invert"
+                  className={readProductBrand().logoUrl ? "shrink-0 object-contain" : "shrink-0 dark:invert"}
                   aria-hidden="true"
                 />
                 <span className="text-[15px] font-semibold tracking-tight text-foreground">
@@ -103,7 +106,7 @@ export function WelcomePage({
                 >
                   {busy
                     ? t("welcome.creating_workspace")
-                    : (getStartedLabel || t("welcome.use_without_cloud"))}
+                    : (getStartedLabel || t(openworkServicesOffered ? "welcome.use_without_cloud" : "welcome.local_only"))}
                 </Button>
 
                 <div className="pt-2">

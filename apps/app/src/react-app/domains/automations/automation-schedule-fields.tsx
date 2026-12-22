@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import type { AutomationSchedule } from "@openwork/types/automations"
 
 import { Button } from "@/components/ui/button"
@@ -212,7 +213,7 @@ export function AutomationScheduleFields(props: {
             />
             <Label htmlFor={id("meeting-external")}>Only meetings with people outside my organization</Label>
           </div>
-          <p className="text-xs text-muted-foreground">Uses meetings you accepted on your Google Calendar. Runs in OpenWork Cloud.</p>
+          <p className="text-xs text-muted-foreground">Uses meetings you accepted on your Google Calendar. Runs in {readProductBrand().cloudName}.</p>
         </div>
       ) : null}
 

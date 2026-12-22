@@ -1,3 +1,4 @@
+import { openworkHostedServicesOffered } from "./hosted-services.js";
 import { loopbackFetch } from "./server-fetch.js";
 
 const LOCAL_MODELS_URL = "http://localhost:8791/models";
@@ -25,4 +26,12 @@ export async function resolveOpencodeModelsUrl(
   }
 
   return PRODUCTION_MODELS_URL;
+}
+
+export async function resolveOpencodeModelsEnv(
+  options: ResolveOpencodeModelsUrlOptions = {},
+): Promise<{ OPENCODE_MODELS_URL: string } | { OPENCODE_DISABLE_MODELS_FETCH: "1" }> {
+  const env = options.env ?? process.env;
+  if (!env.OPENCODE_MODELS_URL?.trim() && !openworkHostedServicesOffered(env)) return { OPENCODE_DISABLE_MODELS_FETCH: "1" };
+  return { OPENCODE_MODELS_URL: await resolveOpencodeModelsUrl(options) };
 }

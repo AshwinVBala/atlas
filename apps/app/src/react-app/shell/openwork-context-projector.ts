@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import type {
   OpenworkAffordanceDescriptor,
   OpenworkProviderRef,
@@ -131,7 +132,7 @@ export function buildOpenworkContext(
   const resources: OpenworkResourceDescriptor[] = [{
     ref: `screen:${input.route}`,
     kind: "screen",
-    title: screen.kind === "settings" ? `${screen.panel} settings` : "OpenWork",
+    title: screen.kind === "settings" ? `${screen.panel} settings` : readProductBrand().appName,
     provider,
     state: { kind: screen.kind, route: input.route },
   }];

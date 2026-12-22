@@ -155,6 +155,7 @@ jobs:
           node --test
           apps/desktop/electron/enterprise-activation-confirm.test.mjs
           apps/desktop/electron/desktop-distribution.test.mjs
+          apps/desktop/electron/desktop-brand-config.test.mjs
       - name: Check browser secret isolation, approval and redaction
         run: >-
           node --test
@@ -402,7 +403,7 @@ jobs:
       - name: Test Enterprise activation and organization sign-in
         run: |
           node --test apps/desktop/electron/connect-link-branding.test.mjs apps/desktop/electron/enterprise-activation-ipc.test.mjs apps/desktop/electron/enterprise-activation-regressions.test.mjs
-          pnpm --dir apps/app exec bun test --isolate tests/den-signin-routing.test.ts tests/den-org-session.test.ts tests/enterprise-activation-prefill.test.ts tests/control-plane-display.test.ts tests/activation-declined.test.ts tests/den-handoff-activation-origin.test.ts tests/enterprise-activation-validity.test.ts tests/enterprise-signin-activation-request.test.ts
+          pnpm --dir apps/app exec bun test --isolate tests/den-signin-routing.test.ts tests/den-org-session.test.ts tests/enterprise-activation-prefill.test.ts tests/control-plane-display.test.ts tests/product-brand.test.ts tests/activation-declined.test.ts tests/den-handoff-activation-origin.test.ts tests/enterprise-activation-validity.test.ts tests/enterprise-signin-activation-request.test.ts
           pnpm --dir apps/server exec bun --conditions=development test --isolate test/enterprise-split-origin-app-host.test.ts
       - name: Test Slack file upload approval and file confinement
         run: |

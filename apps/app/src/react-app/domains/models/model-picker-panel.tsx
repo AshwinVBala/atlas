@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import * as React from "react";
 import { Check, ChevronLeft, ChevronRight } from "lucide-react";
 import type { ModelOption, ModelRef } from "@/app/types";
@@ -81,7 +82,7 @@ export function ModelPickerPanel(props: ModelPickerPanelProps) {
   const shortcutOs = resolveThinkingModeShortcutOs(undefined, typeof navigator === "undefined" ? "" : navigator.platform);
   const autoSelected = managesOwnBehavior(current);
   const canChangeEffort = Boolean(selected && onBehaviorChange && !autoSelected && hasEffort);
-  const effortValueLabel = autoSelected ? (isAutoRouterModel(current) ? "Managed by Smart Router" : "Managed by OpenWork") : hasEffort ? controls.options.find((option) => option.value === behaviorValue)?.label ?? selectedBehavior.label : "Unavailable";
+  const effortValueLabel = autoSelected ? (isAutoRouterModel(current) ? "Managed by Smart Router" : `Managed by ${readProductBrand().appName}`) : hasEffort ? controls.options.find((option) => option.value === behaviorValue)?.label ?? selectedBehavior.label : "Unavailable";
 
   if (effort && selected) {
     return <div data-slot="model-thinking-submenu" className="overflow-y-auto p-2">

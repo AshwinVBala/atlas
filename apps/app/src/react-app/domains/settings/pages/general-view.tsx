@@ -22,8 +22,7 @@ import { Button } from "@/components/ui/button";
 export type GeneralSettingsViewProps = {
   onNavigateTab: (tab: SettingsTab) => void;
   developerMode: boolean;
-  onSendFeedback: () => void;
-  onReportIssue: () => void;
+  feedback?: { onSendFeedback: () => void; onReportIssue: () => void };
 };
 
 type SettingsCardDefinition = { tab: SettingsTab; icon: typeof Sparkles } & (
@@ -115,7 +114,7 @@ export function GeneralSettingsView(props: GeneralSettingsViewProps) {
         </div>
       </div>
 
-      <div className="space-y-3">
+      {props.feedback ? <div className="space-y-3">
         <div className="text-[11px] font-semibold uppercase tracking-[0.15em] text-dls-secondary">
           Help
         </div>
@@ -132,7 +131,7 @@ export function GeneralSettingsView(props: GeneralSettingsViewProps) {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={props.onSendFeedback}
+                onClick={props.feedback.onSendFeedback}
               >
                 <MessageCircle size={12} />
                 {t("settings.send_feedback")}
@@ -141,7 +140,7 @@ export function GeneralSettingsView(props: GeneralSettingsViewProps) {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={props.onReportIssue}
+                onClick={props.feedback.onReportIssue}
               >
                 {t("settings.report_issue")}
                 <ArrowUpRight size={11} />
@@ -149,7 +148,7 @@ export function GeneralSettingsView(props: GeneralSettingsViewProps) {
             </div>
           </div>
         </div>
-      </div>
+      </div> : null}
     </div>
   );
 }

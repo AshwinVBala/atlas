@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import * as React from "react";
 import { featureAnalytics } from "@/app/lib/analytics";
 
@@ -433,7 +434,7 @@ export function createExtensionsStore(options: {
     const nextConfig = withWorkspaceCloudImports(config, nextCloudImports);
     const persisted = await writeWorkspaceOpenworkConfigRecord(nextConfig);
     if (!persisted) {
-      throw new Error("OpenWork server unavailable. Connect to manage imported cloud plugins.");
+      throw new Error(`${readProductBrand().appName} server unavailable. Connect to manage imported cloud plugins.`);
     }
     setStateField("importedCloudPlugins", nextPlugins);
     void refreshPendingCloudPluginChanges(nextPlugins);
@@ -454,7 +455,7 @@ export function createExtensionsStore(options: {
     }
 
     if (hasOpenworkTarget) {
-      throw new Error("OpenWork server cannot remove skills for this workspace.");
+      throw new Error(`${readProductBrand().appName} server cannot remove skills for this workspace.`);
     }
 
 
@@ -485,7 +486,7 @@ export function createExtensionsStore(options: {
       await openworkClient.removeMcp(openworkWorkspaceId, name);
       return;
     }
-    throw new Error("OpenWork server unavailable. Connect to remove imported MCP servers from this workspace.");
+    throw new Error(`${readProductBrand().appName} server unavailable. Connect to remove imported MCP servers from this workspace.`);
   };
 
   const deletePluginWorkspaceFiles = async (files: Array<{ path: string; recursive?: boolean }>) => {
@@ -508,7 +509,7 @@ export function createExtensionsStore(options: {
       }
       return;
     }
-    throw new Error("OpenWork server unavailable. Connect to remove imported plugin files from this workspace.");
+    throw new Error(`${readProductBrand().appName} server unavailable. Connect to remove imported plugin files from this workspace.`);
   };
 
   const invalidateWorkspaceCaches = () => {
@@ -750,7 +751,7 @@ export function createExtensionsStore(options: {
       mutateState((current) => ({
         ...current,
         skills: [],
-        skillsStatus: "OpenWork server cannot read skills for this workspace.",
+        skillsStatus: `${readProductBrand().appName} server cannot read skills for this workspace.`,
       }));
       return;
     }
@@ -800,7 +801,7 @@ export function createExtensionsStore(options: {
       mutateState((current) => ({
         ...current,
         skills: [],
-        skillsStatus: "OpenWork server unavailable. Connect to load skills.",
+        skillsStatus: `${readProductBrand().appName} server unavailable. Connect to load skills.`,
       }));
       return;
     }
@@ -919,9 +920,9 @@ export function createExtensionsStore(options: {
     if (scope === "project" && hasOpenworkTarget) {
       mutateState((current) => ({
         ...current,
-        pluginStatus: "OpenWork server cannot read plugins for this workspace.",
+        pluginStatus: `${readProductBrand().appName} server cannot read plugins for this workspace.`,
         pluginList: [],
-        sidebarPluginStatus: "OpenWork server cannot read plugins for this workspace.",
+        sidebarPluginStatus: `${readProductBrand().appName} server cannot read plugins for this workspace.`,
         sidebarPluginList: [],
       }));
       refreshPluginsInFlight = false;
@@ -943,9 +944,9 @@ export function createExtensionsStore(options: {
     if (!isLocalWorkspace && !canUseOpenworkServer) {
       mutateState((current) => ({
         ...current,
-        pluginStatus: "OpenWork server unavailable. Connect to manage plugins.",
+        pluginStatus: `${readProductBrand().appName} server unavailable. Connect to manage plugins.`,
         pluginList: [],
-        sidebarPluginStatus: "Connect an OpenWork server to load plugins.",
+        sidebarPluginStatus: `Connect an ${readProductBrand().appName} server to load plugins.`,
         sidebarPluginList: [],
       }));
       refreshPluginsInFlight = false;
@@ -1064,7 +1065,7 @@ export function createExtensionsStore(options: {
     }
 
     if (snapshot.pluginScope === "project" && hasOpenworkTarget) {
-      setStateField("pluginStatus", "OpenWork server cannot write plugins for this workspace.");
+      setStateField("pluginStatus", `${readProductBrand().appName} server cannot write plugins for this workspace.`);
       return;
     }
 
@@ -1074,7 +1075,7 @@ export function createExtensionsStore(options: {
     }
 
     if (!isLocalWorkspace) {
-      setStateField("pluginStatus", "OpenWork server unavailable. Connect to manage plugins.");
+      setStateField("pluginStatus", `${readProductBrand().appName} server unavailable. Connect to manage plugins.`);
       return;
     }
 
@@ -1155,7 +1156,7 @@ export function createExtensionsStore(options: {
     }
 
     if (snapshot.pluginScope === "project" && hasOpenworkTarget) {
-      setStateField("pluginStatus", "OpenWork server cannot write plugins for this workspace.");
+      setStateField("pluginStatus", `${readProductBrand().appName} server cannot write plugins for this workspace.`);
       return;
     }
 
@@ -1165,7 +1166,7 @@ export function createExtensionsStore(options: {
     }
 
     if (!isLocalWorkspace) {
-      setStateField("pluginStatus", "OpenWork server unavailable. Connect to manage plugins.");
+      setStateField("pluginStatus", `${readProductBrand().appName} server unavailable. Connect to manage plugins.`);
       return;
     }
 
@@ -1278,7 +1279,7 @@ export function createExtensionsStore(options: {
     }
 
     if (hasOpenworkTarget) {
-      const message = "OpenWork server cannot write skills for this workspace.";
+      const message = `${readProductBrand().appName} server cannot write skills for this workspace.`;
       setStateField("skillsStatus", message);
       return { ok: false, message };
     }
@@ -1415,7 +1416,7 @@ export function createExtensionsStore(options: {
     }
 
     if (hasOpenworkTarget) {
-      setStateField("skillsStatus", "OpenWork server cannot read skills for this workspace.");
+      setStateField("skillsStatus", `${readProductBrand().appName} server cannot read skills for this workspace.`);
       return null;
     }
 
@@ -1478,7 +1479,7 @@ export function createExtensionsStore(options: {
     }
 
     if (hasOpenworkTarget) {
-      setStateField("skillsStatus", "OpenWork server cannot write skills for this workspace.");
+      setStateField("skillsStatus", `${readProductBrand().appName} server cannot write skills for this workspace.`);
       return;
     }
 

@@ -39,3 +39,23 @@ test("Windows passes each proxy setting once, whatever its spelling", () => {
   assert.deepEqual(names.sort(), ["HTTPS_PROXY", "NO_PROXY"]);
   assert.equal(Object.values(env).find((value) => value.includes("internal")), "internal.example.test,localhost,127.0.0.1,::1");
 });
+
+test("the engine gets the ParaFrames endpoint and the Seyali host settings it reads", () => {
+  const env = inheritedEngineEnv({ PARAFRAMES_MODEL_API_KEY: "sey_member" }, {
+    PATH: "/usr/bin",
+    PARAFRAMES_MODEL_BASE_URL: "https://ai.internal.paraframes.org/v1",
+    PARAFRAMES_MODEL_API_KEY: "sey_machine",
+    PARAFRAMES_MODELS: "qwen-coder,claude-opus",
+    SEYALI_MODEL_HOSTS: "*.internal.paraframes.org",
+    SEYALI_GATEWAY_ORIGIN: "https://ai.internal.paraframes.org",
+    PARAFRAMES_UNRELATED: "private",
+  }, "linux");
+  assert.deepEqual(env, {
+    PATH: "/usr/bin",
+    PARAFRAMES_MODEL_BASE_URL: "https://ai.internal.paraframes.org/v1",
+    PARAFRAMES_MODEL_API_KEY: "sey_member",
+    PARAFRAMES_MODELS: "qwen-coder,claude-opus",
+    SEYALI_MODEL_HOSTS: "*.internal.paraframes.org",
+    SEYALI_GATEWAY_ORIGIN: "https://ai.internal.paraframes.org",
+  });
+});

@@ -1,5 +1,6 @@
 import { type DenSettings, readDenSettings, resolveDenBaseUrls } from "./den";
-import { desktopFetchViaMain } from "./desktop";
+import { desktopFetchViaMain, readDesktopDistributionInfo } from "./desktop";
+import { externalTelemetryAllowed, openworkServicesOffered } from "./enterprise-activation";
 import { isDesktopRuntime } from "./runtime-env";
 
 const INGEST_PATH = "/v1/telemetry/ingest";
@@ -31,8 +32,12 @@ let flushTimer: ReturnType<typeof setTimeout> | null = null;
 const FLUSH_INTERVAL_MS = 10_000;
 const MAX_BATCH_SIZE = 50;
 
+export function denTelemetryAllowed(settings: Pick<DenSettings, "baseUrl">): boolean {
+  return externalTelemetryAllowed(readDesktopDistributionInfo()) || openworkServicesOffered(settings.baseUrl);
+}
+
 export function resolveDenTelemetryIngestUrl(settings: DenSettings): string | null {
-  if (!settings.authToken) return null;
+  if (!settings.authToken || !denTelemetryAllowed(settings)) return null;
 
   const baseUrls = resolveDenBaseUrls({
     baseUrl: settings.baseUrl,
@@ -43,7 +48,7 @@ export function resolveDenTelemetryIngestUrl(settings: DenSettings): string | nu
 }
 
 export function telemetryContextKey(settings: DenSettings): string | null {
-  if (!settings.authToken) return null;
+  if (!settings.authToken || !denTelemetryAllowed(settings)) return null;
   return JSON.stringify([settings.baseUrl, settings.apiBaseUrl ?? null, settings.authToken, settings.activeOrgId ?? null]);
 }
 

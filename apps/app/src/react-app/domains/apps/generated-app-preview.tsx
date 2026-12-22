@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { useLayoutEffect, useMemo, useState } from "react";
 import type { GeneratedArtifactViewRevision, WorkflowArtifactPayload } from "@openwork/types/workflows";
 import { McpAppSandboxView, type McpAppSandboxViewProps } from "@/components/chat/mcp-app-frame";
@@ -43,7 +44,7 @@ export function GeneratedAppPreview({ html, payload, title, revision, presentati
   }
   const frameProps: McpAppSandboxViewProps = {
     origin, app: resource, toolName: title, inputArguments: PREVIEW_ARGUMENTS, result,
-    unavailableNotice: "This artifact could not open. Try reopening it, or ask OpenWork to fix the preview.",
+    unavailableNotice: `This artifact could not open. Try reopening it, or ask ${readProductBrand().appName} to fix the preview.`,
     presentation,
   };
   if (presentation === "dashboard" && geometry) {

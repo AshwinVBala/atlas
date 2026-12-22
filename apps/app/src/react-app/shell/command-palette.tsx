@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import { agentDisplayName } from "../kernel/capability-draft";
 import {
   useEffect,
@@ -56,6 +57,7 @@ import { useOrganizationNavigation } from "@/react-app/infra/organization-naviga
 import { buildCommandPaletteSettingsItems } from "./command-palette-settings";
 import { assignmentLabel, buildSessionGroupActions, type AssignmentKind } from "@/react-app/domains/session/sidebar/session-menu-actions";
 import { sessionGroupActionsToPalette } from "./command-palette-session-actions";
+import { defaultShellConfig } from "./shell-config";
 
 export type { PaletteItem } from "./command-palette-search";
 
@@ -206,6 +208,7 @@ export function CommandPalette(props: CommandPaletteProps) {
   const currentModelTitle = currentModelOption ? publicModelTitle(currentModelOption) : undefined;
   const checkDesktopRestriction = useCheckDesktopRestriction();
 
+  const { docsButton, feedbackButton } = defaultShellConfig();
   const rootItems = useMemo<PaletteItem[]>(() => [
     {
       id: "new-session",
@@ -318,7 +321,7 @@ export function CommandPalette(props: CommandPaletteProps) {
         setMode("accessible-items");
       },
     },
-    {
+    ...(docsButton ? [{
       id: "open-docs",
       title: t("session.support_docs"),
       meta: t("session.cmd_settings_meta"),
@@ -328,8 +331,8 @@ export function CommandPalette(props: CommandPaletteProps) {
         props.onClose();
         openUrl("https://openwork.dev/docs");
       },
-    },
-    {
+    }] : []),
+    ...(feedbackButton ? [{
       id: "open-feedback",
       title: t("session.support_feedback"),
       meta: t("session.cmd_settings_meta"),
@@ -339,8 +342,8 @@ export function CommandPalette(props: CommandPaletteProps) {
         props.onClose();
         openUrl("https://openwork.dev/feedback");
       },
-    },
-  ], [accessibleTargetCount, canMoveCurrentSessionToGroup, hasNestedModelPicker, props, sessionGroupCount, currentModelTitle, modelControls, shortcutOs]);
+    }] : []),
+  ], [accessibleTargetCount, canMoveCurrentSessionToGroup, docsButton, feedbackButton, hasNestedModelPicker, props, sessionGroupCount, currentModelTitle, modelControls, shortcutOs]);
 
   const organization = useOrganizationNavigation();
   const settingsItems = useMemo(
@@ -423,7 +426,7 @@ export function CommandPalette(props: CommandPaletteProps) {
       : []),
     {
       id: "cloud.sign_in",
-      title: "Sign in to OpenWork Cloud",
+      title: `Sign in to ${readProductBrand().cloudName}`,
       keywords: ["login", "account", "organization", "org", "den", "cloud"],
       group: ACTIONS_GROUP,
       action: () => {

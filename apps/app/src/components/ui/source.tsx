@@ -6,12 +6,18 @@ import {
   HoverCardTrigger,
 } from "@/components/ui/hover-card"
 import { cn } from "@/lib/utils"
+import { thirdPartyRequestsAllowed } from "@/app/lib/enterprise-activation"
 import { createContext, useContext } from "react"
 
 const SourceContext = createContext<{
   href: string
   domain: string
 } | null>(null)
+
+function sourceFaviconUrl(href: string): string | null {
+  if (!thirdPartyRequestsAllowed()) return null
+  return `https://www.google.com/s2/favicons?sz=64&domain_url=${encodeURIComponent(href)}`
+}
 
 function useSourceContext() {
   const ctx = useContext(SourceContext)
@@ -54,17 +60,16 @@ export function SourceTrigger({
 }: SourceTriggerProps) {
   const { href, domain } = useSourceContext()
   const labelToShow = label ?? domain.replace("www.", "")
+  const favicon = showFavicon ? sourceFaviconUrl(href) : null
 
   return (
     <HoverCardTrigger render={<a href={href} target="_blank" rel="noopener noreferrer" className={cn(
                 "bg-muted text-muted-foreground hover:bg-muted-foreground/30 hover:text-primary inline-flex h-5 max-w-32 items-center gap-1 overflow-hidden rounded-full py-0 text-xs no-underline transition-colors duration-150",
-                showFavicon ? "pe-2 ps-1" : "px-1",
+                favicon ? "pe-2 ps-1" : "px-1",
                 className
-              )} />}>{showFavicon && (
+              )} />}>{favicon && (
                 <img
-                  src={`https://www.google.com/s2/favicons?sz=64&domain_url=${encodeURIComponent(
-                    href
-                  )}`}
+                  src={favicon}
                   alt="favicon"
                   width={14}
                   height={14}
@@ -86,6 +91,7 @@ export function SourceContent({
   className,
 }: SourceContentProps) {
   const { href, domain } = useSourceContext()
+  const favicon = sourceFaviconUrl(href)
 
   return (
     <HoverCardContent className={cn("w-80 p-0 shadow-xs", className)}>
@@ -96,15 +102,15 @@ export function SourceContent({
         className="flex flex-col gap-2 p-3"
       >
         <div className="flex items-center gap-1.5">
-          <img
-            src={`https://www.google.com/s2/favicons?sz=64&domain_url=${encodeURIComponent(
-              href
-            )}`}
-            alt="favicon"
-            className="size-4 rounded-full"
-            width={16}
-            height={16}
-          />
+          {favicon && (
+            <img
+              src={favicon}
+              alt="favicon"
+              className="size-4 rounded-full"
+              width={16}
+              height={16}
+            />
+          )}
           <div className="text-primary truncate text-sm">
             {domain.replace("www.", "")}
           </div>

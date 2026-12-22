@@ -97,7 +97,7 @@
       "purpose": "Brand icons for MCP and extension cards when a built-in local icon is not available.",
       "requirement": "optional",
       "blockedEffect": "Some provider icons are missing; the app still works.",
-      "override": null
+      "override": "A branded build on its own organization server never requests it and uses bundled icons or a letter mark"
     },
     {
       "host": "code.claude.com",
@@ -133,7 +133,7 @@
       "purpose": "Hosted gateway for desktop Auto free inference, including anonymous and signed-in member free-access sessions, status, model catalog, and chat requests.",
       "requirement": "optional",
       "blockedEffect": "Desktop Auto free inference is unavailable; separately configured BYOK and local providers remain usable.",
-      "override": "OPENWORK_FREE_INFERENCE_ORIGIN; OPENWORK_DISABLE_FREE_INFERENCE disables the free route"
+      "override": "OPENWORK_FREE_INFERENCE_ORIGIN; OPENWORK_DISABLE_FREE_INFERENCE disables the free route, and a branded build (OPENWORK_PRODUCT_NAME) never offers it"
     },
     {
       "host": "linear.app",
@@ -214,7 +214,7 @@
       "purpose": "First-party OpenCode model catalog mirror passed to managed OpenCode as OPENCODE_MODELS_URL.",
       "requirement": "required-in-practice",
       "blockedEffect": "The model catalog is unavailable or degraded; model selection may be stale or incomplete.",
-      "override": "OPENCODE_MODELS_URL"
+      "override": "OPENCODE_MODELS_URL; a branded build (OPENWORK_PRODUCT_NAME) turns the catalog fetch off"
     },
     {
       "host": "release-assets.githubusercontent.com",
@@ -313,7 +313,7 @@
       "purpose": "Favicon image service and the embedded browser panel's user-created new-tab page.",
       "requirement": "optional",
       "blockedEffect": "Favicons may be missing and the browser panel's new tab page may not load.",
-      "override": null
+      "override": "A branded build on its own organization server shows no favicons and opens new browser tabs blank"
     },
     {
       "host": "www.googleapis.com",

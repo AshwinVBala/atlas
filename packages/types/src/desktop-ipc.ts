@@ -163,6 +163,8 @@ export type DesktopDistributionInfo = {
   requireSignin: boolean;
   requireActivation: boolean;
   branded?: boolean;
+  controlPlaneName?: string | null;
+  logoUrl?: string | null;
 };
 
 /** Org + first-skill identity shared by the handoff and prepared records. */

@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { DenApiError, resolveDenBaseUrls, resolveFetch, type DenSettings } from "@/app/lib/den";
 import { desktopStreamFetch, hasDesktopStreamFetch } from "@/app/lib/desktop";
 import { setV2ExternalEngine, type V2ExternalEngineOperations } from "@/app/lib/opencode-v2-adapter";
@@ -11,7 +12,7 @@ const engineFetches = new Map<string, { fetch: typeof fetch; abort: AbortControl
 
 export class CloudEngineStreamingUnavailableError extends Error {
   constructor() {
-    super("Live Cloud chat events are not available over the Desktop Den connection.");
+    super(`Live Cloud chat events are not available over the Desktop ${readProductBrand().controlPlaneName} connection.`);
     this.name = "CloudEngineStreamingUnavailableError";
   }
 }

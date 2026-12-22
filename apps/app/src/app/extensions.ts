@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 export type ReloadReason = "plugins" | "skills" | "mcp" | "config" | "agents" | "commands";
 
 export type OpenWorkExtensionSourceFormat =
@@ -144,26 +145,26 @@ export const BUILT_IN_OPENWORK_EXTENSION_MANIFESTS: OpenWorkExtensionManifest[] 
   {
     schemaVersion: 1,
     id: "openwork-browser",
-    name: "OpenWork Browser",
-    description: "Automate the built-in browser panel that stays visible inside OpenWork.",
+    name: `${readProductBrand().appName} Browser`,
+    description: `Automate the built-in browser panel that stays visible inside ${readProductBrand().appName}.`,
     source: { format: "openwork-builtin", origin: "builtin", trusted: true },
     icon: { src: "/openwork-mark.svg" },
-    composer: { prompt: "Use the OpenWork Browser extension to " },
+    composer: { prompt: `Use the ${readProductBrand().appName} Browser extension to ` },
     setup: {
-      instructions: "OpenWork Browser is ready by default in desktop workspaces.",
+      instructions: `${readProductBrand().appName} Browser is ready by default in desktop workspaces.`,
     },
     resources: [
       {
         type: "opencode-plugin",
         id: "openwork-chrome-devtools",
-        label: "OpenWork browser tools",
+        label: `${readProductBrand().appName} browser tools`,
         required: true,
       },
     ],
     contributions: [
       { type: "settings-panel", ref: "openwork.browser.settings", location: "settings-detail" },
       { type: "session-side-panel", ref: "openwork.browser.panel", location: "session-right-pane" },
-      { type: "composer-prompt", prompt: "Use the OpenWork Browser extension to ", location: "composer" },
+      { type: "composer-prompt", prompt: `Use the ${readProductBrand().appName} Browser extension to `, location: "composer" },
     ],
     enablement: [
       { type: "toggle-enabled", ref: "openwork-browser", label: "Enabled" },

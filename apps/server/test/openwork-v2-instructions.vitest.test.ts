@@ -68,6 +68,17 @@ test("the engine's opening line names OpenWork, and an agent's own prompt is lef
   expect(() => nameOpenWork(undefined)).not.toThrow();
 });
 
+test("a branded build names its product in the engine's opening line and the instructions", () => {
+  const engine = [{ type: "text", text: "You are an AI agent running in OpenCode, a coding agent harness. Help the user." }];
+  nameOpenWork(engine, "Seyali Agent");
+  expect(engine[0]?.text).toBe("You are an AI agent running in Seyali Agent, an app for everyday work built on the OpenCode engine. Help the user.");
+  const instructions = buildOpenWorkV2Instructions(false, undefined, false, "Seyali Agent");
+  expect(instructions.startsWith("You are Seyali Agent. People hand off everyday work here")).toBe(true);
+  expect(instructions).toContain("they mean the Seyali Agent app");
+  expect(instructions).toContain("## Seyali Agent app");
+  expect(instructions).not.toContain("You are OpenWork");
+});
+
 test("delegation and thread routing preserve the requested kind of work", () => {
   for (const connected of [false, true]) {
     const instructions = buildOpenWorkV2Instructions(connected);

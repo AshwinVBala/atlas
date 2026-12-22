@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import type { DenCloudInstance, DenCloudInstanceUpdateDeferral, DenCloudStartupFailure } from "@/app/lib/den";
 
 export function cloudWorkspaceFailureLogFields(failure: DenCloudStartupFailure) {
@@ -59,7 +60,7 @@ export function cloudWorkspaceTakeoverCopy(input: {
   if (input.variant === "access-required") {
     return {
       title: "OpenWork Web needs an active plan",
-      body: "Your organization does not have an active OpenWork Web subscription or complimentary access. Get OpenWork Web in Den to start your cloud workspace.",
+      body: `Your organization does not have an active OpenWork Web subscription or complimentary access. Get OpenWork Web in ${readProductBrand().controlPlaneName} to start your cloud workspace.`,
     };
   }
   if (input.variant === "failed") {
@@ -71,7 +72,7 @@ export function cloudWorkspaceTakeoverCopy(input: {
   if (input.variant === "unavailable") {
     return {
       title: "Couldn’t check your workspace",
-      body: "OpenWork Cloud didn’t answer. Your sandbox may still be running, so try checking again.",
+      body: `${readProductBrand().cloudName} didn’t answer. Your sandbox may still be running, so try checking again.`,
     };
   }
   if (input.slow) {

@@ -610,6 +610,14 @@
       "development": "./src/desktop-ipc.ts",
       "default": "./src/desktop-ipc.ts"
     },
+    "./product-brand": {
+      "types": {
+        "openwork-build": "./dist/types/src/product-brand.d.ts",
+        "default": "./src/product-brand.ts"
+      },
+      "development": "./src/product-brand.ts",
+      "default": "./src/product-brand.ts"
+    },
     "./connect-link": {
       "types": {
         "openwork-build": "./dist/types/src/connect-link.d.ts",

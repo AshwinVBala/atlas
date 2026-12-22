@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import {
   engineInfo,
   engineStart,
@@ -155,7 +156,7 @@ export async function ensureDesktopLocalOpenworkConnection(
     const info = await waitForReadyLocalOpenworkServerInfo();
     if (!isReadyLocalOpenworkServerInfo(info) || !info.baseUrl) {
       captureOnboardingEvent("onboarding_engine_failed", { reason: "readiness_timeout" });
-      throw new Error("OpenWork server did not become ready after activation.");
+      throw new Error(`${readProductBrand().appName} server did not become ready after activation.`);
     }
 
     const previousSettings = readOpenworkServerSettings();

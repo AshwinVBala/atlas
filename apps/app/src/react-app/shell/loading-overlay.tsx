@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import { useEffect, useState } from "react";
 import { useLocation } from "react-router";
 import type { RecoveryActionResult, RecoveryRelease } from "@/app/lib/desktop";
@@ -127,7 +128,7 @@ export function LoadingOverlay() {
         {error ? (
           <div className="flex w-full flex-col gap-3 text-[12px] leading-5">
             <div className="text-base font-medium text-dls-primary">
-              {engineTimedOut ? "OpenWork couldn't start in time" : "OpenWork couldn't start"}
+              {engineTimedOut ? `${readProductBrand().appName} couldn't start in time` : `${readProductBrand().appName} couldn't start`}
             </div>
             <div className="text-dls-secondary">
               {engineTimedOut

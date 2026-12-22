@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import { useCallback, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleCheck, CircleDashed, LoaderCircle, Lock, Monitor, MonitorCheck, MonitorCog, MonitorOff, MonitorX, type LucideIcon } from "lucide-react";
@@ -180,8 +181,8 @@ export function ComputerUseSettings({ enabled }: { enabled: boolean }) {
             title="macOS permissions"
             count={verified ? `${PERMISSIONS.length - missing.length} of ${PERMISSIONS.length} on` : undefined}
             footnote={missing.length
-              ? <>In System Settings, turn on {helper}, the helper OpenWork uses for computer use. If macOS offers Quit &amp; Reopen, either choice is fine: OpenWork stays open. {SEEN}</>
-              : <>macOS lists both under {helper}, the helper OpenWork uses for computer use. {SEEN}</>}
+              ? <>In System Settings, turn on {helper}, the helper {readProductBrand().appName} uses for computer use. If macOS offers Quit &amp; Reopen, either choice is fine: {readProductBrand().appName} stays open. {SEEN}</>
+              : <>macOS lists both under {helper}, the helper {readProductBrand().appName} uses for computer use. {SEEN}</>}
           >
             {PERMISSIONS.map((permission) => {
               const on = verified?.[permission.id] === true;
@@ -459,9 +460,9 @@ export function RememberedFileSharing() {
 const PRIVATE_VALUES_REFRESH_MS = 15_000;
 
 const PRIVATE_VALUE_SWITCHES: Array<{ name: PrivateValueSwitch; title: string; description: string }> = [
-  { name: "commands", title: "Get values from commands", description: "OpenWork runs a command you approve, such as your password manager's, and puts what it prints where it is needed: a website field, a program or a request." },
-  { name: "paste", title: "Paste values into the card", description: "The agent asks, you paste the value into OpenWork's own card, and it goes straight to where it is needed." },
-  { name: "keep", title: "Keep a pasted value for the chat", description: "Offers to keep a value you paste until the chat ends or OpenWork quits, so you paste it once." },
+  { name: "commands", title: "Get values from commands", description: `${readProductBrand().appName} runs a command you approve, such as your password manager's, and puts what it prints where it is needed: a website field, a program or a request.` },
+  { name: "paste", title: "Paste values into the card", description: `The agent asks, you paste the value into ${readProductBrand().appName}'s own card, and it goes straight to where it is needed.` },
+  { name: "keep", title: "Keep a pasted value for the chat", description: `Offers to keep a value you paste until the chat ends or ${readProductBrand().appName} quits, so you paste it once.` },
 ];
 
 function OrganizationSet({ children = "Set by your organization" }: { children?: ReactNode }) {
@@ -574,7 +575,7 @@ export function PrivateValues() {
       <div data-testid="settings-private-values-activity">
         <Group title="Activity">
           {activity.length ? [...activity].sort((a, b) => b.at - a.at).map((entry) => <PrivateValueActivityRow key={entry.id} entry={entry} />)
-            : <Row className="items-center"><LayoutSectionItemDescription>No uses since OpenWork started.</LayoutSectionItemDescription></Row>}
+            : <Row className="items-center"><LayoutSectionItemDescription>No uses since {readProductBrand().appName} started.</LayoutSectionItemDescription></Row>}
         </Group>
       </div>
     </LayoutSection>

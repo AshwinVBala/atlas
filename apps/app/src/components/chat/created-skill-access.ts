@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { createDenClient, readDenSettings } from "@/app/lib/den"
 import type { DenLibraryAccessGrant, DenLibraryOrgDirectory } from "@/app/lib/den-library"
 import type { ConfirmedSkillAccess, SkillRecipient } from "@/lib/created-skill"
@@ -20,7 +21,7 @@ export async function readCreatedSkillAccess(pluginId: string): Promise<Confirme
   const settings = readDenSettings()
   const token = settings.authToken?.trim()
   const organizationId = settings.activeOrgId?.trim()
-  if (!token || !organizationId) throw new Error("Sign in to OpenWork Cloud to check who can use this skill.")
+  if (!token || !organizationId) throw new Error(`Sign in to ${readProductBrand().cloudName} to check who can use this skill.`)
   const client = createDenClient({ baseUrl: settings.baseUrl, apiBaseUrl: settings.apiBaseUrl, token })
   const [grants, directory] = await Promise.all([
     client.listPluginAccess(organizationId, pluginId),

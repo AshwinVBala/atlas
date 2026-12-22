@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { useSyncExternalStore } from "react";
 
 import { t } from "../../../i18n";
@@ -792,7 +793,7 @@ export function createOpenworkServerStore(options: CreateOpenworkServerStoreOpti
   };
 
   const getSnapshot = () => {
-    if (!snapshot) throw new Error("OpenWork server snapshot was not initialized.");
+    if (!snapshot) throw new Error(`${readProductBrand().appName} server snapshot was not initialized.`);
     return snapshot;
   };
 

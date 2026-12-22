@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import { useCallback, useEffect, useReducer, useState, useSyncExternalStore } from "react";
 import { useNavigate } from "react-router";
 
@@ -185,7 +186,7 @@ export function WelcomeRoute() {
           list = null;
         }
         if (!list) {
-          throw new Error("OpenWork server is unavailable. Start or reconnect the server before creating a workspace.");
+          throw new Error(`${readProductBrand().appName} server is unavailable. Start or reconnect the server before creating a workspace.`);
         }
         captureAnalyticsEvent("workspace_created", { workspace_type: "local" });
         const createdId =

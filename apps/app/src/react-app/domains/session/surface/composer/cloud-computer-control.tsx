@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { lazy, Suspense, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { DenClient } from "@/app/lib/den";
@@ -10,7 +11,7 @@ import { ComputerSetupDialog } from "./computer-setup-dialog";
 
 export type CloudDirectoryClient = Pick<DenClient, "listCloudChatComputers"> & Partial<Pick<DenClient, "listRemoteDevices" | "listMemberSessions">>;
 
-const steps = "On the computer you want to use, open OpenWork → Settings → Devices. Turn on Computer sharing and allow Cloud chats. Sharing folders is optional.";
+const steps = `On the computer you want to use, open ${readProductBrand().appName} → Settings → Devices. Turn on Computer sharing and allow Cloud chats. Sharing folders is optional.`;
 const CloudSandboxDialog = lazy(() => import("@/react-app/shell/cloud-sandbox-dialog"));
 
 function supportsRegistration(client: CloudDirectoryClient): client is DenClient {

@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
 import type { UpdateAttempt, UpdateCheckResult, UpdateTrigger } from "@openwork/product-analytics";
@@ -595,7 +596,7 @@ export function useElectronUpdaterState(options: UseElectronUpdaterStateOptions)
         if (!currentVersion) {
           reported = true;
           updateAnalytics.checkFailed(currentVersion, attempt, undefined, { reason: "version_unavailable", responsible: "openwork" });
-          throw new Error("Could not determine the installed OpenWork version.");
+          throw new Error(`Could not determine the installed ${readProductBrand().appName} version.`);
         }
 
         const selection = await resolveFreshStableDesktopUpdate({
@@ -606,7 +607,7 @@ export function useElectronUpdaterState(options: UseElectronUpdaterStateOptions)
         if (!selection) {
           reported = true;
           updateAnalytics.checkFailed(currentVersion, attempt, undefined, { reason: "release_inventory_invalid", responsible: "openwork" });
-          throw new Error("Den returned an invalid desktop release inventory.");
+          throw new Error(`${readProductBrand().controlPlaneName} returned an invalid desktop release inventory.`);
         }
         if (selection.kind === "blocked") {
           finish("blocked", selection.latestPublishedVersion);

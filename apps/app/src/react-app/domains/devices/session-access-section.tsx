@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { RemoteSessionAccessMode } from "@openwork/types/automations";
@@ -25,7 +26,7 @@ export function lockedReason(mode: RemoteSessionAccessMode, state: RemoteSession
   if (mode === "off") return null;
   if (state.ceiling === "off") return "Your organization has turned this off.";
   if (mode === "created") return null;
-  if (!state.supported) return "Sign in again or update OpenWork to use this.";
+  if (!state.supported) return `Sign in again or update ${readProductBrand().appName} to use this.`;
   if (state.ceiling === null) return NOT_CONNECTED;
   if (state.ceiling === "created") return "Your organization only allows tasks started remotely.";
   return null;

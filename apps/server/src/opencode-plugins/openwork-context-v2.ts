@@ -45,7 +45,7 @@ type Context = Omit<CloudSkillContext, "session"> & {
   };
   mcp?: { list(): Promise<unknown> };
   location?: { directory?: string };
-  options: { url: string; token: string; browser?: { url: string; token: string }; sandbox?: { url: string; token: string } };
+  options: { url: string; token: string; productName?: string; browser?: { url: string; token: string }; sandbox?: { url: string; token: string } };
   tool: {
     transform(callback: (editor: { add(tool: Tool): void; update?(id: string, edit: (tool: { description: string }) => void): void }) => void): Promise<{ dispose(): Promise<void> }>;
     reload?(): Promise<void>;
@@ -279,7 +279,7 @@ export default {
       return cloudCheck.connected;
     };
     const scope = await context.session?.hook?.("context", async event => {
-      nameOpenWork(event.system);
+      nameOpenWork(event.system, context.options.productName);
       const open = new Set([...groupsUsedIn(event.messages, scoped), ...opened.get(event.sessionID)]);
       const hasMedia = MEDIA_READ_TOOLS.some(name => Object.hasOwn(event.tools, name));
       const [cloud, media] = await Promise.all([open.has("cloud") || cloudReady(), hasMedia && mediaEnabled()]);

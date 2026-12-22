@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import { useState, type ComponentType } from "react";
 import { computerState, projectComputer } from "@openwork/computers";
 import { COMPUTER_STATE_LABELS, computerFolderSchema, type ComputerAccessSetting, type ComputerOwnerChoice } from "@openwork/types/den/computers";
@@ -73,7 +74,7 @@ export function DevicesContent({ context, computersEnabled, cloudChatsEnabled = 
     {outcome ? <p role="status" data-testid="device-outcome" className="text-sm">{outcome}</p> : null}
     {query.isError ? <div role="alert" className="flex flex-wrap items-center gap-3 text-sm"><span>Couldn't refresh devices. {errorMessage(query.error)}</span><Button size="sm" variant="outline" onClick={() => void query.refetch()}>Try again</Button></div> : null}
     {query.isPending ? <div aria-label="Checking devices" className="space-y-3">{[0, 1, 2].map(i => <div key={i} className="h-12 animate-pulse rounded bg-muted motion-reduce:animate-none" />)}</div> : null}
-    {!query.isPending && !query.isError && devices.length === 0 ? <p className="text-sm text-muted-foreground">Sign in to OpenWork Desktop to add your computer, or register a cloud VM. Registering a VM doesn't grant access or start it.</p> : null}
+    {!query.isPending && !query.isError && devices.length === 0 ? <p className="text-sm text-muted-foreground">Sign in to {readProductBrand().appName} Desktop to add your computer, or register a cloud VM. Registering a VM doesn't grant access or start it.</p> : null}
     {(["desktop", "vm"] as const).map(kind => <LayoutSection key={kind}>
       <LayoutSectionHeader><LayoutSectionTitle>{kind === "desktop" ? "Your computers" : "Cloud computers"}</LayoutSectionTitle></LayoutSectionHeader>
       {devices.filter(device => device.kind === kind).map(device => <DeviceRow key={device.id} device={device} context={context} thisDevice={isThisComputer(device, context.organizationId, thisDeviceId)} computersEnabled={computersEnabled} onAction={begin} />)}
@@ -106,7 +107,7 @@ function DeviceRow({ device, context, thisDevice, computersEnabled, onAction }: 
       <div className="w-8 shrink-0">{device.canRename || canDisconnect || device.canRemove ? <DropdownMenu><DropdownMenuTrigger render={<Button size="icon-sm" variant="ghost" aria-label={`Manage ${device.label}`} />}><MoreHorizontal className="size-4" /></DropdownMenuTrigger><DropdownMenuContent align="end">{device.canRename ? <DropdownMenuItem onClick={() => onAction({ kind: "rename", device })}>{computersEnabled && isOwnRegisteredVm(device) ? t("common.edit") : "Rename"}</DropdownMenuItem> : null}{canDisconnect ? <DropdownMenuItem onClick={() => onAction({ kind: "disconnect", device })}>Disconnect</DropdownMenuItem> : null}{device.canRemove ? <DropdownMenuItem onClick={() => onAction({ kind: "remove", device })}>Remove</DropdownMenuItem> : null}</DropdownMenuContent></DropdownMenu> : null}</div>
     </div>
     {disconnected ? <p className="mt-1 text-sm text-muted-foreground">Sign in on it again to reconnect.</p> : device.statusDetail ? <p className="mt-1 text-sm text-muted-foreground">{device.statusDetail}</p> : null}
-    <div className="mt-1 text-xs text-muted-foreground">{device.lastSeenAt ? <>Last reported <time dateTime={device.lastSeenAt}>{dateLabel(device.lastSeenAt)}</time></> : "No report received"}{version ? ` — OpenWork ${version}` : ""}</div>
+    <div className="mt-1 text-xs text-muted-foreground">{device.lastSeenAt ? <>Last reported <time dateTime={device.lastSeenAt}>{dateLabel(device.lastSeenAt)}</time></> : "No report received"}{version ? ` — ${readProductBrand().appName} ${version}` : ""}</div>
     <details className="group mt-2" open={open} onToggle={event => setOpen(event.currentTarget.open)}><summary className="flex w-fit cursor-pointer items-center gap-1 text-xs text-muted-foreground"><ChevronRight className="size-3 transition-transform group-open:rotate-90 motion-reduce:transition-none" />Recent events</summary>
       {open ? <div className="mt-2 space-y-2 text-xs">{detail.isPending ? <div aria-label="Checking recent events" className="h-8 animate-pulse rounded bg-muted motion-reduce:animate-none" /> : null}{detail.isError ? <div role="alert">Couldn't read recent events. <Button size="sm" variant="ghost" onClick={() => void detail.refetch()}>Try again</Button></div> : null}{detail.data?.events.map(event => <div key={event.id} className="flex flex-wrap justify-between gap-x-4"><span>{event.message}</span><time className="text-muted-foreground" dateTime={event.createdAt}>{dateLabel(event.createdAt)}</time></div>)}{detail.data?.events.length === 0 ? <p className="text-muted-foreground">No recent events.</p> : null}</div> : null}
     </details>
@@ -168,14 +169,14 @@ export function DeviceDialog({ action, context, computersEnabled, onClose, onReg
         await mutations.rename.mutateAsync({ deviceId: action.device.id, label: label.trim() });
       } else if (action.kind === "disconnect") {
         const { signedOut } = await mutations.disconnect.mutateAsync(action.device.id);
-        onClose(signedOut ? "Disconnected. OpenWork was signed out on that computer." : "Disconnected. It can't act as a computer until someone signs in on it again.");
+        onClose(signedOut ? `Disconnected. ${readProductBrand().appName} was signed out on that computer.` : "Disconnected. It can't act as a computer until someone signs in on it again.");
         return;
       } else await mutations.remove.mutateAsync(action.device.id);
       onClose();
     } catch (cause) { setError(errorMessage(cause)); }
   }
   return <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}><DialogContent showCloseButton={!busy}>
-    <DialogHeader><DialogTitle>{title}</DialogTitle>{action.kind === "disconnect" ? <DialogDescription>OpenWork on that computer is signed out and it stops taking tasks and sharing sessions. Sign in on it again to reconnect it.</DialogDescription> : action.kind === "remove" ? <DialogDescription>Remove it from this organization's list. This won't stop or delete the computer. {action.device.disconnectedAt ? "It appears again if someone signs in on it." : "A desktop can appear again when it next reports."}</DialogDescription> : null}</DialogHeader>
+    <DialogHeader><DialogTitle>{title}</DialogTitle>{action.kind === "disconnect" ? <DialogDescription>{readProductBrand().appName} on that computer is signed out and it stops taking tasks and sharing sessions. Sign in on it again to reconnect it.</DialogDescription> : action.kind === "remove" ? <DialogDescription>Remove it from this organization's list. This won't stop or delete the computer. {action.device.disconnectedAt ? "It appears again if someone signs in on it." : "A desktop can appear again when it next reports."}</DialogDescription> : null}</DialogHeader>
     <form onSubmit={event => void save(event)} className="grid gap-4">
       {!confirming ? <div className="grid gap-2"><Label htmlFor="device-label">Name</Label><Input id="device-label" value={label} onChange={event => setLabel(event.target.value)} required maxLength={80} disabled={busy} /></div> : null}
       {action.kind === "register" ? <>

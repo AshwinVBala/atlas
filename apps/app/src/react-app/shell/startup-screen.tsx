@@ -1,9 +1,10 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import { use, type ReactNode } from "react";
 import { isOpenworkGatewayRuntime } from "@/app/lib/gateway-runtime";
 import { WebStartupScreen } from "./workspace-startup-status";
 
-export function StartupScreen({ message = "Starting OpenWork" }: { message?: string }) {
+export function StartupScreen({ message = `Starting ${readProductBrand().appName}` }: { message?: string }) {
   if (isOpenworkGatewayRuntime()) return <WebStartupScreen message={message} />;
   return (
     <div className="flex min-h-dvh items-center justify-center bg-dls-surface p-6 text-dls-primary">

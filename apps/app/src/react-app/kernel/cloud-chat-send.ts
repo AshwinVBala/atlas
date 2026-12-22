@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import {
   CLOUD_CHAT_MAX_FILES,
   CLOUD_CHAT_MAX_FILE_BYTES,
@@ -141,7 +142,7 @@ export function denRequestFailure(error: unknown): CloudSendFailure {
   if (error instanceof DenApiError) {
     return { code: error.code, message: error.message, retryable: error.status >= 500 }
   }
-  return { code: "request_failed", message: "Couldn't reach OpenWork. Check your connection and try again.", retryable: true }
+  return { code: "request_failed", message: `Couldn't reach ${readProductBrand().appName}. Check your connection and try again.`, retryable: true }
 }
 
 export function cloudChatSendFailure(payload: unknown, sent: { sessionId: string; messageId: string }): CloudSendFailure | null {

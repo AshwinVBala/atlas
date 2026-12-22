@@ -1,5 +1,6 @@
 "use client"
 
+import { readProductBrand } from "@/app/lib/desktop";
 import { useState } from "react"
 import { AlertTriangle, CalendarClock, Check, ChevronRight } from "lucide-react"
 import type { DynamicToolUIPart, UIMessage } from "ai"
@@ -21,6 +22,7 @@ import { isDesktopRuntime } from "@/app/lib/runtime-env"
 import {
   automationCreationPlacement,
   useAutomationDeploymentEnabled,
+  useCloudAutomationsOff,
   useAutomationSimpleReview,
   useDesktopAutomationsEnabled,
 } from "@/react-app/domains/automations/automation-availability"
@@ -142,15 +144,16 @@ export function OpenWorkAutomationProposalTool({ part }: { part: DynamicToolUIPa
     retry: false,
   })
   const placementChoices = automationPlacementChoices({ targets: targetsQuery.data, desktopRuntime: isDesktopRuntime(), desktopAllowed })
+  const cloudAutomationsOff = useCloudAutomationsOff()
   const suggested: AutomationExecutionTarget = proposal?.schedule.kind === "calendar"
     ? "cloud"
-    : proposal?.executionTarget ?? automationCreationPlacement()
+    : proposal?.executionTarget ?? automationCreationPlacement(cloudAutomationsOff)
   const canUseChoices = automationCanUseChoices(placementChoices, automationCloudOptions(targetsQuery.data))
   const suggestedCanUse = initialCanUse(resolveAutomationPlacement(suggested, placementChoices), proposal?.model, canUseChoices)
   const canUse = canUseChoices.length === 0
     ? null
     : picked && canUseChoices.includes(picked) ? picked : canUseChoices.includes(suggestedCanUse) ? suggestedCanUse : canUseChoices[0]
-  const placement = canUse ? automationPlacementOf(canUse) : automationCreationPlacement()
+  const placement = canUse ? automationPlacementOf(canUse) : automationCreationPlacement(cloudAutomationsOff)
   const usesCloudDefault = canUse === "accounts"
   const providersQuery = useQuery({
     queryKey: ["den", "automations", organizationId, "models"],
@@ -196,11 +199,11 @@ export function OpenWorkAutomationProposalTool({ part }: { part: DynamicToolUIPa
   const blocker = !automationsEnabled
     ? "Automations are disabled for this deployment."
     : !signedIn
-      ? "Sign in to OpenWork Cloud to create this Automation."
+      ? `Sign in to ${readProductBrand().cloudName} to create this Automation.`
       : modelLookupFailed && !usesCloudDefault
         ? "Model availability could not be checked. Try again before creating this Automation."
         : proposal.schedule.kind === "calendar" && placement !== "cloud"
-          ? "Automations that run around meetings run in OpenWork Cloud, which isn't available for your account yet."
+          ? `Automations that run around meetings run in ${readProductBrand().cloudName}, which isn't available for your account yet.`
           : null
 
   const create = async () => {
@@ -252,7 +255,7 @@ export function OpenWorkAutomationProposalTool({ part }: { part: DynamicToolUIPa
     const where = targetsQuery.isLoading ? "Checking where this can run…" : canUse === "accounts"
       ? "In the cloud, using only your connected accounts."
       : placement === "cloud" ? "On your cloud computer, even when this computer is off."
-        : "On this computer. OpenWork needs to be open and connected at the scheduled time."
+        : `On this computer. ${readProductBrand().appName} needs to be open and connected at the scheduled time.`
     return (
       <div className="not-prose w-full max-w-2xl space-y-3 rounded-2xl border border-dls-border bg-dls-surface px-4 py-3"
         data-openwork-automation-proposal data-automation-created={created ?? undefined} data-automation-model-resolution={resolved?.resolution}>
@@ -313,7 +316,7 @@ export function OpenWorkAutomationProposalTool({ part }: { part: DynamicToolUIPa
           <p className="mt-0.5 text-xs text-dls-secondary">
             {created
               ? placement === "cloud"
-                ? "It runs on the schedule below in OpenWork Cloud."
+                ? `It runs on the schedule below in ${readProductBrand().cloudName}.`
                 : "It runs on the schedule below while this desktop is connected."
               : "Nothing was created yet. Review it, then create it if it looks right."}
           </p>
@@ -352,7 +355,7 @@ export function OpenWorkAutomationProposalTool({ part }: { part: DynamicToolUIPa
 
       <div className="flex items-center justify-between gap-3 border-t border-dls-border px-4 py-3">
         <p className="min-w-0 flex-1 text-xs text-dls-secondary">
-          {blocker ?? (placement === "cloud" ? "Automations run headlessly in OpenWork Cloud." : "Automations run on this desktop while it is connected.")}
+          {blocker ?? (placement === "cloud" ? `Automations run headlessly in ${readProductBrand().cloudName}.` : "Automations run on this desktop while it is connected.")}
         </p>
         {created ? (
           <Button

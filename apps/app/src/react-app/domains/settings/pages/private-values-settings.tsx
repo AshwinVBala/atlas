@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { useId } from "react";
 import { Lock } from "lucide-react";
 import { PRIVATE_VALUE_MEMBER_DIALS, PRIVATE_VALUE_MEMBER_DIAL_LABELS, type PrivateValueMemberDial } from "@openwork/types/den/private-value-layers";
@@ -55,8 +56,8 @@ type RemoveKind = DesktopCommandArgs<"computerRemovePrivateValue">[0];
 const REMOVE_KIND = { always: "grant", chat: "grant", exact: "always", kept: "kept", remembered: "remembered" } as const satisfies Record<Exclude<Use["kind"], "organization">, RemoveKind>;
 
 const USE_ATTRIBUTION: Record<Use["kind"], string> = {
-  always: "chose to always allow this", chat: "allowed this in one chat until OpenWork quits", exact: "allowed this exact use",
-  kept: "kept this in one chat until OpenWork quits", remembered: "remembered this source", organization: "allowed this",
+  always: "chose to always allow this", chat: `allowed this in one chat until ${readProductBrand().appName} quits`, exact: "allowed this exact use",
+  kept: `kept this in one chat until ${readProductBrand().appName} quits`, remembered: "remembered this source", organization: "allowed this",
 };
 
 export function PrivateValueSecretRow({ secret, changing, remove }: {

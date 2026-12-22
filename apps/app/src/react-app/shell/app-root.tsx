@@ -1,5 +1,6 @@
 /** @jsxImportSource react */
 
+import { readProductBrand } from "@/app/lib/desktop";
 import { UnassignedDraftContext, useUnassignedDraftKey } from "../domains/session/chat/unassigned-draft";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
@@ -253,8 +254,8 @@ function DenAuthControlActions() {
     requiresArgs: true,
     args: [
       { name: "grant", type: "string", required: true, description: "The raw handoff grant string." },
-      { name: "baseUrl", type: "string", required: false, description: "Optional Den base URL." },
-      { name: "apiBaseUrl", type: "string", required: false, description: "Optional Den API URL for a separately hosted API." },
+      { name: "baseUrl", type: "string", required: false, description: `Optional ${readProductBrand().controlPlaneName} base URL.` },
+      { name: "apiBaseUrl", type: "string", required: false, description: `Optional ${readProductBrand().controlPlaneName} API URL for a separately hosted API.` },
     ],
     execute: async (args) => {
       const value = args && typeof args === "object" ? args : {};
@@ -282,8 +283,8 @@ function DenAuthControlActions() {
     description: "Sign this computer in by approving a code on another computer. Requires this server's device sign-in feature.",
     sideEffect: "mutation",
     args: [
-      { name: "baseUrl", type: "string", required: false, description: "Optional Den base URL." },
-      { name: "apiBaseUrl", type: "string", required: false, description: "Optional separately hosted Den API URL." },
+      { name: "baseUrl", type: "string", required: false, description: `Optional ${readProductBrand().controlPlaneName} base URL.` },
+      { name: "apiBaseUrl", type: "string", required: false, description: `Optional separately hosted ${readProductBrand().controlPlaneName} API URL.` },
       { name: "force", type: "boolean", required: false, description: "Replace an existing sign-in (equivalent to --force)." },
       { name: "requestId", type: "string", required: false, description: "Public caller ID to scope later status and cancellation to this attempt." },
     ],
@@ -355,7 +356,7 @@ function DenAuthControlActions() {
       sideEffect: "mutation",
       requiresArgs: true,
       args: [
-        { name: "baseUrl", type: "string", required: true, description: "Temporary Den base URL." },
+        { name: "baseUrl", type: "string", required: true, description: `Temporary ${readProductBrand().controlPlaneName} base URL.` },
       ],
       execute: async (args) => {
         if (

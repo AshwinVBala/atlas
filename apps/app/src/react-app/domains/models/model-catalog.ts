@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { AUTO_ROUTER_PROVIDER_ID, autoRouterIdFromModel } from "@openwork/types/den/auto-router";
 import { FAST_DEFAULT_VARIANT } from "@openwork/types/cloud-model-fast";
 import { getModelBehaviorControls, getModelBehaviorSelection } from "@/app/lib/model-behavior";
@@ -70,7 +71,7 @@ export function markExplicitModelChoice() {
 }
 export type ModelSource = "gateway" | "local" | "organization";
 export const MODEL_SOURCE_LABELS: Record<ModelSource, string> = {
-  gateway: "OpenWork Gateway", local: "Local", organization: "Organization",
+  gateway: readProductBrand().gatewayName, local: "Local", organization: "Organization",
 };
 
 export function isFreeAutoModel(model: ModelRef | null | undefined) {

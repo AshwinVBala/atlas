@@ -14,6 +14,12 @@ extraMetadata:
     appIdentifier: org.paraframes.seyali-agent
     protocolScheme: seyali-agent
     cliCommand: seyali
+    # Replaces "Den" and "OpenWork Cloud" in the app: the organization server is ParaFrames' own console.
+    controlPlaneName: Seyali Admin Console
+    # The sidebar logo; `files` below packages it at the same path.
+    logo: branding/seyali/icon.png
+files:
+  - branding/seyali/icon.png
 protocols:
   - name: Seyali Agent
     schemes:

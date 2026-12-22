@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AlertTriangle, ArrowUpRight } from "lucide-react";
 
@@ -88,10 +89,10 @@ export function OpenWorkWebAccessGateScreen(props: {
             </h1>
             <p className="mt-3 text-sm leading-6 text-muted-foreground">
               {notAssigned
-                  ? `${organizationName} uses OpenWork Web, but it isn't turned on for you. An admin can turn it on for you from Members in Den.`
+                  ? `${organizationName} uses OpenWork Web, but it isn't turned on for you. An admin can turn it on for you from Members in ${readProductBrand().controlPlaneName}.`
                   : denied
                   ? `${organizationName} does not have an active OpenWork Web subscription or complimentary admin grant.`
-                  : `Den could not confirm OpenWork Web access for ${organizationName}. The workspace stays locked until it can.`}
+                  : `${readProductBrand().controlPlaneName} could not confirm OpenWork Web access for ${organizationName}. The workspace stays locked until it can.`}
             </p>
           </div>
         </div>
@@ -100,7 +101,7 @@ export function OpenWorkWebAccessGateScreen(props: {
           <div className="mt-7 flex flex-wrap items-center gap-2">
             {denied ? (
               <Button type="button" onClick={props.onManageAccess}>
-                Manage access in Den
+                Manage access in {readProductBrand().controlPlaneName}
                 <ArrowUpRight className="size-4" aria-hidden="true" />
               </Button>
             ) : notAssigned ? null : (

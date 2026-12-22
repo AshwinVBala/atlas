@@ -9,6 +9,8 @@ import ca from "./locales/ca";
 import es from "./locales/es";
 import ru from "./locales/ru";
 import it from "./locales/it";
+import { productBrandMessageParams } from "@openwork/types/product-brand";
+import { readProductBrand } from "../app/lib/desktop";
 export const LANGUAGE_PREF_KEY = "openwork.language";
 
 export type Language = "en" | "ja" | "zh" | "vi" | "pt-BR" | "th" | "fr" | "ca" | "es" | "ru" | "it";
@@ -139,11 +141,10 @@ export const t = (
 
   const result = lookupEntry(loc, lookupKey);
   if (result === null) return key;
-
-  if (!params) return result;
+  if (!result.includes("{")) return result;
 
   let out = result;
-  for (const [k, v] of Object.entries(params)) {
+  for (const [k, v] of Object.entries({ ...productBrandMessageParams(readProductBrand()), ...params })) {
     if (k === "lng") continue;
     out = out.split(`{${k}}`).join(String(v));
   }

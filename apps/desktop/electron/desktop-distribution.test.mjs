@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  browserNewTabUrl,
   desktopActivationRequired,
   desktopBrand,
   enterpriseActivationComplete,
@@ -57,6 +58,16 @@ test("an enterprise build takes a valid brand and keeps enterprise behaviour", (
   assert.equal(ENTERPRISE_DESKTOP_DISTRIBUTION.branded, false);
 });
 
+test("a brand names its control plane and logo, and leaves them out when invalid", () => {
+  const brand = desktopBrand({ ...seyaliBrand, controlPlaneName: " Seyali Admin Console ", logo: "branding/seyali/icon.png" });
+  assert.equal(brand.controlPlaneName, "Seyali Admin Console");
+  assert.equal(brand.logo, "branding/seyali/icon.png");
+  assert.equal(desktopBrand(seyaliBrand).controlPlaneName, null);
+  assert.equal(desktopBrand({ ...seyaliBrand, logo: "../secrets.png" }).logo, null);
+  assert.equal(desktopBrand({ ...seyaliBrand, logo: "branding/logo.exe" }).logo, null);
+  assert.equal(ENTERPRISE_DESKTOP_DISTRIBUTION.controlPlaneName, null);
+});
+
 test("a brand without a valid command installs none", () => {
   assert.equal(desktopBrand({ ...seyaliBrand, cliCommand: "rm -rf" }).cliCommand, null);
   assert.equal(desktopBrand({ ...seyaliBrand, cliCommand: undefined }).cliCommand, null);
@@ -90,4 +101,15 @@ test("brand links are rewritten to the shared scheme; others are untouched", () 
   assert.equal(normalizeBrandDeepLink("openwork://den-auth?grant=y", distribution), "openwork://den-auth?grant=y");
   assert.equal(normalizeBrandDeepLink("https://paraframes.org", distribution), "https://paraframes.org");
   assert.equal(normalizeBrandDeepLink("seyali-agent://x", ENTERPRISE_DESKTOP_DISTRIBUTION), "seyali-agent://x");
+});
+
+test("a branded build opens new browser tabs blank instead of on a search engine", () => {
+  const branded = resolveDesktopDistribution({
+    isPackaged: true,
+    packageFlavor: "enterprise",
+    packageBrand: { appName: "Acme Agent", appIdentifier: "com.acme.agent", protocolScheme: "acme-agent" },
+  });
+  assert.equal(branded.branded, true);
+  assert.equal(browserNewTabUrl(branded), "about:blank");
+  assert.equal(browserNewTabUrl(ENTERPRISE_DESKTOP_DISTRIBUTION), undefined);
 });

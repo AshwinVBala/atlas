@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import type { OpenworkMcpAppResource, OpenworkServerClient } from "@/app/lib/openwork-server";
 import { startMcpAppTiming } from "@openwork/types/mcp-app-timing";
 
@@ -31,7 +32,7 @@ export function createMcpAppActions(
   const assertActive = () => {
     if (!active) throw new Error("This view has closed or changed. Reopen it before using its actions.");
     if (origin.readOnly) throw new Error("This view is read-only and cannot perform actions.");
-    if (!app.launchId) throw new Error("This view has no live launch context. Update OpenWork and reopen the view.");
+    if (!app.launchId) throw new Error(`This view has no live launch context. Update ${readProductBrand().appName} and reopen the view.`);
   };
   return {
     dispose: () => {

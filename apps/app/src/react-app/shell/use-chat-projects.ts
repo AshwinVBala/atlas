@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import type { WorkspaceWire } from "@openwork/types/workspace";
 import { markFeatureUsed, readDenSettings } from "@/app/lib/den";
@@ -92,10 +93,10 @@ export function useChatProjects(workspaces: readonly WorkspaceWire[], client: Op
       if (ambiguous) throw new Error("Multiple chat locations are connected. Check your folders in Classic.");
       if (!homeId) {
         if (blocked) throw new Error(t("projects.restricted"));
-        if (!client) throw new Error("Reconnect to OpenWork and try again.");
+        if (!client) throw new Error(`Reconnect to ${readProductBrand().appName} and try again.`);
         const result = await client.createLocalWorkspace({ chatHome: true });
         if (!result.workspaces.some((item) => item.chatHome && item.id === result.activeId)) {
-          throw new Error("Update the OpenWork server before switching to Projects.");
+          throw new Error(`Update the ${readProductBrand().appName} server before switching to Projects.`);
         }
         await refresh({ supersede: true });
       }

@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import { useControlPlaneDisplay } from "@/react-app/infra/control-plane-display";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useMutation, useQueries, useQuery } from "@tanstack/react-query";
@@ -309,7 +310,7 @@ function PreparedWorkspacePage({ prepared }: { prepared: PreparedBootstrapSummar
             className="mx-auto flex w-fit items-center gap-2 rounded-full border border-green-6/30 bg-green-2/30 px-3 py-1 text-xs font-semibold text-green-11"
           >
             <CheckCircle2 className="size-3.5" />
-            Setup complete — OpenWork is ready
+            Setup complete — {readProductBrand().appName} is ready
           </div>
           <PageTitle>{prepared.orgName}</PageTitle>
         </PageHeader>
@@ -836,7 +837,7 @@ export function ResourceSelectionPage({ autoContinue = false, previousOrgId = ""
           <PageHeader>
             <PageTitle>Workspace identity is ready</PageTitle>
             <PageDescription>
-              Restart OpenWork once to finish applying {orgName || "your workspace"}&apos;s name and app icon everywhere.
+              Restart {readProductBrand().appName} once to finish applying {orgName || "your workspace"}&apos;s name and app icon everywhere.
             </PageDescription>
             {brandingRestart.stagedUpdate ? (
               <div className="mx-auto flex w-fit items-center gap-2 rounded-full border border-green-6/30 bg-green-2/30 px-3 py-1 text-xs font-semibold text-green-11">
@@ -866,7 +867,7 @@ export function ResourceSelectionPage({ autoContinue = false, previousOrgId = ""
               Continue without restarting
             </Button>
             <Button type="button" size="lg" onClick={() => void restartWithBranding()}>
-              Restart OpenWork
+              Restart {readProductBrand().appName}
               <ArrowRight data-icon="inline-end" />
             </Button>
           </PageFooter>
@@ -906,7 +907,7 @@ export function ResourceSelectionPage({ autoContinue = false, previousOrgId = ""
               className="mx-auto flex w-fit items-center gap-2 rounded-full border border-green-6/30 bg-green-2/30 px-3 py-1 text-xs font-semibold text-green-11"
             >
               <CheckCircle2 className="size-3.5" />
-              Setup complete — OpenWork prepared this workspace
+              Setup complete — {readProductBrand().appName} prepared this workspace
             </div>
           ) : null}
           <PageTitle>

@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { useEffect, useState } from "react";
 import type { DynamicToolUIPart } from "ai";
 
@@ -69,7 +70,7 @@ export function CodeModeTool({ part, calls: allCalls, lifecycle, connectors }: {
     if (call.toolName.endsWith("search_capabilities")) return null;
     const connector = resolveConnectorToolIdentity(call, connectors);
     if (connector?.name) return connector.name;
-    if (call.toolName.startsWith("openwork-cloud_")) return "OpenWork Cloud";
+    if (call.toolName.startsWith("openwork-cloud_")) return readProductBrand().cloudName;
     return getCapabilityCallSentence(call, { includeQuery: false }).service;
   };
   const summary = codeModeSummary(calls, { running, failed, serviceName, sentence: knownSentence, isBlocked });

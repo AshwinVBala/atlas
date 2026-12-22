@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import { useMemo, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { featureAnalytics } from "@/app/lib/analytics"
@@ -55,7 +56,8 @@ import { AutomationOverview } from "./automation-overview"
 import { usePlatform } from "@/react-app/kernel/platform"
 import { t } from "../../../i18n"
 import { ConfirmModal } from "@/react-app/design-system/modals/confirm-modal"
-import { automationCreationPlacement } from "./automation-availability"
+import { automationCreationPlacement, useCloudAutomationsOff } from "./automation-availability"
+import { useOpenworkServicesOffered } from "@/react-app/infra/control-plane-display"
 import { resolveAutomationPlacement } from "./automation-placement"
 import { AutomationEditor } from "./automation-editor"
 import { AutomationShareButton } from "./automation-share-button"
@@ -212,7 +214,9 @@ export function AutomationsPage(props: {
   const workflowId = searchParams.get("workflow")?.trim() || null
   const workflowVersionId = searchParams.get("version")?.trim() || null
   const prefill = calendarPrefill(searchParams)
-  const placement = automationCreationPlacement()
+  const cloudAutomationsOff = useCloudAutomationsOff()
+  const openworkServicesOffered = useOpenworkServicesOffered()
+  const placement = automationCreationPlacement(cloudAutomationsOff)
 
   const listQuery = useAutomationListQuery(denContext)
   const { placementChoices, cloudRunAvailable, cloudOptions, connectedAccounts, modelsByPlacement, modelsByPlacementFor, modelsFor } = useAutomationEditorSetup(denContext, props.providerCatalog, props.workspaceId)
@@ -283,8 +287,8 @@ export function AutomationsPage(props: {
       <div className="mx-auto max-w-xl p-6 pt-16">
         <Alert variant="warning">
           <AlertCircle aria-hidden="true" />
-          <AlertTitle>Select a Den organization</AlertTitle>
-          <AlertDescription>Automations belong to your active Den organization.</AlertDescription>
+          <AlertTitle>Select a {readProductBrand().controlPlaneName} organization</AlertTitle>
+          <AlertDescription>Automations belong to your active {readProductBrand().controlPlaneName} organization.</AlertDescription>
         </Alert>
       </div>
     )
@@ -322,7 +326,7 @@ export function AutomationsPage(props: {
             <p className="text-sm text-muted-foreground">
               {createChoices.length > 1
                 ? "The schedule starts as soon as you create it."
-                : createPlacement === "cloud" ? "Runs on your cloud computer. The schedule starts as soon as you create it." : "Runs on your desktop computer. Keep OpenWork open and connected at the scheduled time."}
+                : createPlacement === "cloud" ? "Runs on your cloud computer. The schedule starts as soon as you create it." : `Runs on your desktop computer. Keep ${readProductBrand().appName} open and connected at the scheduled time.`}
             </p>
           </div>
         </div>
@@ -514,7 +518,7 @@ export function AutomationsPage(props: {
           <AlertTitle>No desktop connected</AlertTitle>
           <AlertDescription>
             <p>
-              This Automation runs on your desktop, and Den cannot see one right now. Occurrences that
+              This Automation runs on your desktop, and {readProductBrand().controlPlaneName} cannot see one right now. Occurrences that
               come due are recorded as missed unless a signed-in desktop is running by then.
             </p>
           </AlertDescription>
@@ -623,7 +627,7 @@ export function AutomationsPage(props: {
         open={archiveOpen}
         variant="danger"
         title="Archive Automation?"
-        message="Future runs will stop. Durable run history will remain available in Den."
+        message={`Future runs will stop. Durable run history will remain available in ${readProductBrand().controlPlaneName}.`}
         confirmLabel="Archive"
         cancelLabel="Cancel"
         onCancel={() => setArchiveOpen(false)}
@@ -732,13 +736,13 @@ export function AutomationsPage(props: {
             <Card variant="outline">
               <CardHeader>
                 <CardTitle>{detail.revision.executionTarget === "cloud" ? "Cloud computer" : "Desktop computer"}</CardTitle>
-                <CardDescription>{detail.revision.executionTarget === "cloud" ? "Runs on your cloud computer, even when your desktop is offline." : "Runs on your desktop computer. Keep OpenWork open and connected at the scheduled time."}</CardDescription>
+                <CardDescription>{detail.revision.executionTarget === "cloud" ? "Runs on your cloud computer, even when your desktop is offline." : `Runs on your desktop computer. Keep ${readProductBrand().appName} open and connected at the scheduled time.`}</CardDescription>
               </CardHeader>
               <CardContent className="grid gap-3 text-sm sm:grid-cols-2">
                 <div className="min-w-0"><span className="text-muted-foreground">Model</span><p className="break-words">{describeAutomationModel(detail.revision.model, modelsFor(detailPlacement, detail.revision.workspaceId))}</p></div>
                 <div className="min-w-0"><span className="text-muted-foreground">Next run</span><p className="break-words">{task.state === "needs_attention" ? "No future run scheduled" : formatAutomationTime(task.nextDueAt)}</p></div>
                 <div className="min-w-0"><span className="text-muted-foreground">Runtime limit</span><p className="break-words">{Math.round(detail.revision.maximumRuntimeMs / 60_000)} minutes</p></div>
-                <div className="min-w-0"><span className="text-muted-foreground">Integrations</span><p className="break-words">Your available OpenWork Connect tools</p></div>
+                <div className="min-w-0"><span className="text-muted-foreground">Integrations</span><p className="break-words">Your available {readProductBrand().appName} Connect tools</p></div>
               </CardContent>
             </Card>
 
@@ -844,7 +848,9 @@ export function AutomationsPage(props: {
                     ? "Create a task that runs on your desktops or in the cloud."
                     : placement === "cloud"
                       ? "Create a task that runs on your cloud computer, even when your desktop is offline."
-                      : "Create a task for this desktop computer. For tasks that run while it’s offline, create a cloud automation in OpenWork Web."}
+                      : cloudAutomationsOff || !openworkServicesOffered
+                        ? "Create a task for this desktop computer."
+                        : "Create a task for this desktop computer. For tasks that run while it’s offline, create a cloud automation in OpenWork Web."}
               </EmptyDescription>
             ) : null}
           </EmptyHeader>

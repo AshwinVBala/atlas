@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import { useEffect, useRef, type ReactNode } from "react";
 import { desktopPolicyKeys, type BrandAccentColor } from "@openwork/types/den/desktop-policies";
 
@@ -60,7 +61,7 @@ export function useBrandLogoUrl(): string | undefined {
 }
 
 export function useBrandAppName(): string {
-  return useOrgRestrictions().brandAppName ?? "OpenWork";
+  return useOrgRestrictions().brandAppName ?? readProductBrand().appName;
 }
 
 const POLICY_NOTIFICATION_DEDUPE = "desktop-policy-active";

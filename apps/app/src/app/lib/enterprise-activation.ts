@@ -1,5 +1,6 @@
-import { isHostedDenHost, type DenBootstrapConfig } from "./den";
-import type { DesktopDistributionInfo } from "./desktop";
+import { openworkServicesOfferedFor } from "@openwork/types/product-brand";
+import { HOSTED_DEFAULT_DEN_BASE_URL, isHostedDenHost, readDenSettings, resolveDenBaseUrls, type DenBootstrapConfig } from "./den";
+import { readProductBrand, type DesktopDistributionInfo } from "./desktop";
 import { normalizeOrganizationServerInput } from "./organization-server-input";
 
 type ActivationBootstrap = Pick<DenBootstrapConfig, "requireActivation" | "enterpriseActivation">;
@@ -74,4 +75,17 @@ export function readBootstrapActivationError(error: unknown): DenActivationError
   const message = error.message.replace(/^Error invoking remote method 'openwork:desktop:invoke': Error: /, "");
   const marker = /^(activation_declined|activation_invalid|activation_unavailable): (.+)$/.exec(message);
   if (marker && isActivationErrorCode(marker[1])) return new DenActivationError(marker[1], marker[2]);
+}
+
+export function openworkServicesOffered(controlPlaneBaseUrl: string | null | undefined): boolean {
+  try {
+    const { baseUrl } = resolveDenBaseUrls(controlPlaneBaseUrl?.trim() || HOSTED_DEFAULT_DEN_BASE_URL);
+    return openworkServicesOfferedFor(readProductBrand(), isHostedDenHost(new URL(baseUrl).hostname));
+  } catch {
+    return openworkServicesOfferedFor(readProductBrand(), false);
+  }
+}
+
+export function thirdPartyRequestsAllowed(): boolean {
+  return openworkServicesOffered(readDenSettings().baseUrl);
 }

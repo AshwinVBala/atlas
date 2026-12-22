@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { buildManagedProviderConfig, readProviderEnvNames, selectPrimaryCredentialEnvName } from "@openwork/types/managed-provider-config";
 import { applyEdits, modify } from "jsonc-parser";
 import type { ProviderConfig } from "@opencode-ai/sdk/v2/client";
@@ -72,7 +73,7 @@ export const isCloudManagedProviderKey = (providerId: string) =>
   /^(lpr|ipr)_/i.test(providerId) || providerId.trim() === "openwork" || providerId.trim() === AUTO_ROUTER_PROVIDER_ID;
 
 export const OPENWORK_GATEWAY_PROVIDER_SOURCE = "openwork_gateway";
-export const OPENWORK_GATEWAY_BADGE_LABEL = "via OpenWork Gateway";
+export const OPENWORK_GATEWAY_BADGE_LABEL = `via ${readProductBrand().gatewayName}`;
 
 export type GatewayConnectProvider = {
   cloudProviderId: string;

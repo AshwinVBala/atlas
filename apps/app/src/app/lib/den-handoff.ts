@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import {
   createDenClient,
   denOriginComparisonKey,
@@ -114,7 +115,7 @@ export async function exchangeHandoffAndSignIn(
   grant: string,
   options: ExchangeHandoffOptions,
 ): Promise<ExchangeHandoffResult> {
-  const fallback = options.fallbackErrorMessage ?? "Failed to sign in to OpenWork Cloud.";
+  const fallback = options.fallbackErrorMessage ?? `Failed to sign in to ${readProductBrand().cloudName}.`;
   const attempt = beginDenEnrollment();
 
   const fail = (
@@ -169,7 +170,7 @@ export async function commitDenEnrollment(input: {
   safeErrors?: boolean;
 }): Promise<ExchangeHandoffResult> {
   const { attempt, destination, storedSettings, exchange, options } = input;
-  const fallback = options.fallbackErrorMessage ?? "Failed to sign in to OpenWork Cloud.";
+  const fallback = options.fallbackErrorMessage ?? `Failed to sign in to ${readProductBrand().cloudName}.`;
   const destinationKey = denOriginComparisonKey(destination.baseUrl);
   const apiBaseUrl = destination.apiBaseUrl;
   const sameOrigin = denOriginComparisonKey(storedSettings.baseUrl) === destinationKey;

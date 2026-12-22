@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { UIMessage } from "ai"
 import type { CloudChatFileInfo, CloudChatTurn } from "@openwork/types/den/remote-sessions"
@@ -449,7 +450,7 @@ export function useRemoteThreadConversation(entry: RemoteThreadEntry, selection?
 
   async function sendCloudTurn(turn: CloudChatTurn): Promise<void> {
     const { prompt, files, agent, model, promptContext } = turn
-    const accountChanged = () => new Error("Your OpenWork account changed. Return to the original account to retry.")
+    const accountChanged = () => new Error(`Your ${readProductBrand().appName} account changed. Return to the original account to retry.`)
     if (!cloudSessionId || !latest.current.started) throw new Error("Wait for the Cloud chat to start, then send your message.")
     if (!prompt.trim()) throw new Error("Enter a message to send in Cloud.")
     if (sendInFlight.current) throw new Error("This message is already being sent. Wait for it to finish.")

@@ -91,6 +91,7 @@ export type DesktopFreeHost = Partial<DesktopFreeSigner> & {
 
 export interface ServerConfig {
   desktopWorkspaceMcpApps?: boolean;
+  productName?: string;
   host: string;
   port: number;
   token: string;

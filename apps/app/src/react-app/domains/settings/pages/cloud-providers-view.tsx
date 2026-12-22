@@ -7,6 +7,7 @@ import type { DenOrgLlmProvider, DenOrgLlmProviderAccess } from "@/app/lib/den";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { t } from "@/i18n";
+import { readProductBrand } from "@/app/lib/desktop";
 import { GatewayConnectRow } from "./ai-view";
 import { ProviderIcon } from "../../../design-system/provider-icon";
 import { cleanProviderSlug, formatGatewayModelPreview } from "./provider-rows";
@@ -225,7 +226,7 @@ export function CloudProvidersView({
           status,
           detail: status === "blocked" ? t("den.cloud_provider_blocked") : isGateway
             ? `AI Gateway · ${formatGatewayModelPreview(modelNames) ?? "Organization credential"}`
-            : "Managed in Den",
+            : `Managed in ${readProductBrand().controlPlaneName}`,
           metaId: cleanProviderSlug(sourceProviderId),
           modelCountLabel: modelCount > 0 ? (modelCount === 1 ? "1 model" : `${modelCount} models`) : null,
           credentialReady: !isGateway || provider.modelIds.length > 0,
@@ -262,7 +263,7 @@ export function CloudProvidersView({
       .map<CloudProviderRow>((row) => {
         if (row.status === "blocked" || (liveGatewayProviders !== null && row.imported?.source === "openwork_gateway")) return row;
         return serverSync?.lastRun?.status === "failed"
-          ? { ...row, status: "unavailable", detail: "Could not verify with Den. Sync again to check access." }
+          ? { ...row, status: "unavailable", detail: `Could not verify with ${readProductBrand().controlPlaneName}. Sync again to check access.` }
           : row;
       });
     return { rows, waitingRows };
@@ -325,7 +326,7 @@ export function CloudProvidersView({
       <section className="flex flex-col gap-3" aria-labelledby="ai-providers-organization">
         <div className="space-y-1">
           <h2 id="ai-providers-organization" className="text-base font-medium text-dls-text">From your organization</h2>
-          <p className="text-sm text-muted-foreground">Providers your team pays for, delivered through the OpenWork Gateway. Nothing to set up on this device.</p>
+          <p className="text-sm text-muted-foreground">Providers your team pays for, delivered through the {readProductBrand().gatewayName}. Nothing to set up on this device.</p>
         </div>
         <div className="flex flex-col gap-4 rounded-2xl border border-dashed border-dls-border px-5 py-5 sm:flex-row sm:items-center">
           <div className="flex shrink-0 items-center -space-x-2" aria-hidden>
@@ -336,7 +337,7 @@ export function CloudProvidersView({
             <h3 className="text-sm font-medium text-dls-text">No organization yet</h3>
             <p className="text-sm text-muted-foreground">Sign in to see what your organization already provides. Your keys on this device keep working either way.</p>
           </div>
-          <Button variant="outline" className="shrink-0 self-start sm:self-center" onClick={onOpenAccount}>Sign in to OpenWork</Button>
+          <Button variant="outline" className="shrink-0 self-start sm:self-center" onClick={onOpenAccount}>Sign in to {readProductBrand().appName}</Button>
         </div>
       </section>
     );
@@ -353,7 +354,7 @@ export function CloudProvidersView({
   const section = (
     <CloudProvidersSection
       audience={audience}
-      actionError={actionError ?? (hasLegacyServerFailure ? "Could not verify providers with Den. Sync again to retry." : null)}
+      actionError={actionError ?? (hasLegacyServerFailure ? `Could not verify providers with ${readProductBrand().controlPlaneName}. Sync again to retry.` : null)}
       actionId={actionId}
       busy={busy}
       rows={rows}

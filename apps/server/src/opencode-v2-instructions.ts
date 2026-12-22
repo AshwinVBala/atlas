@@ -105,10 +105,10 @@ function automationInstruction(runtimeProvider = process.env.DEN_RUNTIME_PROVIDE
     : "For recurring work, read openwork_context with topic automations, then use openwork_execute automation.propose for the person to review.";
 }
 
-export function buildOpenWorkV2Instructions(connectReady: boolean, organizationPrompts?: string, officeVisualReview = false): string {
-  const prompt = buildOpenWorkAgentPrompt(officeVisualReview)
+export function buildOpenWorkV2Instructions(connectReady: boolean, organizationPrompts?: string, officeVisualReview = false, productName = "OpenWork"): string {
+  const prompt = buildOpenWorkAgentPrompt(officeVisualReview, productName)
     .replace(`## Connected work\n\n${OPENWORK_CONNECT_ROUTING_INSTRUCTION}`, [
-      `## OpenWork app\n\n${OPENWORK_APP_INSTRUCTION}`,
+      `## ${productName} app\n\n${OPENWORK_APP_INSTRUCTION}`,
       `## Automations\n\n${automationInstruction()}`,
       `## Skills\n\n${SKILL_INSTRUCTION}`,
       `## Connected work\n\n${connectReady ? CONNECT_DISCOVERY_INSTRUCTION : "OpenWork Connect is not connected for this request, so org-connected services and remote skills are unavailable. Say so if the person asks for one."}`,

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { modelsAnalyticsEventSchema, modelsAnalyticsSettingsSchema, type ModelsAnalyticsEvent } from "@openwork-ee/telemetry-contracts";
 import { readDenSettings, resolveDenBaseUrls } from "./den";
+import { denTelemetryAllowed } from "./den-telemetry";
 import { desktopFetchViaMain } from "./desktop";
 import { isDesktopRuntime } from "./runtime-env";
 
@@ -36,7 +37,7 @@ let pending: Pending[] = [];
 
 function context() {
   const settings = readDenSettings();
-  if (!settings.authToken || !settings.activeOrgId) return null;
+  if (!settings.authToken || !settings.activeOrgId || !denTelemetryAllowed(settings)) return null;
   const base = resolveDenBaseUrls(settings).apiBaseUrl;
   return { identity: JSON.stringify([base, settings.activeOrgId, settings.authToken]), base, token: settings.authToken, orgId: settings.activeOrgId };
 }

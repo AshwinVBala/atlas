@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import { useNewTaskDraftState } from "../sync/draft-store";
 import { newSessionDraftOwnerKey, newSessionDraftSlot } from "../chat/new-session-destination";
 import { persistableComposerDraftText, useComposerStateStore } from "../surface/composer-state-store";
@@ -857,7 +858,7 @@ export function AppSidebar(props: AppSidebarProps) {
             />
           </div>
         ) : (
-          <SidebarBrand name={brandAppName} />
+          <SidebarBrand name={brandAppName} logoUrl={readProductBrand().logoUrl} />
         )}
         {open || isMobile ? <SidebarActions onOpenSessionSearch={props.onOpenSessionSearch} /> : null}
         </div>

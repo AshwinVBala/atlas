@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import type { DynamicToolUIPart } from "ai"
 
 export type CapabilityCallSentence = {
@@ -450,10 +451,10 @@ export function getCapabilityCallSentence(
 
   if (toolName.endsWith("execute_capability_script")) {
     return {
-      service: "OpenWork Cloud",
-      present: "Running a script on OpenWork Cloud",
-      past: "Ran a script on OpenWork Cloud",
-      failure: "Script on OpenWork Cloud failed",
+      service: readProductBrand().cloudName,
+      present: `Running a script on ${readProductBrand().cloudName}`,
+      past: `Ran a script on ${readProductBrand().cloudName}`,
+      failure: `Script on ${readProductBrand().cloudName} failed`,
     }
   }
 

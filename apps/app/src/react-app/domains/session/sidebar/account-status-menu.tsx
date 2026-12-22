@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
@@ -148,7 +149,7 @@ export function resolveCollapsedStatus(
   if (connect && connect.state === "needs_attention") {
     return {
       variant: "disconnected",
-      label: `OpenWork Connect: ${connect.label}`,
+      label: `${readProductBrand().appName} Connect: ${connect.label}`,
       detail: connect.description,
     };
   }
@@ -156,7 +157,7 @@ export function resolveCollapsedStatus(
   if (connect) {
     return {
       variant: connectDotVariant(connect),
-      label: `OpenWork Connect: ${connect.label}`,
+      label: `${readProductBrand().appName} Connect: ${connect.label}`,
       detail: connect.description,
     };
   }
@@ -243,23 +244,24 @@ export function AccountStatusMenu(props: AccountStatusMenuProps) {
 
   const docsControlAction = useMemo<OpenworkControlAction>(() => ({
     id: "status.docs.open",
-    label: "Open OpenWork docs",
+    label: `Open ${readProductBrand().appName} docs`,
     description: "Open the documentation from the account menu.",
     sideEffect: "external",
+    disabled: !shellConfig.docsButton,
     targetRef: triggerRef,
     execute: openDocs,
-  }), [openDocs]);
+  }), [openDocs, shellConfig.docsButton]);
   useControlAction(docsControlAction);
 
   const feedbackControlAction = useMemo<OpenworkControlAction>(() => ({
     id: "status.feedback.open",
     label: "Send feedback",
-    description: "Open the OpenWork feedback surface from the account menu.",
+    description: `Open the ${readProductBrand().appName} feedback surface from the account menu.`,
     sideEffect: "external",
-    disabled: !props.onSendFeedback,
+    disabled: !props.onSendFeedback || !shellConfig.feedbackButton,
     targetRef: triggerRef,
     execute: () => props.onSendFeedback?.(),
-  }), [props.onSendFeedback]);
+  }), [props.onSendFeedback, shellConfig.feedbackButton]);
   useControlAction(feedbackControlAction);
 
   const settingsControlAction = useMemo<OpenworkControlAction>(() => ({
@@ -362,7 +364,7 @@ export function AccountStatusMenu(props: AccountStatusMenuProps) {
             title={connectNeedsAttention
               ? openWorkConnectAttentionTitle(connectStatus.description)
               : connectStatus
-                ? `${runtimeStatus ? `${runtimeStatus.label} · ` : ""}OpenWork Connect: ${connectStatus.label}`
+                ? `${runtimeStatus ? `${runtimeStatus.label} · ` : ""}${readProductBrand().appName} Connect: ${connectStatus.label}`
                 : runtimeStatus?.label}
           >
               {signedIn ? (
@@ -428,7 +430,7 @@ export function AccountStatusMenu(props: AccountStatusMenuProps) {
                     </span>
                     <div className="min-w-0">
                       <div className="text-[11.5px] font-medium text-foreground">
-                        {`OpenWork Connect: ${connectStatus.label}`}
+                        {`${readProductBrand().appName} Connect: ${connectStatus.label}`}
                       </div>
                       <div className="text-[10.5px] leading-tight text-muted-foreground">
                         {connectStatus.description}

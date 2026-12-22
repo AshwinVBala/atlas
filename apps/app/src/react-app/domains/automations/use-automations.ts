@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { useCallback, useMemo, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import type { AutomationRun } from "@openwork/types/automations"
@@ -15,7 +16,7 @@ export const AUTOMATIONS_SLOW_POLL_MS = 60_000
 
 export function describeAutomationError(error: unknown) {
   if (error instanceof DenApiError) {
-    if (error.status === 401 || error.status === 403) return "Sign in to the selected Den organization to access Automations."
+    if (error.status === 401 || error.status === 403) return `Sign in to the selected ${readProductBrand().controlPlaneName} organization to access Automations.`
     if (error.status === 404) return "This Automation is no longer available."
     return error.message
   }

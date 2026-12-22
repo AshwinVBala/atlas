@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import type { Ref } from "react";
 import {
   Page,
@@ -50,7 +51,7 @@ export function ProviderSelectionStep({
                   Use OpenWork Models
                 </div>
                 <div className="mt-0.5 text-xs text-muted-foreground">
-                  Pay through OpenWork Cloud and skip API key setup.
+                  Pay through {readProductBrand().cloudName} and skip API key setup.
                 </div>
               </div>
             </button>

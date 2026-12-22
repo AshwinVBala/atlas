@@ -34,7 +34,7 @@ import { runtimeStorageDir } from "./runtime-db.js";
 import { keepOpenworkRuntimeConfigFileFresh, writeOpenworkRuntimeConfigFile } from "./openwork-runtime-config.js";
 import { migrateOpenworkCloudMcpRuntimeConfig } from "./cloud-mcp-health.js";
 import { migrateWorkspaceRuntimeConfigToEngineGlobal } from "./runtime-opencode-config-store.js";
-import { resolveOpencodeModelsUrl } from "./opencode-models-url.js";
+import { resolveOpencodeModelsEnv } from "./opencode-models-url.js";
 import type { LocalManagedMcpVaultKeyProvider, ServerConfig } from "./types.js";
 
 export type EmbeddedServerOptions = CliArgs & {
@@ -198,7 +198,7 @@ export async function startEmbeddedServer(options: EmbeddedServerOptions): Promi
       fallbackDir: join(runtimeStorageDir(config), "managed-opencode-workdir"),
     });
     await duringStartup(() => mkdir(cwd, { recursive: true }));
-    const opencodeModelsUrl = await duringStartup(() => resolveOpencodeModelsUrl());
+    const opencodeModelsEnv = await duringStartup(() => resolveOpencodeModelsEnv());
 
     const opencodeBin = options.opencodeBin || process.env.OPENWORK_OPENCODE_BIN;
     const expectedVersion = constants.opencodeVersion.replace(/^v/, "");
@@ -225,7 +225,7 @@ export async function startEmbeddedServer(options: EmbeddedServerOptions): Promi
       OPENWORK_SERVER_URL: serverUrl,
       OPENWORK_SERVER_TOKEN: config.token,
       OPENCODE_CONFIG: runtimeConfigPath,
-      OPENCODE_MODELS_URL: opencodeModelsUrl,
+      ...opencodeModelsEnv,
     };
     engineSpawnTemplate = {
       bin: opencodeBin,

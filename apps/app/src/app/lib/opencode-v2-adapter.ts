@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { GATEWAY_QUOTA_ADAPTER, inferenceErrorTransportMetadata, PROVIDER_BUDGET_ERROR_CODE } from "@openwork/types/den/inference";
 import { CLOUD_CHAT_MAX_FILES, CLOUD_CHAT_MAX_PATH_LENGTH, cloudChatSessionIdSchema, cloudChatStoredFileInfoSchema, cloudChatStoredFileName, cloudRunSchema } from "@openwork/types/den/remote-sessions";
 import { z } from "zod";
@@ -269,7 +270,7 @@ type SessionUpdateParameters = SessionParameters & {
 
 export const AUTO_ROUTES_EVENT = "openwork.auto-routes.updated";
 
-export const V2_SESSION_ARCHIVE_UNAVAILABLE = "Archiving needs a newer OpenWork on the computer that runs this workspace.";
+export const V2_SESSION_ARCHIVE_UNAVAILABLE = `Archiving needs a newer ${readProductBrand().appName} on the computer that runs this workspace.`;
 
 type PermissionReply = "once" | "always" | "reject";
 
@@ -880,7 +881,7 @@ function completedV2ToolState(
     const result = readRecord(state, "result");
     if (state.isError === true || metadata.isError === true || result?.isError === true) {
       const message = toolOutput(state.content ?? result?.content, state.error ?? result?.error) || output;
-      return { status: "error", input, metadata, time, error: message || "The OpenWork tool reported an error." };
+      return { status: "error", input, metadata, time, error: message || `The ${readProductBrand().appName} tool reported an error.` };
     }
     const launch = cloudArtifactLaunch(metadata);
     if (launch) return {

@@ -1,5 +1,6 @@
 "use client"
 
+import { readProductBrand } from "@/app/lib/desktop";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { DynamicToolUIPart } from "ai"
 import { AppBridge, PostMessageTransport } from "@modelcontextprotocol/ext-apps/app-bridge"
@@ -507,7 +508,7 @@ export function McpAppSandboxView({ origin, app, resolveLiveActions, goesLiveInP
     checkpoint("resource-resolved")
     if (!readOnly && !app.launchId) {
       fail("MCP_APP_LAUNCH_CONTEXT_MISSING", "resource-resolution", null,
-        "This artifact has no live launch context. Update OpenWork and reopen the artifact before using its actions.")
+        `This artifact has no live launch context. Update ${readProductBrand().appName} and reopen the artifact before using its actions.`)
       return
     }
     const sandbox = openworkServerClient.mcpAppSandbox(app, window.location.origin)
@@ -516,7 +517,7 @@ export function McpAppSandboxView({ origin, app, resolveLiveActions, goesLiveInP
         "MCP_APP_SANDBOX_ORIGIN_INVALID",
         "sandbox-proxy",
         null,
-        "The sandbox resolved to the same origin as the OpenWork host.",
+        `The sandbox resolved to the same origin as the ${readProductBrand().appName} host.`,
         sandbox.expectedOrigin,
       )
       return

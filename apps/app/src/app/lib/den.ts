@@ -163,6 +163,7 @@ import {
   getDesktopBootstrapConfig as getDesktopBootstrapConfigFromShell,
   readDesktopDistributionInfo,
   readInitialDesktopBootstrapConfig,
+  readProductBrand,
   resolveEnterpriseActivationTarget,
   setDesktopBootstrapConfig as setDesktopBootstrapConfigInShell,
   type DesktopBootstrapConfig as ShellDesktopBootstrapConfig,
@@ -1088,9 +1089,9 @@ export async function resolveDenBaseUrlsForDestination(
       throw new DenActivationError("activation_declined", "Linking was cancelled.");
     }
     if (result.status === "invalid") {
-      throw new DenActivationError("activation_invalid", result.message ?? "Enter a valid OpenWork server address.");
+      throw new DenActivationError("activation_invalid", result.message ?? `Enter a valid ${readProductBrand().controlPlaneName} address.`);
     }
-    throw new DenActivationError("activation_unavailable", result.message ?? "Open OpenWork and try again.");
+    throw new DenActivationError("activation_unavailable", result.message ?? `Open ${readProductBrand().appName} and try again.`);
   }
   const resolved = resolveDenBaseUrls(input);
   if (input.apiBaseUrl || !isDesktopRuntime()) {

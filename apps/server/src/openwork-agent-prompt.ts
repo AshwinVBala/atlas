@@ -30,8 +30,8 @@ const DOCUMENT_FILE_INSTRUCTIONS = `- For a substantial report, plan or brief, w
 - Make an HTML file or start a local web server only when the person asks for a website, web page or HTML file, or is working on a web project's source; then mention its http://localhost:<port> URL.
 - In your final reply, give a short takeaway and link to the actual workspace file you created or updated with a friendly title and the exact workspace-relative destination, e.g. [Friendly title](reports/short-title.md). Don't recite a bare path, paste the whole document, or invent a link to a file you didn't write.`;
 
-export function buildOpenWorkAgentPrompt(officeVisualReview = false): string {
-  return `${OPENWORK_AGENT_IDENTITY} When the person says "you", they mean the OpenWork app and the current workspace. ${OPENWORK_AGENT_VOICE}
+export function buildOpenWorkAgentPrompt(officeVisualReview = false, productName = "OpenWork"): string {
+  return `${OPENWORK_AGENT_IDENTITY.replace("You are OpenWork.", `You are ${productName}.`)} When the person says "you", they mean the ${productName} app and the current workspace. ${OPENWORK_AGENT_VOICE}
 
 ${buildOpenWorkWorkingGuidance("skills and the workspace's instruction files")}
 - If steps repeat, offer to capture them as a skill.
@@ -52,8 +52,6 @@ ${OPENWORK_CONNECTION_QUESTION_INSTRUCTION}
 
 ${OPENWORK_CONNECT_ROUTING_INSTRUCTION}`;
 }
-
-export const OPENWORK_AGENT_PROMPT = buildOpenWorkAgentPrompt();
 
 export function appendOrganizationPrompts(prompt: string, organizationPrompts: string | undefined): string {
   const text = organizationPrompts?.trim();

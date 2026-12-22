@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import { useCallback, useEffect, useState } from "react";
 import { useOnboardingStep } from "../../shell/use-onboarding-step";
 import { captureOnboardingEvent } from "../../../app/lib/analytics";
@@ -64,7 +65,7 @@ export function ForcedSigninPage({ developerMode, updateNotice }: ForcedSigninPa
   const { markRouteReady } = useBootState();
 
   const bootstrap = readDenBootstrapConfig();
-  const appName = bootstrap.brandAppName?.trim() || "OpenWork";
+  const appName = bootstrap.brandAppName?.trim() || readProductBrand().appName;
   const initialBaseUrl = signinWebBaseUrl(readDenSettings().baseUrl, bootstrap.enterpriseActivation);
 
   const [baseUrl, setBaseUrl] = useState(initialBaseUrl);

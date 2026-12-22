@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import {
   CLAUDE_AGENT_HOST_PROVIDER_ID,
   CLAUDE_AGENT_PROVIDER_ID,
@@ -822,14 +823,14 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
     }
     if (method.methodID === "chatgpt-token-sharing") return "Use your ChatGPT subscription.";
     if (method.type === "oauth") {
-      return "Continue in the browser and let OpenWork finish the connection automatically.";
+      return `Continue in the browser and let ${readProductBrand().appName} finish the connection automatically.`;
     }
     if (method.type === "cloud") return "Managed by your organization.";
     if (method.type === "external") return "Use your Claude plan through Claude Code on this computer.";
     if (isOpencodeZenProvider(entry.id)) {
       return "Sign in to OpenCode Zen with an API key to unlock paid models alongside the free tier.";
     }
-    return "Paste a secret key that OpenWork stores locally on this device.";
+    return `Paste a secret key that ${readProductBrand().appName} stores locally on this device.`;
   };
 
   const isFallback = (entry: ProviderAuthEntry, method: ProviderAuthMethod) =>
@@ -932,7 +933,7 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
         <DialogHeader className="pr-8">
           <DialogTitle ref={titleRef} tabIndex={-1}>{props.replacing !== undefined ? "Replace API key" : props.renderPicker ? "Add provider just for me" : "Connect a provider"}</DialogTitle>
           {props.replacing === undefined && !props.renderPicker ? <DialogDescription className="text-pretty">
-            Connects a provider on this device only.{props.organizationName ? ` Providers from ${props.organizationName} are already included and managed in Den.` : ""}
+            Connects a provider on this device only.{props.organizationName ? ` Providers from ${props.organizationName} are already included and managed in ${readProductBrand().controlPlaneName}.` : ""}
           </DialogDescription> : null}
         </DialogHeader>
 
@@ -1057,7 +1058,7 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
                       <Loader2 className="size-4 shrink-0 animate-spin text-gray-10" aria-hidden />
                       <div className="flex-1 min-w-0">
                         <div className="text-sm text-gray-12">Continue in your browser</div>
-                        <div className="text-xs text-gray-10 text-pretty">Sign in to Claude there. OpenWork connects by itself when you're done.</div>
+                        <div className="text-xs text-gray-10 text-pretty">Sign in to Claude there. {readProductBrand().appName} connects by itself when you're done.</div>
                       </div>
                       <Button variant="outline" size="sm" className="shrink-0" onClick={() => void props.onCancelClaudeAgentSignIn?.()}>
                         Cancel
@@ -1066,7 +1067,7 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
                   ) : claudeMissing ? (
                     <div className="rounded-xl border border-gray-6/70 bg-gray-2/40 p-3" role="status" data-testid="claude-code-missing">
                       <div className="text-sm text-gray-12">Claude Code is not on this computer yet</div>
-                      <div className="text-xs text-gray-10 text-pretty">Install it from Anthropic. OpenWork finds it by itself once it's installed.</div>
+                      <div className="text-xs text-gray-10 text-pretty">Install it from Anthropic. {readProductBrand().appName} finds it by itself once it's installed.</div>
                     </div>
                   ) : claudeCanSignIn ? (claudeFound && !claudeChecking ? (
                     <div className="flex items-center gap-2 text-xs text-gray-10" role="status" data-testid="claude-code-found">
@@ -1297,7 +1298,7 @@ export default function ProviderAuthModal(props: ProviderAuthModalProps) {
               <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
                 {props.organizationName ? <OrganizationMark name={props.organizationName} size="sm" /> : null}
                 <span className="truncate" title={`${props.organizationProviderCount === 1 ? "1 provider" : `${props.organizationProviderCount} providers`} already included by ${props.organizationName || "your organization"}`}>{props.organizationProviderCount} included by {props.organizationName || "your organization"}</span>
-                {props.onOpenDen ? <><span aria-hidden>·</span><button type="button" className="shrink-0 font-medium text-dls-text underline-offset-2 hover:underline" onClick={props.onOpenDen}>Manage in Den</button></> : null}
+                {props.onOpenDen ? <><span aria-hidden>·</span><button type="button" className="shrink-0 font-medium text-dls-text underline-offset-2 hover:underline" onClick={props.onOpenDen}>Manage in {readProductBrand().controlPlaneName}</button></> : null}
               </div>
             ) : <span className="text-xs text-muted-foreground">{props.submitting ? submittingLabel() : "Keys stay on this device."}</span>}
             <div className="hidden shrink-0 items-center gap-1 sm:flex" aria-hidden>

@@ -1613,7 +1613,7 @@ async function forwardOpencodeV2Request(input: {
       readGlobalRuntimeOpencodeConfig(input.config),
       managedDesktopPolicy(input.config).officeVisualReviewEnabled(),
     ]);
-    const value = buildOpenWorkV2Instructions(connectReady, runtimeConfig.managedPrompt, officeVisualReview);
+    const value = buildOpenWorkV2Instructions(connectReady, runtimeConfig.managedPrompt, officeVisualReview, input.config.productName);
     const configured = ENGINE_IGNORES_CONFIGURED_INSTRUCTIONS
       ? await readConfiguredInstructions(input.workspace.path).catch(() => undefined)
       : null;

@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import type { AutomationList } from "@openwork/types/automations";
 
 import { isMissedAutomationRun } from "./automation-format";
@@ -67,7 +68,7 @@ export function missedRunOffer(input: { desktopRunsAhead: boolean; onDesktop: bo
 }
 
 export function missedRunBody(reason: string, offer: MissedRunOffer): string {
-  if (!offer.run) return `${reason} Keep OpenWork open and signed in on your desktop so the next run starts.`;
+  if (!offer.run) return `${reason} Keep ${readProductBrand().appName} open and signed in on your desktop so the next run starts.`;
   const run = offer.run === "cloud" ? "Run it in the cloud now" : "Run it now";
   return offer.moveToCloud
     ? `${reason} ${run}, or move it to the cloud so it runs even when your desktop is offline.`

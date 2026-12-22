@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { pluginAgentId } from "@openwork/types/plugin-agents";
 import type { CloudImportedPlugin, CloudImportedPluginFile } from "@/app/cloud/import-state";
 import type {
@@ -134,7 +135,7 @@ function remoteMcpStatus(
       ? "Organization setup is required."
       : plugin.cloudReadiness?.state === "not_synced"
         ? "Marketplace content has not synced yet."
-        : "This OpenWork Connect capability is not ready.",
+        : `This ${readProductBrand().appName} Connect capability is not ready.`,
   };
 }
 

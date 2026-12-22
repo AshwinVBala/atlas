@@ -1,4 +1,5 @@
 import { DESKTOP_FREE_MODEL_ID, DESKTOP_FREE_PROVIDER_ID } from "@openwork/free-auto";
+import { openworkHostedServicesOffered } from "../hosted-services.js";
 
 export const ANONYMOUS_INFERENCE_PROVIDER_ID = DESKTOP_FREE_PROVIDER_ID;
 export const ANONYMOUS_INFERENCE_MODEL_ID = DESKTOP_FREE_MODEL_ID;
@@ -35,7 +36,8 @@ export function readRelaySettings(environment: NodeJS.ProcessEnv = process.env):
   return {
     origin: resolveAnonymousInferenceOrigin(environment),
     allowLocalDen: environment.OPENWORK_DEV_MODE === "1" || environment.NODE_ENV === "test",
-    disabledByEnvironment: [environment.OPENWORK_DISABLE_FREE_INFERENCE, environment.OPENWORK_DISABLE_HOSTED_MODELS, environment.VITE_DISABLE_OPENWORK_MODELS]
-      .some((value) => /^(?:1|true|yes|on)$/i.test(value?.trim() ?? "")),
+    disabledByEnvironment: !openworkHostedServicesOffered(environment)
+      || [environment.OPENWORK_DISABLE_FREE_INFERENCE, environment.OPENWORK_DISABLE_HOSTED_MODELS, environment.VITE_DISABLE_OPENWORK_MODELS]
+        .some((value) => /^(?:1|true|yes|on)$/i.test(value?.trim() ?? "")),
   };
 }

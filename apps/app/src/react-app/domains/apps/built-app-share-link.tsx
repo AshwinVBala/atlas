@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Copy, ExternalLink } from "lucide-react";
@@ -56,7 +57,7 @@ function OrganizationLink({ client, orgId, appId }: BuiltAppShareLinkTarget) {
     <div className="space-y-4">
       <div className="space-y-1">
         <h3 className="font-medium">Link for your organization</h3>
-        <p className="text-muted-foreground">People you share this with can open it in a browser after signing in to OpenWork. They see live data from their own connected tools.</p>
+        <p className="text-muted-foreground">People you share this with can open it in a browser after signing in to {readProductBrand().appName}. They see live data from their own connected tools.</p>
       </div>
       <p className="select-all break-all rounded-md border px-3 py-2 text-xs text-muted-foreground">{url}</p>
       <div className="flex flex-wrap items-center gap-2">

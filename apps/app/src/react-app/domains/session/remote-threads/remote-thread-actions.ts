@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import type { RemoteSessionAnswerInput } from "@openwork/types/automations"
 import type { CloudChatTurn } from "@openwork/types/den/remote-sessions"
 import type { PromptDelivery } from "@/app/lib/opencode-v2-adapter"
@@ -51,7 +52,7 @@ export function remoteThreadLocation(entry: RemoteThreadEntry): { sessionId: str
 async function call(entry: RemoteThreadEntry, action: "read" | "send" | "stop" | "answer", input: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
   const den = context()
   if (!den || (entry.start.cloudChat && den.organizationId !== entry.organizationId)) {
-    throw new DenApiError(401, "unauthorized", "Sign in to OpenWork to follow this task.")
+    throw new DenApiError(401, "unauthorized", `Sign in to ${readProductBrand().appName} to follow this task.`)
   }
   if (entry.start.cloudChat) {
     const identity = getVerifiedDenIdentity()

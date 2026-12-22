@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import { useEffect, useRef, useState } from "react";
 import { ChevronRight, Copy } from "lucide-react";
 
@@ -104,7 +105,7 @@ function TechnicalDetails(props: { health: OpenworkCloudMcpHealth }) {
         <DiagnosticRow label="Safe capabilities" value={`schema v${health.schemaVersion}; connect catalog ${health.connectCatalogEnabled ? "enabled" : "disabled"}`} />
         {compatibility ? (
           <>
-            <DiagnosticRow label="OpenWork versions" value={`server ${formatMaybe(compatibility.openwork.serverVersion)}; app ${formatMetadataRecord(compatibility.openwork.app)}`} />
+            <DiagnosticRow label={`${readProductBrand().appName} versions`} value={`server ${formatMaybe(compatibility.openwork.serverVersion)}; app ${formatMetadataRecord(compatibility.openwork.app)}`} />
             <DiagnosticRow label="OpenCode compatibility" value={`expected ${formatMaybe(compatibility.opencode.expectedVersion)}; actual ${formatMaybe(compatibility.opencode.actualVersion)}; probe ${compatibility.opencode.probe}`} />
             <DiagnosticRow label="Feature probes" value={formatSupportedFeatures(compatibility.supportedFeatures)} />
             <DiagnosticRow label="Experimental tool IDs" value={formatMcpToolExposure(compatibility.experimentalToolIds)} />
@@ -209,7 +210,7 @@ export function AdvancedDiagnosticsSection(props: AdvancedDiagnosticsSectionProp
             <Button
               type="button"
               size="sm"
-              title="Copies a report to send to OpenWork support. Passwords and tokens are removed."
+              title={`Copies a report to send to ${readProductBrand().appName} support. Passwords and tokens are removed.`}
               onClick={() => void copy()}
               disabled={copying}
             >

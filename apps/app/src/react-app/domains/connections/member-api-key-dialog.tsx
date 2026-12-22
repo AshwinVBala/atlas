@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { Loader2 } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { DenApiError, createDenClient, readDenSettings } from "@/app/lib/den";
@@ -26,7 +27,7 @@ function errorMessage(error: unknown): string {
     if (error.status === 404) return "This connection is no longer available. Reload the connection list.";
     if (error.status === 409) return "This connection changed. Reload the connection list and try again.";
   }
-  return "OpenWork could not confirm whether the key was saved. Check the connection status before retrying.";
+  return `${readProductBrand().appName} could not confirm whether the key was saved. Check the connection status before retrying.`;
 }
 
 function Prompt({ target, close }: { target: Request; close: (connected: boolean) => void }) {
@@ -62,7 +63,7 @@ function Prompt({ target, close }: { target: Request; close: (connected: boolean
     const settings = readDenSettings();
     const organizationId = settings.activeOrgId?.trim() ?? "";
     const token = settings.authToken?.trim() ?? "";
-    if (!token || !organizationId) { apiKey = ""; setError("Sign in to OpenWork Cloud and select an organization first."); return; }
+    if (!token || !organizationId) { apiKey = ""; setError(`Sign in to ${readProductBrand().cloudName} and select an organization first.`); return; }
     setPending(true);
     setError(null);
     try {

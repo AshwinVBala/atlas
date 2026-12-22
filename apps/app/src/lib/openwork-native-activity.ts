@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import type { DynamicToolUIPart } from "ai"
 
 import { parseRecord, type CapabilityCallSentence } from "./capability-call"
@@ -35,7 +36,7 @@ export function openWorkNativeFailure(part: DynamicToolUIPart): string | null {
   if (!OPENWORK_NATIVE_TOOL.test(part.toolName)) return null
   const result = resultRecord(part)
   if (result?.ok !== false) return null
-  return text(result.error, 140) ?? "OpenWork could not complete this."
+  return text(result.error, 140) ?? `${readProductBrand().appName} could not complete this.`
 }
 
 function quoted(value: string | null, prefix = " ") {
@@ -49,7 +50,7 @@ function sentence(present: string, past: string, failure: string): CapabilityCal
 export function openWorkNativeSentence(part: DynamicToolUIPart, options?: { includeQuery?: boolean }): CapabilityCallSentence | null {
   const tool = OPENWORK_NATIVE_TOOL.exec(part.toolName)?.[1]
   if (!tool) return null
-  if (tool === "context") return sentence("Checking what OpenWork can do here", "Checked what OpenWork can do here", "Couldn't check what OpenWork can do here")
+  if (tool === "context") return sentence(`Checking what ${readProductBrand().appName} can do here`, `Checked what ${readProductBrand().appName} can do here`, `Couldn't check what ${readProductBrand().appName} can do here`)
 
   const input = parseRecord(part.input)
   const id = text(input?.id) ?? ""
@@ -97,6 +98,6 @@ export function openWorkNativeSentence(part: DynamicToolUIPart, options?: { incl
 
   const words = id.split(/[._-]+/).filter(Boolean).join(" ")
   return tool === "query"
-    ? sentence(`Looking up ${words || "OpenWork"}`, `Looked up ${words || "OpenWork"}`, `Couldn't look up ${words || "OpenWork"}`)
-    : sentence(`Updating ${words || "OpenWork"}`, `Updated ${words || "OpenWork"}`, `Couldn't update ${words || "OpenWork"}`)
+    ? sentence(`Looking up ${words || readProductBrand().appName}`, `Looked up ${words || readProductBrand().appName}`, `Couldn't look up ${words || readProductBrand().appName}`)
+    : sentence(`Updating ${words || readProductBrand().appName}`, `Updated ${words || readProductBrand().appName}`, `Couldn't update ${words || readProductBrand().appName}`)
 }

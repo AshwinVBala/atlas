@@ -1,5 +1,6 @@
 import type { DesktopAgentPermissionRule } from "@openwork/types/den/desktop-policies";
 import { nativeDeepLinkEvent } from "./deep-link-bridge";
+import { OPENWORK_DISTRIBUTION, OPENWORK_PRODUCT_BRAND, parseDistributionInfo, productBrandFor, type ProductBrand } from "@openwork/types/product-brand";
 
 export type * from "./desktop-types";
 export type {
@@ -759,18 +760,25 @@ export function readInitialDesktopBootstrapConfig(): DesktopBootstrapConfig | nu
   return window.__OPENWORK_ELECTRON__?.meta?.desktopBootstrap;
 }
 
+let buildDistribution: DesktopDistributionInfo | null | undefined;
+
 export function readDesktopDistributionInfo(): DesktopDistributionInfo {
-  const distribution = typeof window === "undefined"
-    ? undefined
-    : window.__OPENWORK_ELECTRON__?.meta?.distribution;
-  return distribution ?? {
-    flavor: "public",
-    appName: "OpenWork",
-    appIdentifier: "com.differentai.openwork",
-    protocolScheme: "openwork",
-    requireSignin: false,
-    requireActivation: false,
-  };
+  const desktop = typeof window === "undefined" ? undefined : window.__OPENWORK_ELECTRON__?.meta?.distribution;
+  if (desktop) return desktop;
+  buildDistribution ??= parseDistributionInfo(import.meta.env.VITE_OPENWORK_DISTRIBUTION);
+  return buildDistribution ?? OPENWORK_DISTRIBUTION;
+}
+
+let brandSource: DesktopDistributionInfo | null = null;
+let brand: ProductBrand = OPENWORK_PRODUCT_BRAND;
+
+export function readProductBrand(): ProductBrand {
+  const distribution = readDesktopDistributionInfo();
+  if (distribution !== brandSource) {
+    brandSource = distribution;
+    brand = productBrandFor(distribution);
+  }
+  return brand;
 }
 
 const {

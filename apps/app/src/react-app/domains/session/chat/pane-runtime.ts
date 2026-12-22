@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import type { WorkspaceInfo } from "@/app/lib/desktop";
 import type { ResolvedWorkspaceEndpoint } from "@/app/lib/workspace-endpoint";
 
@@ -49,7 +50,7 @@ export function resolveWorkbenchPaneEndpoint<TWorkspace extends PaneWorkspace>(i
       status: "unavailable",
       workspaceId: input.workspace.id,
       workspaceTitle: input.workspaceTitle,
-      message: "OpenWork could not connect to this workspace runtime.",
+      message: `${readProductBrand().appName} could not connect to this workspace runtime.`,
     };
   }
 

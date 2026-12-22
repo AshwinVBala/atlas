@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { useState } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { Hand, LoaderCircle, ShieldCheck } from "lucide-react"
@@ -54,7 +55,7 @@ function ApprovalPicker({ target, binding }: { target: NonNullable<Selection["ta
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" sideOffset={10} className="w-[min(390px,calc(100vw-32px))] p-2">
         <DropdownMenuGroup>
-          <DropdownMenuLabel className="px-3 text-sm">How should OpenWork handle approvals?</DropdownMenuLabel>
+          <DropdownMenuLabel className="px-3 text-sm">How should {readProductBrand().appName} handle approvals?</DropdownMenuLabel>
           <DropdownMenuRadioGroup value={current}>
             {modes.map((mode) => (
               <DropdownMenuRadioItem key={mode.value} value={mode.value} aria-label={mode.label} data-testid={`cloud-approval-${mode.value}`}

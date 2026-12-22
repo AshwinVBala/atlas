@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ChevronRight, CircleCheck, Lock, UserRound, Users } from "lucide-react";
@@ -527,7 +528,7 @@ function TeamProviderForm({
                 )}
               </div>
               <p className="mt-3 text-pretty text-muted-foreground">
-                Den uses your key for one short test prompt. {provider.name} may charge for it. Testing won’t save your key
+                {readProductBrand().controlPlaneName} uses your key for one short test prompt. {provider.name} may charge for it. Testing won’t save your key
                 or give anyone access.
               </p>
             </>

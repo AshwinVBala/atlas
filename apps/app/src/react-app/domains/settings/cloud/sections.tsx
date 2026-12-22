@@ -36,6 +36,7 @@ import {
   SettingsListSearchInput,
 } from "../settings-list";
 import { t } from "@/i18n";
+import { readProductBrand } from "@/app/lib/desktop";
 import { useCloudSession } from "./cloud-session-provider";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { AudienceRow, ProviderActions } from "../pages/audience-rows";
@@ -375,14 +376,14 @@ export function CloudProvidersSection({ audience, actionError, actionId, busy, r
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
           {activeOrgName ? <OrganizationMark name={activeOrgName} /> : null}
           <h2 id="ai-providers-organization" className="min-w-0 truncate text-base font-medium text-dls-text">From {organizationName}</h2>
-          <span className="shrink-0 rounded-full bg-blue-3 px-2 py-0.5 text-xs font-medium text-blue-11">Managed in Den</span>
+          <span className="shrink-0 rounded-full bg-blue-3 px-2 py-0.5 text-xs font-medium text-blue-11">Managed in {readProductBrand().controlPlaneName}</span>
         </div>
         <div className="-mr-2 flex shrink-0 items-center gap-1">
           {onOpenModelConnections ? <Button variant="ghost" size="sm" onClick={onOpenModelConnections}>My model connections</Button> : null}
-          {onOpenDen ? <Button variant="ghost" size="sm" onClick={onOpenDen}>Open in Den<ArrowUpRight className="size-3.5" aria-hidden /></Button> : null}
+          {onOpenDen ? <Button variant="ghost" size="sm" onClick={onOpenDen}>{t("extensions.open_in_den")}<ArrowUpRight className="size-3.5" aria-hidden /></Button> : null}
         </div>
       </div>
-      <p className="text-sm text-muted-foreground">Your organization pays for and manages these. Members call them through the OpenWork Gateway; upstream credentials never reach this device.</p>
+      <p className="text-sm text-muted-foreground">Your organization pays for and manages these. Members call them through the {readProductBrand().gatewayName}; upstream credentials never reach this device.</p>
     </div>
     {actionError ? <SettingsNotice tone="error">{actionError}</SettingsNotice> : null}
     {busy && !providerCount ? <div role="status" aria-label="Loading organization providers" className="grid gap-2">{[0, 1].map((key) => <div key={key} className="h-16 animate-pulse rounded-2xl bg-muted" />)}</div> : null}
@@ -394,7 +395,7 @@ export function CloudProvidersSection({ audience, actionError, actionId, busy, r
       {additionalRows}
       {waitingRows.map(renderRow)}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-dls-surface-muted px-4 py-2.5 text-xs text-muted-foreground">
-        <span className="inline-flex items-center gap-2"><RefreshCcw className="size-3.5" aria-hidden />{timestamp ? `Synced with Den ${timestamp}` : "Not synced with Den yet"} · {providerCount === 1 ? "1 provider" : `${providerCount} providers`}, {credentialCount === 1 ? "1 credential" : `${credentialCount} credentials`}</span>
+        <span className="inline-flex items-center gap-2"><RefreshCcw className="size-3.5" aria-hidden />{timestamp ? `Synced with ${readProductBrand().controlPlaneName} ${timestamp}` : `Not synced with ${readProductBrand().controlPlaneName} yet`} · {providerCount === 1 ? "1 provider" : `${providerCount} providers`}, {credentialCount === 1 ? "1 credential" : `${credentialCount} credentials`}</span>
         <Button variant="ghost" size="sm" disabled={busy || !hasActiveOrg} onClick={() => void onRefresh()}>{busy ? "Syncing…" : "Sync now"}</Button>
       </div>
     </ProviderList> : null}

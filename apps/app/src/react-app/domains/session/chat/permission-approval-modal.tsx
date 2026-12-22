@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import { ChevronRight, Lock, RefreshCcw, ShieldAlert, ShieldCheck } from "lucide-react";
 import { Fragment, useId, useMemo } from "react";
 import type { RemoteSessionPending } from "@openwork/types/automations";
@@ -329,7 +330,7 @@ function cloudAgentToolApproval(permission: PendingPermission) {
   if (permission.permission !== "openwork.cloud.agent_tool") return null;
   const name = permission.patterns.length === 1 ? permission.patterns[0] : null;
   const action = name === "create_app" ? "Create an artifact" : name === "update_app" ? "Update an artifact" : null;
-  const title = action ? `${action}?` : "Allow this OpenWork request?";
+  const title = action ? `${action}?` : `Allow this ${readProductBrand().appName} request?`;
   const description = permission.metadata?.description;
   if (typeof description !== "string" || !description.trim() || description.length >= 2000) {
     return { title, message: "The full action isn’t available. Deny it and ask for a more specific request.", incomplete: true };
@@ -421,7 +422,7 @@ export function PermissionApprovalPanel(props: PermissionApprovalModalProps) {
               {onceOnly && !connector ? (
                 <div className="mt-1 text-[12px] leading-5 text-dls-secondary">
                   {typeof metadata.caution === "string" && metadata.caution
-                    ? `OpenWork paused because this can ${metadata.caution}. Your answer applies only to this request.`
+                    ? `${readProductBrand().appName} paused because this can ${metadata.caution}. Your answer applies only to this request.`
                     : "Cloud approvals apply only to this request."}
                 </div>
               ) : null}

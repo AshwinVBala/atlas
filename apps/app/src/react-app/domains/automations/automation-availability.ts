@@ -15,8 +15,13 @@ export function useDesktopAutomationsEnabled() {
   return !loading && config.automationsEnabled === true && config.desktopAutomationsEnabled !== false
 }
 
-export function automationCreationPlacement(): AutomationExecutionTarget {
-  return isDesktopRuntime() ? "desktop" : "cloud"
+export function useCloudAutomationsOff() {
+  const { config, loading } = useDesktopConfig()
+  return !loading && config.cloudAutomationsEnabled === false
+}
+
+export function automationCreationPlacement(cloudOff = false): AutomationExecutionTarget {
+  return isDesktopRuntime() || cloudOff ? "desktop" : "cloud"
 }
 
 export function useAutomationSimpleReview(active: boolean) {

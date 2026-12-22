@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import { useId, useState, type ReactNode } from "react";
 import { CheckCircle2, ChevronRight, Clock, Gauge, LockKeyhole } from "lucide-react";
 import { useNavigate } from "react-router";
@@ -199,11 +200,11 @@ export function GatewayUsageMenuItem() {
       </span>
       {usage.query.isPending ? <Skeleton className="ms-5.5 h-3 w-20" /> : null}
       {usage.query.isError ? <span className="ps-5.5 text-xs text-muted-foreground">Limits not verified</span> : null}
-      {status && !usage.query.isError && !groups.length && !external.length ? <span className="ps-5.5 text-xs text-muted-foreground">{status.externalBudgets ? "No limit" : "No OpenWork limit"}</span> : null}
+      {status && !usage.query.isError && !groups.length && !external.length ? <span className="ps-5.5 text-xs text-muted-foreground">{status.externalBudgets || readProductBrand().branded ? "No limit" : "No OpenWork limit"}</span> : null}
       {external.map((budget) => <span key={budget.providerId} className="truncate ps-5.5 text-xs text-muted-foreground">{budget.providerName}: {gatewayExternalBudgetLabel(budget)}</span>)}
       {groups.map((group) => (
         <span key={group.key} className={`flex flex-col gap-0.5 ${labelled ? "pt-1" : ""}`} data-testid={group.providerName === null ? "gateway-usage-menu-default" : "gateway-usage-menu-provider"}>
-          {labelled ? <span className="truncate ps-5.5 text-xs font-medium text-foreground">{group.providerName ?? (external.length ? "Default OpenWork limit" : "Default")}</span> : null}
+          {labelled ? <span className="truncate ps-5.5 text-xs font-medium text-foreground">{group.providerName ?? (external.length ? `Default ${readProductBrand().appName} limit` : "Default")}</span> : null}
           {group.buckets.map((bucket) => (
             <span key={bucket.id} className="flex justify-between ps-5.5 text-xs">
               <span className="text-muted-foreground">{gatewayPeriodLabels[bucket.timeframe]}</span>
@@ -294,11 +295,11 @@ export function GatewayUsageSettingsView({ onOpenAccount }: { onOpenAccount: () 
   const external = status?.externalBudgets ?? [];
   const groups = status ? gatewayUsageLimitGroups(status) : [];
   const labelled = external.length > 0 || groups.some((group) => group.providerName !== null);
-  const requestable = groups.flatMap((group) => group.buckets.map((bucket) => ({ bucket, providerName: labelled ? group.providerName ?? (external.length ? "Default OpenWork limit" : "Default") : undefined })))
+  const requestable = groups.flatMap((group) => group.buckets.map((bucket) => ({ bucket, providerName: labelled ? group.providerName ?? (external.length ? `Default ${readProductBrand().appName} limit` : "Default") : undefined })))
     .filter(({ bucket }) => bucket.allowRequestReset);
   const content = !usage.authorized ? (
     <div className="flex flex-col items-start gap-3">
-      <p className="text-[13px] text-muted-foreground">Sign in to OpenWork Cloud to see your usage limits.</p>
+      <p className="text-[13px] text-muted-foreground">Sign in to {readProductBrand().cloudName} to see your usage limits.</p>
       <Button size="sm" variant="outline" onClick={onOpenAccount}>Open Account</Button>
     </div>
   ) : usage.query.isPending ? (
@@ -319,7 +320,7 @@ export function GatewayUsageSettingsView({ onOpenAccount }: { onOpenAccount: () 
           <Button size="xs" variant="ghost" disabled={usage.query.isFetching} onClick={() => void usage.query.refetch()}>Try again</Button>
         </p>
       ) : null}
-      {external.length ? <UsageSettingsSection title="Excluded from OpenWork limits" testId="gateway-provider-managed-budgets">
+      {external.length ? <UsageSettingsSection title={`Excluded from ${readProductBrand().appName} limits`} testId="gateway-provider-managed-budgets">
         {external.map((budget) => <div key={budget.providerId} className="flex min-h-10 flex-wrap items-center justify-between gap-2 border-b border-border px-3.5 py-2 text-[13px] last:border-b-0">
           {budget.portalUrl ? <Button size="xs" variant="link" className="px-0" onClick={() => budget.portalUrl && platform.openLink(budget.portalUrl)}>{budget.providerName}</Button> : <span>{budget.providerName}</span>}
           <span className="text-muted-foreground">{gatewayExternalBudgetLabel(budget)}</span>
@@ -327,12 +328,12 @@ export function GatewayUsageSettingsView({ onOpenAccount }: { onOpenAccount: () 
       </UsageSettingsSection> : null}
       {!groups.length && !external.length && !usage.query.isError ? (
         <UsageSettingsSection title="Your limits">
-          <div className="px-3.5 py-3 text-[13px] text-foreground">{status.externalBudgets ? "No limit" : "No OpenWork limit"}</div>
+          <div className="px-3.5 py-3 text-[13px] text-foreground">{status.externalBudgets || readProductBrand().branded ? "No limit" : "No OpenWork limit"}</div>
         </UsageSettingsSection>
       ) : groups.map((group) => (
         <UsageSettingsSection key={group.key}
           testId={group.providerName === null ? "gateway-usage-default-limit" : "gateway-usage-provider-limit"}
-          title={!labelled ? "Your limits" : group.providerName ?? (external.length ? "Default OpenWork limit" : "Default")}
+          title={!labelled ? "Your limits" : group.providerName ?? (external.length ? `Default ${readProductBrand().appName} limit` : "Default")}
           detail={external.length ? undefined : !labelled ? "Set by your organization" : group.providerName === null ? "For providers without their own limit" : `Only ${group.providerName} models count here`}>
           {group.buckets.map((bucket) => <LimitRow key={bucket.id} bucket={bucket} />)}
         </UsageSettingsSection>

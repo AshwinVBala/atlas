@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { readProductBrand } from "@/app/lib/desktop";
 import { useEffect, useMemo, useRef, useState } from "react"
 import {
   AUTOMATION_CLOUD_DEFAULT_MODEL,
@@ -105,7 +106,7 @@ export function automationCanUseLabel(choice: AutomationCanUse, onThisComputer?:
 }
 
 export function automationCanUseNote(choice: AutomationCanUse) {
-  if (choice === "computer") return "Needs OpenWork open on one of your computers at the scheduled time."
+  if (choice === "computer") return `Needs ${readProductBrand().appName} open on one of your computers at the scheduled time.`
   if (choice === "cloud-computer") return "Runs on your cloud computer, even when your desktop is offline."
   return "Runs in the cloud, even when your computer is off."
 }
@@ -347,7 +348,7 @@ export function AutomationEditor(props: AutomationEditorProps) {
 
       <p className="text-sm text-muted-foreground" data-automation-placement={placement}>
         {meetingsNeedCloud
-          ? "Automations that run around your meetings run in OpenWork Cloud. Choose a cloud option above, or a clock schedule to run it on this computer."
+          ? `Automations that run around your meetings run in ${readProductBrand().cloudName}. Choose a cloud option above, or a clock schedule to run it on this computer.`
           : automationCanUseNote(canChoose ? canUse : props.placement === "desktop" ? "computer" : fallbackChoice)}
       </p>
 

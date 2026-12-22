@@ -1,3 +1,4 @@
+import { readProductBrand } from "@/app/lib/desktop";
 import type { DenExternalMcpConnection } from "@/app/lib/den";
 import type { McpServerEntry, McpStatus, McpStatusMap } from "@/app/types";
 import { canMemberAuthorizeConnection, connectionNeedsReconnect } from "@/react-app/domains/connections/native-provider-connections";
@@ -28,7 +29,7 @@ export function orgMcpConnectionToComposerEntry(connection: DenExternalMcpConnec
     name: connection.name,
     config: { type: "remote", url: connection.url },
     origin: "openwork-connect",
-    marketplaceName: provider ?? "OpenWork Cloud",
+    marketplaceName: provider ?? readProductBrand().cloudName,
     orgMcpConnectionId: connection.id,
   };
 }
