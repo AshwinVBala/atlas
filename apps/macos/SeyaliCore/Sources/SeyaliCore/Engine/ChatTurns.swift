@@ -85,7 +85,8 @@ public struct ChatTurn: Identifiable, Hashable, Sendable {
     public var id: String
     public var kind: Kind
 
-    /// Groups consecutive assistant messages (one per step) into one turn.
+    /// Groups consecutive assistant messages (one per step) into one turn. A message that failed ends its turn, so a
+    /// later attempt starts a new one and the error stays where it happened instead of trailing the newer work.
     public static func turns(_ messages: [TranscriptMessage]) -> [ChatTurn] {
         var turns: [ChatTurn] = []
         var pending: [TranscriptMessage] = []
@@ -98,6 +99,7 @@ public struct ChatTurn: Identifiable, Hashable, Sendable {
             switch message.role {
             case .assistant:
                 pending.append(message)
+                if message.error != nil { flush() }
             case .user:
                 flush()
                 turns.append(ChatTurn(id: message.id, kind: .user(message)))

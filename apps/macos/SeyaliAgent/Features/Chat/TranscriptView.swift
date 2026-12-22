@@ -121,7 +121,7 @@ struct AgentTurnView: View {
                 }
             }
             ForEach(Array(turn.errors.enumerated()), id: \.offset) { _, error in
-                ErrorLine(text: error)
+                ErrorLine(text: failureText(error))
             }
             if !live && !turn.replyText.isEmpty {
                 TurnFooter(text: turn.replyText, finished: turn.finished ?? turn.started,
@@ -132,6 +132,11 @@ struct AgentTurnView: View {
     }
 
     private var live: Bool { running || turn.streaming }
+
+    private func failureText(_ error: String) -> String {
+        guard let name = model.modelLabel(for: turn.model) else { return error }
+        return "\(name): \(error)"
+    }
 }
 
 /// "Working" with a spinner, while the agent has not shown a step yet.

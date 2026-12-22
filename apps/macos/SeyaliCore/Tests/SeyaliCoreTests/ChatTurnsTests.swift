@@ -38,6 +38,22 @@ final class ChatTurnsTests: XCTestCase {
         XCTAssertNotNil(live.messages.first?.created)
     }
 
+    func testAFailedAttemptKeepsItsErrorAndALaterAttemptStartsANewTurn() {
+        let ask = TranscriptMessage(id: "u1", role: .user, parts: [TranscriptPart(id: "text-0", kind: .text("Tidy the CSS"))],
+                                    error: nil, streaming: false)
+        let failed = TranscriptMessage(id: "a1", role: .assistant, parts: [], error: "function tools conflict", streaming: false)
+        let retry = TranscriptMessage(id: "a2", role: .assistant, parts: [TranscriptPart(id: "text-0", kind: .text("Working on it."))],
+                                      error: nil, streaming: true)
+        let turns = ChatTurn.turns([ask, failed, retry])
+        XCTAssertEqual(turns.map(\.id), ["u1", "a1", "a2"])
+        guard case .agent(let first) = turns[1].kind, case .agent(let second) = turns[2].kind else {
+            return XCTFail("expected two agent turns")
+        }
+        XCTAssertEqual(first.errors, ["function tools conflict"])
+        XCTAssertTrue(second.errors.isEmpty, "the newer attempt shows no stale error")
+        XCTAssertTrue(second.streaming)
+    }
+
     func testAReplyWithoutStepsHasNoFoldedSteps() {
         let message = TranscriptMessage(id: "m1", role: .assistant, parts: [TranscriptPart(id: "text-0", kind: .text("Hi."))],
                                         error: nil, streaming: false)
