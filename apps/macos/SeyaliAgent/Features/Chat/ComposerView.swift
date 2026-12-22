@@ -20,6 +20,11 @@ struct ComposerCard: View {
                 .lineLimit(minLines...12)
                 .focused($focused)
                 .onSubmit { submit() }
+                .onKeyPress(.return, phases: .down) { press in
+                    guard press.modifiers.contains(.shift) else { return .ignored }
+                    NSApp.sendAction(#selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)), to: nil, from: nil)
+                    return .handled
+                }
                 .padding(.horizontal, Theme.Space.lg)
                 .padding(.top, 14)
                 .padding(.bottom, Theme.Space.sm)

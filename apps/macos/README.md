@@ -144,7 +144,7 @@ pages and nothing else.
   and the model. The approval card sits above the composer while the agent waits (Allow once is Command-Return,
   Deny is Escape).
 - **Composer.** A rounded card: the text, `+` to add a folder or switch workspace, the model pill and one round send or stop button.
-  Return sends, Option-Return starts a new line, Command-period stops.
+  Return sends, Shift-Return or Option-Return starts a new line, Command-period stops.
 - **Model picker.** A popover with a search field and the models grouped by maker: the organization's own models
   under its name first, then each vendor named before the `/` of a model id (`openai/gpt-6-luna` is under OpenAI).
 - **Settings.** Command-comma opens Settings inside the window, with "Back to app", Preferences (console address,
