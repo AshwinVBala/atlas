@@ -2,262 +2,192 @@ import AppKit
 import SwiftUI
 import SeyaliCore
 
+/// The chat page: the session header on the canvas, and a rounded panel with either the home screen or the
+/// conversation and its composer.
 struct ChatView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let chat = model.chat
         VStack(spacing: 0) {
-            if let notice = chat.notice {
-                NoticeBar(text: notice) { chat.notice = nil }
+            TopBar(leadingInset: SidebarToggleSlot.inset(sidebarVisible: model.sidebarVisible)) {
+                SidebarToggleSlot()
+                TopBarTitle(title: title, subtitle: subtitle)
             }
-            content
-            Divider()
-            ComposerView()
-        }
-        .navigationTitle(chat.selectedSession?.displayTitle ?? "New Session")
-        .navigationSubtitle(chat.folder.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? "")
-        .sheet(item: Binding(get: { chat.activePermission }, set: { _ in })) { request in
-            PermissionSheet(request: request) { decision in
-                Task { await chat.answer(request, decision: decision) }
-            }
-            .interactiveDismissDisabled()
+            panel
+                .padding(.trailing, Theme.Space.sm)
+                .padding(.bottom, Theme.Space.sm)
+                .padding(.leading, model.sidebarVisible ? 0 : Theme.Space.sm)
         }
     }
 
-    @ViewBuilder
-    private var content: some View {
-        let chat = model.chat
-        if chat.folder == nil {
-            ContentUnavailableView {
-                Label("Choose a folder", systemImage: "folder.badge.plus")
-            } description: {
-                Text("The agent reads and changes files in the folder you choose.")
-            } actions: {
-                Button("Choose Folder…") { chat.chooseFolder() }
-                    .buttonStyle(.borderedProminent)
+    private var title: String {
+        model.chat.selectedSession?.displayTitle ?? "New session"
+    }
+
+    private var subtitle: String? {
+        guard let folder = model.chat.folder else { return nil }
+        return "· " + (folder as NSString).lastPathComponent
+    }
+
+    private var panel: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous)
+        return VStack(spacing: 0) {
+            ChatBanners()
+            ChatContent()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(shape.fill(Theme.surface))
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Theme.hairline, lineWidth: 1))
+    }
+}
+
+/// Notices and a stopped agent, above the conversation. The conversation stays in place (P11).
+struct ChatBanners: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if case .failed(let message) = model.engine.state {
+                NoticeBar(text: "The agent stopped: \(message)", actionTitle: "Restart", action: {
+                    model.engine.restart()
+                })
             }
-        } else if case .failed(let message) = model.engine.state {
-            ContentUnavailableView {
-                Label("The agent stopped", systemImage: "exclamationmark.triangle")
-            } description: {
-                Text(message)
-            } actions: {
-                Button("Restart") { model.engine.restart() }
-            }
-        } else if chat.loadingTranscript {
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let transcript = chat.transcript, !transcript.messages.isEmpty || transcript.running {
-            TranscriptView(transcript: transcript)
-        } else {
-            ContentUnavailableView {
-                Label("What should the agent do?", systemImage: "sparkles")
-            } description: {
-                Text("Describe the task below. The agent works in \(chat.folder.map { ($0 as NSString).lastPathComponent } ?? "this folder") and asks before anything your organization's rules mark for approval.")
+            if let notice = model.chat.notice {
+                NoticeBar(text: notice, dismiss: {
+                    model.chat.notice = nil
+                })
             }
         }
     }
 }
 
+/// The home screen for a new session, or the conversation.
+struct ChatContent: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let chat = model.chat
+        if chat.loadingTranscript {
+            VStack {
+                Spacer()
+                ProgressView().controlSize(.small)
+                Spacer()
+                DockedComposer()
+            }
+        } else if let transcript = chat.transcript, !transcript.messages.isEmpty || transcript.running {
+            VStack(spacing: 0) {
+                TranscriptView(transcript: transcript)
+                DockedComposer()
+            }
+        } else {
+            HomeView()
+        }
+    }
+}
+
+/// The composer under a conversation, with the approval card above it while the agent waits (T4).
+struct DockedComposer: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(spacing: Theme.Space.sm) {
+            if let request = model.chat.activePermission {
+                PermissionCard(request: request) { decision in
+                    Task { await model.chat.answer(request, decision: decision) }
+                }
+            }
+            ComposerCard(minLines: 2)
+        }
+        .frame(maxWidth: Theme.Layout.readingWidth + 40)
+        .padding(.horizontal, Theme.Space.xl)
+        .padding(.bottom, Theme.Space.lg)
+        .padding(.top, Theme.Space.xs)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// "What do you need done?" with the composer and four suggestions, as in the Windows app.
+struct HomeView: View {
+    @Environment(AppModel.self) private var model
+
+    static let suggestions: [(title: String, prompt: String)] = [
+        ("Summarize my week", "Summarize my week: pull the highlights from my connected email and calendar and give me a short digest of what happened and what needs my attention."),
+        ("Clean up a spreadsheet", "Create a sample CSV file with 20 rows of fake customer data (name, email, company, revenue). Then show me a summary of the data."),
+        ("Draft a document", "Draft a one-page project brief. Ask me for the bullet points you need, then turn them into a clear, well-structured document."),
+        ("Automate a web task", "Open craigslist.org in the browser and search for couches for sale. Show me the top 5 results with prices."),
+    ]
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: Theme.Space.xl) {
+                Text("What do you need done?")
+                    .font(Typography.title)
+                    .tracking(-0.3)
+                    .foregroundStyle(Theme.foreground)
+                ComposerCard(minLines: 3)
+                suggestionGrid
+            }
+            .frame(maxWidth: Theme.Layout.composerWidth)
+            .padding(.horizontal, Theme.Space.xxl)
+            .padding(.top, 120)
+            .padding(.bottom, Theme.Space.xxl)
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private var suggestionGrid: some View {
+        VStack(spacing: Theme.Space.sm) {
+            HStack(spacing: Theme.Space.sm) {
+                suggestion(0)
+                suggestion(1)
+            }
+            HStack(spacing: Theme.Space.sm) {
+                suggestion(2)
+                suggestion(3)
+            }
+        }
+    }
+
+    private func suggestion(_ index: Int) -> some View {
+        let item = HomeView.suggestions[index]
+        return Button {
+            model.chat.useSuggestion(item.prompt)
+        } label: {
+            Text(item.title)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(SeyaliButtonStyle(kind: .secondary, height: 40, fullWidth: true))
+    }
+}
+
+/// A notice across the top of the panel, with one action and a close button.
 struct NoticeBar: View {
     let text: String
-    let dismiss: () -> Void
+    var actionTitle: String?
+    var action: (() -> Void)?
+    var dismiss: (() -> Void)?
 
     var body: some View {
-        HStack(alignment: .top) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-            Text(text).textSelection(.enabled)
-            Spacer()
-            Button(action: dismiss) { Image(systemName: "xmark") }
-                .buttonStyle(.borderless)
-                .help("Dismiss")
-        }
-        .padding(10)
-        .background(.orange.opacity(0.12))
-    }
-}
-
-struct TranscriptView: View {
-    let transcript: Transcript
-
-    var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
-                    ForEach(transcript.messages) { message in
-                        MessageView(message: message)
-                            .id(message.id)
-                    }
-                    if transcript.running {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text("Working…").foregroundStyle(.secondary)
-                        }
-                        .id("working")
-                    }
-                    if let failure = transcript.failure {
-                        Label(failure, systemImage: "exclamationmark.octagon")
-                            .foregroundStyle(.red)
-                            .textSelection(.enabled)
-                            .id("failure")
-                    }
-                    Color.clear.frame(height: 1).id("bottom")
-                }
-                .padding(20)
-                .frame(maxWidth: 900, alignment: .leading)
-                .frame(maxWidth: .infinity)
+        HStack(alignment: .center, spacing: Theme.Space.sm) {
+            Image(systemName: "exclamationmark.triangle")
+                .foregroundStyle(Theme.warning)
+            Text(text)
+                .font(Typography.body)
+                .foregroundStyle(Theme.foreground)
+                .textSelection(.enabled)
+                .lineLimit(3)
+            Spacer(minLength: Theme.Space.sm)
+            if let actionTitle = actionTitle, let action = action {
+                Button(actionTitle, action: action)
+                    .buttonStyle(SeyaliButtonStyle(kind: .secondary, height: 28))
             }
-            .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
-            .onChange(of: transcript) { _, _ in
-                proxy.scrollTo("bottom", anchor: .bottom)
+            if let dismiss = dismiss {
+                IconButton(systemName: "xmark", help: "Dismiss", size: 24, action: dismiss)
             }
         }
-    }
-}
-
-struct MessageView: View {
-    let message: TranscriptMessage
-
-    var body: some View {
-        switch message.role {
-        case .user:
-            HStack {
-                Spacer(minLength: 80)
-                Text(message.text)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
-            }
-        case .notice:
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(message.parts) { part in
-                    PartView(part: part)
-                }
-            }
-            .font(.callout)
-            .foregroundStyle(.secondary)
-        case .assistant:
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(message.parts) { part in
-                    PartView(part: part)
-                }
-                if let error = message.error {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.red)
-                        .textSelection(.enabled)
-                }
-            }
-        }
-    }
-}
-
-struct PartView: View {
-    let part: TranscriptPart
-
-    var body: some View {
-        switch part.kind {
-        case .text(let text):
-            MarkdownText(text: text)
-        case .reasoning(let text):
-            if !text.isEmpty {
-                DisclosureGroup {
-                    Text(text)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } label: {
-                    Label("Reasoning", systemImage: "brain")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-            }
-        case .tool(let activity):
-            ToolRow(activity: activity)
-        }
-    }
-}
-
-struct ToolRow: View {
-    let activity: ToolActivity
-    @State private var expanded = false
-
-    var body: some View {
-        DisclosureGroup(isExpanded: $expanded) {
-            VStack(alignment: .leading, spacing: 8) {
-                if let input = activity.input {
-                    CodeBlock(title: "Input", text: input.jsonString(pretty: true))
-                } else if !activity.rawInput.isEmpty {
-                    CodeBlock(title: "Input", text: activity.rawInput)
-                }
-                if !activity.output.isEmpty {
-                    CodeBlock(title: "Output", text: String(activity.output.prefix(20_000)))
-                }
-                if let error = activity.error {
-                    Text(error)
-                        .foregroundStyle(.red)
-                        .textSelection(.enabled)
-                }
-            }
-            .padding(.top, 4)
-        } label: {
-            HStack(spacing: 8) {
-                statusIcon
-                Text(activity.name)
-                    .font(.callout.monospaced().weight(.medium))
-                Text(activity.summary)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-        }
-        .padding(8)
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-    }
-
-    @ViewBuilder
-    private var statusIcon: some View {
-        switch activity.status {
-        case .preparing, .running:
-            ProgressView().controlSize(.small)
-        case .completed:
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-        case .failed:
-            Image(systemName: "xmark.octagon.fill").foregroundStyle(.red)
-        }
-    }
-}
-
-struct CodeBlock: View {
-    var title: String?
-    let text: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                if let title = title {
-                    Text(title).font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(text, forType: .string)
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                }
-                .buttonStyle(.borderless)
-                .help("Copy")
-            }
-            ScrollView(.horizontal) {
-                Text(text)
-                    .font(.system(.callout, design: .monospaced))
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(8)
-            }
-            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-        }
+        .padding(.horizontal, Theme.Space.lg)
+        .padding(.vertical, Theme.Space.sm)
+        .background(Theme.muted)
     }
 }

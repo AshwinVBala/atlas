@@ -199,9 +199,15 @@ public struct EngineAssistantMessage: Decodable, Hashable, Sendable {
     public var error: EngineError?
     public var cost: Double?
     public var completed: Bool
+    /// When the step started and finished, in milliseconds since 1970.
+    public var createdAt: Double?
+    public var completedAt: Double?
 
     private enum Keys: String, CodingKey { case id, model, content, finish, error, cost, time }
-    private struct Time: Decodable { var completed: Double? }
+    private struct Time: Decodable {
+        var created: Double?
+        var completed: Double?
+    }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: Keys.self)
@@ -211,7 +217,10 @@ public struct EngineAssistantMessage: Decodable, Hashable, Sendable {
         finish = try? container.decode(String.self, forKey: .finish)
         error = try? container.decode(EngineError.self, forKey: .error)
         cost = try? container.decode(Double.self, forKey: .cost)
-        completed = ((try? container.decode(Time.self, forKey: .time))?.completed) != nil
+        let time = try? container.decode(Time.self, forKey: .time)
+        createdAt = time?.created
+        completedAt = time?.completed
+        completed = time?.completed != nil
     }
 }
 

@@ -18,10 +18,15 @@ final class ChatModel {
     /// Every pending request the engine is waiting on, across sessions.
     private(set) var permissions: [PermissionRequest] = []
     private(set) var engineModels: [EngineModel] = []
-    var selectedModelID: String?
+    /// The composer's model: the person's pick, else the open session's, their last pick, or the organization default.
+    private(set) var modelChoice = ModelChoice()
     var draft: String = ""
     private(set) var sending = false
     var notice: String?
+    /// Bumped to put the cursor in the composer, e.g. after a suggestion fills it.
+    private(set) var focusRequest = 0
+    /// The signed-in person, whose last model pick is remembered.
+    @ObservationIgnored var userID: String?
 
     @ObservationIgnored private let engine: EngineController
     @ObservationIgnored private var modelSource: () -> [ModelOption] = { [] }
@@ -34,6 +39,13 @@ final class ChatModel {
     }
 
     var modelOptions: [ModelOption] { modelSource() }
+
+    var selectedModelID: String? { modelChoice.selectedID }
+
+    var selectedModel: ModelOption? {
+        guard let id = modelChoice.selectedID else { return nil }
+        return modelOptions.first(where: { $0.id == id })
+    }
 
     var selectedSession: EngineSession? {
         sessions.first(where: { $0.id == selectedSessionID })
@@ -62,8 +74,10 @@ final class ChatModel {
         transcript = nil
         permissions = []
         engineModels = []
+        modelChoice = ModelChoice()
         draft = ""
         notice = nil
+        userID = nil
     }
 
     // MARK: Engine connection
@@ -185,20 +199,22 @@ final class ChatModel {
         }
     }
 
-    /// Keeps the picker on a model the member may still use.
+    /// Keeps the picker on a model the member may still use. Runs again whenever the console or the engine changes the
+    /// list, so the organization default replaces a model that was only picked because the list arrived first.
     func refreshModelChoice() {
-        let options = modelOptions
-        if let current = selectedModelID, options.contains(where: { $0.id == current }) { return }
-        if let last = AppSettings.lastModel, options.contains(where: { $0.id == last }) {
-            selectedModelID = last
-        } else {
-            selectedModelID = ModelCatalog.preferred(options, session: selectedSession?.model)?.id
-        }
+        modelChoice.resolve(modelOptions, saved: AppSettings.lastModel(forUser: userID), session: selectedSession?.model)
+    }
+
+    /// The person picked a model in the picker: use it from now on and remember it for them.
+    func chooseModel(_ id: String) {
+        modelChoice.choose(id)
+        AppSettings.setLastModel(id, forUser: userID)
     }
 
     func select(_ id: String?) {
         guard id != selectedSessionID else { return }
         selectedSessionID = id
+        modelChoice.release()
         loadSelected()
     }
 
@@ -206,6 +222,15 @@ final class ChatModel {
         selectedSessionID = nil
         transcript = nil
         draft = ""
+        modelChoice.release()
+        refreshModelChoice()
+        focusRequest += 1
+    }
+
+    /// Fills the composer with a suggestion from the home screen.
+    func useSuggestion(_ prompt: String) {
+        draft = prompt
+        focusRequest += 1
     }
 
     func rename(_ session: EngineSession, to title: String) async {
@@ -236,9 +261,7 @@ final class ChatModel {
             transcript = nil
             return
         }
-        if let session = selectedSession?.model, let match = ModelCatalog.preferred(modelOptions, session: session), match.engineRef.sameModel(as: session) {
-            selectedModelID = match.id
-        }
+        refreshModelChoice()
         Task { await reloadTranscript(id) }
     }
 
@@ -262,8 +285,18 @@ final class ChatModel {
     // MARK: Composer
 
     var canSend: Bool {
-        !sending && folder != nil && engine.client != nil && selectedModelID != nil
+        !sending && engine.client != nil && selectedModel != nil
             && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Sends the draft. Without a folder yet, asks for one first and sends once it is chosen.
+    func sendRequestingFolder() async {
+        guard canSend else { return }
+        if folder == nil {
+            chooseFolder()
+            guard folder != nil else { return }
+        }
+        await send()
     }
 
     func send() async {
@@ -272,7 +305,6 @@ final class ChatModel {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         sending = true
         defer { sending = false }
-        AppSettings.lastModel = option.id
         do {
             var sessionID = selectedSessionID
             if sessionID == nil {

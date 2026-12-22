@@ -2,120 +2,367 @@ import AppKit
 import SwiftUI
 import SeyaliCore
 
-struct ComposerView: View {
+/// The Windows app's composer: a rounded card with the text, a folder button, the model pill and one round send or
+/// stop button (T5). Return sends, Option-Return starts a new line.
+struct ComposerCard: View {
     @Environment(AppModel.self) private var model
+    let minLines: Int
     @FocusState private var focused: Bool
 
     var body: some View {
         @Bindable var chat = model.chat
-        VStack(alignment: .leading, spacing: 8) {
-            TextEditor(text: $chat.draft)
-                .font(.body)
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.composer, style: .continuous)
+        VStack(alignment: .leading, spacing: 0) {
+            TextField("", text: $chat.draft, prompt: Text("Describe your task..."), axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(Typography.reading)
+                .foregroundStyle(Theme.foreground)
+                .lineLimit(minLines...12)
                 .focused($focused)
-                .frame(minHeight: 60, maxHeight: 180)
-                .scrollContentBackground(.hidden)
-                .padding(6)
-                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.25)))
-                .overlay(alignment: .topLeading) {
-                    if chat.draft.isEmpty {
-                        Text("Ask the agent to do something in this folder")
-                            .foregroundStyle(.tertiary)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 6)
-                            .allowsHitTesting(false)
-                    }
-                }
-            HStack(spacing: 12) {
-                modelPicker
-                Spacer()
-                if chat.isRunning {
-                    Button {
-                        Task { await chat.stop() }
-                    } label: {
-                        Label("Stop", systemImage: "stop.fill")
-                    }
-                    .keyboardShortcut(".", modifiers: .command)
-                    .help("Stop the agent")
-                }
-                Button {
-                    Task { await chat.send() }
-                } label: {
-                    Label(chat.isRunning ? "Queue" : "Send", systemImage: "arrow.up.circle.fill")
-                }
-                .keyboardShortcut(.return, modifiers: .command)
-                .buttonStyle(.borderedProminent)
-                .disabled(!chat.canSend)
-                .help(chat.isRunning ? "The agent reads this when it finishes its current step" : "Send (Command-Return)")
+                .onSubmit { submit() }
+                .padding(.horizontal, Theme.Space.lg)
+                .padding(.top, 14)
+                .padding(.bottom, Theme.Space.sm)
+            HStack(spacing: Theme.Space.xs) {
+                ComposerFolderButton()
+                ModelPill()
+                Spacer(minLength: Theme.Space.sm)
+                SendButton(submit: submit)
             }
+            .padding(.horizontal, 10)
+            .padding(.bottom, 10)
         }
-        .padding(12)
+        .background(shape.fill(Theme.surface))
+        .overlay(shape.strokeBorder(focused ? Theme.border : Theme.hairline, lineWidth: 1))
         .onAppear { focused = true }
+        .onChange(of: model.chat.focusRequest) { _, _ in
+            focused = true
+        }
     }
 
-    @ViewBuilder
-    private var modelPicker: some View {
-        @Bindable var chat = model.chat
-        let options = model.modelOptions
-        if options.isEmpty {
-            Label("No models available", systemImage: "exclamationmark.circle")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .help("Your organization has not given you a model yet, or the console cannot be reached.")
-        } else {
-            Picker("Model", selection: $chat.selectedModelID) {
-                ForEach(options) { option in
-                    Text(option.isDefault ? "\(option.name) (default)" : option.name)
-                        .tag(Optional(option.id))
+    private func submit() {
+        let chat = model.chat
+        guard chat.canSend else { return }
+        Task { await chat.sendRequestingFolder() }
+    }
+}
+
+/// The `+` button: the folder the agent works in. Attachments are not supported in this app.
+struct ComposerFolderButton: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Menu {
+            Button("Choose Folder…") { model.chat.chooseFolder() }
+            let recent: [String] = AppSettings.recentFolders.filter { $0 != model.chat.folder }
+            if !recent.isEmpty {
+                Divider()
+                ForEach(recent, id: \.self) { path in
+                    Button((path as NSString).abbreviatingWithTildeInPath) { model.chat.open(folder: path) }
                 }
             }
-            .pickerStyle(.menu)
-            .frame(maxWidth: 280)
+        } label: {
+            Image(systemName: "plus")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .frame(width: 32, height: 32)
+        .help(helpText)
+    }
+
+    private var helpText: String {
+        guard let folder = model.chat.folder else { return "Choose the folder the agent works in" }
+        return "Working in " + (folder as NSString).abbreviatingWithTildeInPath
+    }
+}
+
+/// The round send button. While the agent works and the draft is empty it stops the agent; with a draft it queues
+/// the message for when the current step ends.
+struct SendButton: View {
+    @Environment(AppModel.self) private var model
+    let submit: () -> Void
+
+    var body: some View {
+        let chat = model.chat
+        let stopping = chat.isRunning && chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let enabled = stopping || chat.canSend
+        Button {
+            if stopping {
+                Task { await chat.stop() }
+            } else {
+                submit()
+            }
+        } label: {
+            Image(systemName: stopping ? "stop.fill" : "arrow.up")
+                .font(.system(size: stopping ? 11 : 14, weight: .semibold))
+                .foregroundStyle(enabled ? Theme.primaryForeground : Theme.faint)
+                .frame(width: 32, height: 32)
+                .background(Circle().fill(enabled ? Theme.primary : Theme.subtle))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .keyboardShortcut(shortcut(stopping: stopping))
+        .help(help(stopping: stopping))
+        .accessibilityLabel(stopping ? "Stop" : "Send")
+    }
+
+    /// ⌘. stops; ⌘⏎ sends, except while an approval waits, which owns ⌘⏎.
+    private func shortcut(stopping: Bool) -> KeyboardShortcut? {
+        if stopping { return KeyboardShortcut(".", modifiers: .command) }
+        if model.chat.activePermission != nil { return nil }
+        return KeyboardShortcut(.return, modifiers: .command)
+    }
+
+    private func help(stopping: Bool) -> String {
+        if stopping { return "Stop (⌘.)" }
+        if model.chat.isRunning { return "Queue for when the agent finishes this step (⏎)" }
+        if model.chat.selectedModel == nil { return "Choose a model first" }
+        return "Send (⏎)"
+    }
+}
+
+/// The quiet model pill (T5): the selected model's name and a chevron, opening the picker.
+struct ModelPill: View {
+    @Environment(AppModel.self) private var model
+    @State private var showing = false
+    @State private var hovering = false
+
+    var body: some View {
+        let options = model.modelOptions
+        Button {
+            showing.toggle()
+        } label: {
+            HStack(spacing: 4) {
+                Text(label(options))
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+            }
+            .font(Typography.body)
+            .foregroundStyle(hovering ? Theme.foreground : Theme.mutedForeground)
+            .padding(.horizontal, 8)
+            .frame(height: 28)
+            .background(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(hovering ? Theme.muted : Color.clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in hovering = inside }
+        .disabled(options.isEmpty)
+        .help(options.isEmpty ? "Your organization has not given you a model yet, or the console cannot be reached." : "Choose a model")
+        .popover(isPresented: $showing, arrowEdge: .bottom) {
+            ModelPickerView(options: options, organizationName: model.organizationName, selectedID: model.chat.selectedModelID) { id in
+                model.chat.chooseModel(id)
+                showing = false
+            }
+        }
+    }
+
+    private func label(_ options: [ModelOption]) -> String {
+        if options.isEmpty { return "No models available" }
+        return model.chat.selectedModel?.shortName ?? "Select model"
+    }
+}
+
+/// The model picker: a search field and the models grouped by who makes them, with a check on the selected one.
+struct ModelPickerView: View {
+    let options: [ModelOption]
+    let organizationName: String?
+    let selectedID: String?
+    let choose: (String) -> Void
+    @State private var query = ""
+    @FocusState private var searchFocused: Bool
+
+    var body: some View {
+        let groups = ModelCatalog.groups(options, organizationName: organizationName, query: query)
+        VStack(spacing: 0) {
+            HStack(spacing: Theme.Space.sm) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.faint)
+                TextField("Search models...", text: $query)
+                    .textFieldStyle(.plain)
+                    .font(Typography.body)
+                    .focused($searchFocused)
+                    .onSubmit {
+                        if let first = groups.first?.options.first { choose(first.id) }
+                    }
+            }
+            .padding(.horizontal, Theme.Space.md)
+            .frame(height: 40)
+            Hairline(color: Theme.hairline)
+            if groups.isEmpty {
+                Text("No models match \"\(query)\".")
+                    .font(Typography.body)
+                    .foregroundStyle(Theme.mutedForeground)
+                    .padding(Theme.Space.lg)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                ScrollView {
+                    ModelGroupList(groups: groups, selectedID: selectedID, choose: choose)
+                        .padding(6)
+                }
+                .frame(height: ModelPickerView.listHeight(groups))
+            }
+        }
+        .frame(width: 320)
+        .background(Theme.surface)
+        .onAppear { searchFocused = true }
+    }
+
+    static func listHeight(_ groups: [ModelGroup]) -> CGFloat {
+        let rows = groups.reduce(0) { total, group in total + group.options.count }
+        let height = CGFloat(rows) * 34 + CGFloat(groups.count) * 30 + 12
+        return min(height, 380)
+    }
+}
+
+struct ModelGroupList: View {
+    let groups: [ModelGroup]
+    let selectedID: String?
+    let choose: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(groups) { group in
+                Text(group.title)
+                    .font(Typography.smallMedium)
+                    .foregroundStyle(Theme.mutedForeground)
+                    .padding(.horizontal, 10)
+                    .frame(height: 28, alignment: .bottomLeading)
+                ForEach(group.options) { option in
+                    ModelRow(option: option, badge: ModelRow.badge(group.title), selected: option.id == selectedID) {
+                        choose(option.id)
+                    }
+                }
+            }
         }
     }
 }
 
-struct PermissionSheet: View {
+struct ModelRow: View {
+    let option: ModelOption
+    let badge: String
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Text(badge)
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(Theme.mutedForeground)
+                    .frame(width: 20, height: 18)
+                    .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Theme.muted))
+                Text(option.shortName)
+                    .font(Typography.body)
+                    .foregroundStyle(Theme.foreground)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if option.isDefault {
+                    Text("Default")
+                        .font(Typography.tiny)
+                        .foregroundStyle(Theme.faint)
+                }
+                Spacer(minLength: Theme.Space.sm)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Theme.foreground)
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 32)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .modifier(RowHighlight(selected: false))
+        .help(option.engineRef.id)
+    }
+
+    static func badge(_ title: String) -> String {
+        String(title.filter { $0.isLetter || $0.isNumber }.prefix(2)).uppercased()
+    }
+}
+
+/// The approval card (T4, P9): what the agent wants to do and to what, above the composer while it waits.
+struct PermissionCard: View {
     let request: PermissionRequest
     let answer: (PermissionDecision) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Label(request.title, systemImage: "hand.raised.fill")
-                .font(.title2.weight(.semibold))
-            Text("The agent wants to do this. Your organization's rules ask you to approve it first.")
-                .foregroundStyle(.secondary)
-            if let message = request.message, !message.isEmpty {
-                Text(message)
-            }
-            if !request.resources.isEmpty {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(request.resources, id: \.self) { resource in
-                            Text(resource)
-                                .font(.system(.body, design: .monospaced))
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                    .padding(10)
-                }
-                .frame(maxHeight: 220)
-                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-            }
-            HStack {
-                Button("Deny", role: .destructive) { answer(.reject) }
-                    .keyboardShortcut(.cancelAction)
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: Theme.Space.sm) {
+                Image(systemName: "hand.raised")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.warning)
+                Text(request.title)
+                    .font(Typography.sectionTitle)
+                    .foregroundStyle(Theme.foreground)
                 Spacer()
+            }
+            Text(statement)
+                .font(Typography.body)
+                .foregroundStyle(Theme.mutedForeground)
+                .fixedSize(horizontal: false, vertical: true)
+            if !request.resources.isEmpty {
+                resources
+            }
+            HStack(spacing: Theme.Space.sm) {
+                Spacer()
+                Button("Deny") { answer(.reject) }
+                    .buttonStyle(SeyaliButtonStyle(kind: .secondary))
+                    .keyboardShortcut(.cancelAction)
+                    .help("Deny (esc)")
                 if request.canAlwaysAllow {
-                    Button("Always Allow") { answer(.always) }
+                    Button("Always allow") { answer(.always) }
+                        .buttonStyle(SeyaliButtonStyle(kind: .secondary))
                         .help("Allow this now and remember it for this project")
                 }
-                Button("Allow Once") { answer(.once) }
-                    .keyboardShortcut(.defaultAction)
+                Button {
+                    answer(.once)
+                } label: {
+                    Text("Allow once")
+                    Text("⌘⏎")
+                        .font(Typography.tiny)
+                        .opacity(0.7)
+                }
+                .buttonStyle(SeyaliButtonStyle(kind: .primary))
+                .keyboardShortcut(.return, modifiers: .command)
             }
         }
-        .padding(24)
-        .frame(width: 520)
+        .padding(Theme.Space.lg)
+        .background(shape.fill(Theme.surface))
+        .overlay(shape.strokeBorder(Theme.border, lineWidth: 1))
+    }
+
+    private var statement: String {
+        if let message = request.message, !message.isEmpty { return message }
+        return "Your organization's rules ask you to approve this before the agent continues."
+    }
+
+    private var resources: some View {
+        let shown = Array(request.resources.prefix(4))
+        let more = request.resources.count - shown.count
+        return VStack(alignment: .leading, spacing: 4) {
+            ForEach(shown, id: \.self) { resource in
+                Text(resource)
+                    .font(Typography.mono)
+                    .foregroundStyle(Theme.foreground)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+            }
+            if more > 0 {
+                Text("and \(more) more")
+                    .font(Typography.small)
+                    .foregroundStyle(Theme.mutedForeground)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(Theme.muted))
     }
 }

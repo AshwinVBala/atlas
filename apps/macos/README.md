@@ -20,10 +20,11 @@ apps/macos/
   SeyaliAgent.xcodeproj/     Xcode project (hand-written) and the shared SeyaliAgent scheme
   project.yml                The same project for XcodeGen, if the project file ever needs regenerating
   SeyaliAgent/               App sources (synchronized folder): SwiftUI views and the models behind them
-    App/                     App entry, root and sidebar views, AppModel
+    App/                     App entry, window layout, sidebar, AppModel and the routes of the window
+    Design/                  Theme (color, type, radius and spacing tokens) and shared components
     Services/                Engine process, keychain, sign-in window, preferences
-    Features/                Sign-in, Chat, Artifacts, Automations, Usage, Account
-    Assets.xcassets/         App icon (filled at build time) and accent color
+    Features/                Sign-in, Chat, Artifacts, Automations, Settings, Usage, Account
+    Assets.xcassets/         App icon (filled at build time) and the neutral accent color
   SeyaliCore/                Swift package, Foundation only: everything testable without a Mac UI
     Sources/SeyaliCore/      Console client, sign-in, engine client, event stream, transcript, MCP, artifact host
     Tests/SeyaliCoreTests/   XCTest suite and JSON fixtures recorded from the real console and engine
@@ -51,7 +52,7 @@ apps/macos/
 3. In the SeyaliAgent target, Signing & Capabilities, pick your Team. Debug builds also run with "Sign to Run
    Locally" and no team.
 
-4. Run the SeyaliAgent scheme. On first launch, check the console address and click Sign In. The browser sign-in
+4. Run the SeyaliAgent scheme. On first launch, check the console address and click Sign in. The browser sign-in
    page opens in a sheet; after single sign-on the console hands the app a one-time code, which the app exchanges
    for the member's personal key.
 
@@ -102,6 +103,52 @@ The project file is written by hand. If Xcode refuses it, regenerate it from `pr
 brew install xcodegen
 cd apps/macos && xcodegen generate
 ```
+
+## Look and layout
+
+The app is drawn to match the Windows app (the React UI in `apps/app`), in SwiftUI only. WebKit is used for artifact
+pages and nothing else.
+
+- **Window.** The title bar is hidden (`.windowStyle(.hiddenTitleBar)`) and the content runs under it. The traffic
+  lights sit at the top of a 280pt sidebar; the page beside it has its own top bar with the session title and the
+  folder. The sidebar hides with the button next to the traffic lights or Control-Command-S.
+- **Sidebar.** Brand row, New session (Command-N), Artifacts, Automations, the "Workspaces" folder with a menu to
+  change it, the folder's sessions with how long ago each changed, and the account card with Settings, Usage,
+  Account and Sign out. A dot appears next to the account when the agent is starting or stopped.
+- **Home.** "What do you need done?", the composer and four suggestions that fill it. Without a folder the
+  composer still works: the first send asks for one.
+- **Chat.** The person's messages sit in a bubble on the right; replies are full width. A finished turn folds its
+  steps into "Worked for 3.2s · 2 steps"; each step is one sentence ("Ran echo hi", "Read plan.md") with the raw
+  input and output behind a code button. Reasoning is collapsed under "Thought". Under each reply: copy, the time
+  and the model. The approval card sits above the composer while the agent waits (Allow once is Command-Return,
+  Deny is Escape).
+- **Composer.** A rounded card: the text, `+` for the folder, the model pill and one round send or stop button.
+  Return sends, Option-Return starts a new line, Command-period stops.
+- **Model picker.** A popover with a search field and the models grouped by maker: the organization's own models
+  under its name first, then each vendor named before the `/` of a model id (`openai/gpt-6-luna` is under OpenAI).
+- **Settings.** Command-comma opens Settings inside the window, with "Back to app", Preferences (console address,
+  agent restart, folder, logs), Account and Usage.
+
+Tokens live in `SeyaliAgent/Design/Theme.swift` and mirror `apps/app/src/app/index.css` and
+`apps/app/src/styles/colors.css`: the Radix slate scale for surfaces, lines and ink in light and dark, `--radius`
+(8pt) for controls, 16pt for the content panel, 18pt for the composer, 24pt for the sign-in card. Every color is an
+`NSColor` with a dynamic provider, so it follows the system appearance. The primary action is ink on background
+(black on white, white on black) like the React `Button`, and the accent color is the same neutral, so no control
+turns system blue.
+
+**Font.** The React app's body font stack starts with `-apple-system`, so on a Mac the web build already shows SF Pro.
+The app uses the system font at the React sizes (13pt body, 12pt captions, 20pt titles) and bundles no font.
+
+### Differences from the Windows app
+
+- No Library page, search, notifications, Feed tab, microphone, attachments or effort (reasoning variants). The
+  app leaves these out rather than showing controls that do nothing.
+- One workspace: the chosen folder. Recent folders are in the folder menu instead of a workspace list.
+- Settings has Preferences, Account and Usage only.
+- Artifacts cannot be created from the Artifacts page; ask the agent in a session.
+- Menus (folder, account, session context menu) are native macOS menus, and the model picker is a popover with an
+  arrow, so they look like the Mac rather than the web dropdowns.
+- Markdown in replies covers headings, lists, inline styles, links and code blocks; tables show as plain text.
 
 ## App icon
 
@@ -185,20 +232,27 @@ The transcript applies these events as they arrive: `session.execution.started`,
 `.interrupted`; `session.inbox.enqueued` and `.cancelled` (the person's messages); `session.step.started`,
 `.ended`, `.failed`; `session.text.started`, `.delta`, `.ended`; `session.reasoning.started`, `.delta`, `.ended`;
 `session.tool.input.started`, `.delta`, `.ended`, `session.tool.called`, `.success`, `.failed`. `permission.asked`
-and `permission.replied` drive the approval sheet. Session list events (`session.created`, `.renamed`, `.deleted`
-and the execution events) refresh the sidebar; `model.updated` refreshes the models. When the stream drops, the
-app reconnects and reloads the open session.
+and `permission.replied` drive the approval card above the composer. Session list events (`session.created`,
+`.renamed`, `.deleted` and the execution events) refresh the sidebar; `model.updated` refreshes the models. When the
+stream drops, the app reconnects and reloads the open session.
 
-The approval sheet offers Allow Once and Deny, and Always Allow only when the request carries patterns the engine
+The approval card offers Allow once and Deny, and Always allow only when the request carries patterns the engine
 can remember. Rules the console sets to "ask" never offer Always.
 
 ### Models
 
 The console offers one provider, `lpr_seyali`, whose models are the ones the member may use
-(`GET /api/den/v1/llm-providers`), and the organization's default (`GET /api/den/v1/me/desktop-config`). The engine
+(`GET /api/den/v1/llm-providers`), and the organization's default (`GET /api/den/v1/me/desktop-config`, else the
+provider's first pinned model). The engine
 reaches the same models through its compiled-in `paraframes` provider, pointed at Seyali Guard by
 `PARAFRAMES_MODEL_BASE_URL`. So a console model `qwen-coder` runs as `paraframes/qwen-coder` in the engine and is
 stored as `{providerId: "lpr_seyali", modelId: "qwen-coder"}` in an Automation. No engine config file is written.
+
+The composer picks, in order: a model the person chose in the picker for this session, the open session's model,
+the model this person last chose (kept per person under `LastModel.<user id>`), the organization's default, and the
+first model only when there is no default. The choice is worked out again whenever the list changes
+(`ModelChoice` in SeyaliCore), so a list that arrives from the engine before the console answers no longer leaves the
+first model selected. Only a pick in the picker is remembered; sending does not save the model.
 
 ### Artifacts
 
@@ -226,10 +280,10 @@ Compared with the Electron app, these are not implemented:
 - Connector setup and per-person connector keys.
 - Skills authoring and slash commands.
 - Sharing artifacts with people or groups, copying their organization link, and deleting them.
-- Attachments, file mentions and images in the composer.
+- Attachments, file mentions, dictation and images in the composer.
 - Questions the agent asks with forms, shell mode, compaction controls, session forking and reverting changes.
 - Reasoning effort (model variants) in the model picker.
-- Settings beyond the account, engine restart and usage.
+- Settings beyond Preferences, Account and Usage.
 - More than one window, and notifications when a session finishes.
 - Automatic updates.
 

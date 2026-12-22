@@ -7,7 +7,9 @@ struct RootView: View {
         switch model.phase {
         case .launching:
             ProgressView()
+                .controlSize(.small)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Theme.surface)
         case .signedOut:
             SignInView()
         case .ready:
@@ -16,73 +18,72 @@ struct RootView: View {
     }
 }
 
-enum SidebarItem: Hashable {
-    case session(String)
-    case newSession
-    case artifacts
-    case automations
-    case usage
-    case account
-}
-
+/// The signed-in window, laid out like the Windows app: a 280pt sidebar on the canvas and the page beside it. Settings
+/// replaces the sidebar with its own navigation.
 struct MainView: View {
     @Environment(AppModel.self) private var model
-    @State private var selection: SidebarItem? = .newSession
 
     var body: some View {
-        NavigationSplitView {
-            SidebarView(selection: $selection)
-                .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 360)
-        } detail: {
-            detail
-        }
-        .onChange(of: selection) { _, newValue in
-            guard let item = newValue else { return }
-            switch item {
-            case .session(let id):
-                model.chat.select(id)
-            case .newSession:
-                model.chat.newSession()
-            default:
-                break
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Theme.canvas)
+            .ignoresSafeArea(.container, edges: .top)
+            .onChange(of: model.engine.generation) { _, _ in
+                model.chat.engineChanged()
             }
-        }
-        .onChange(of: model.chat.selectedSessionID) { _, newValue in
-            if let id = newValue, selection != .session(id), isChatSelection {
-                selection = .session(id)
-            } else if newValue == nil, case .session? = selection {
-                selection = .newSession
+            .onAppear {
+                model.chat.engineChanged()
             }
-        }
-        .onChange(of: model.engine.generation) { _, _ in
-            model.chat.engineChanged()
-        }
-        .onAppear {
-            model.chat.engineChanged()
-        }
-    }
-
-    private var isChatSelection: Bool {
-        guard let item = selection else { return true }
-        switch item {
-        case .session, .newSession: return true
-        default: return false
-        }
     }
 
     @ViewBuilder
-    private var detail: some View {
-        switch selection ?? .newSession {
+    private var content: some View {
+        if case .settings(let page) = model.route {
+            SettingsView(page: page)
+        } else {
+            HStack(spacing: 0) {
+                if model.sidebarVisible {
+                    SidebarView()
+                        .frame(width: Theme.Layout.sidebarWidth)
+                }
+                MainArea()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+}
+
+/// The page for the current route.
+struct MainArea: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        switch model.route {
         case .artifacts:
             ArtifactsView()
         case .automations:
             AutomationsView()
-        case .usage:
-            UsageView()
-        case .account:
-            AccountView()
-        case .session, .newSession:
+        case .chat, .settings:
             ChatView()
         }
+    }
+}
+
+/// The leading part of a page's top bar: room for the traffic lights and the sidebar button when the sidebar is
+/// hidden.
+struct SidebarToggleSlot: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if !model.sidebarVisible {
+            IconButton(systemName: "sidebar.left", help: "Show sidebar") {
+                model.sidebarVisible = true
+            }
+        }
+    }
+
+    /// How far the top bar's content starts from the window's edge.
+    static func inset(sidebarVisible: Bool) -> CGFloat {
+        sidebarVisible ? 0 : Theme.Layout.trafficLightsWidth - Theme.Space.lg + Theme.Space.sm
     }
 }

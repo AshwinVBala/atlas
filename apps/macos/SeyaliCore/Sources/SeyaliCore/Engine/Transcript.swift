@@ -66,6 +66,11 @@ public struct TranscriptMessage: Identifiable, Hashable, Sendable {
     public var parts: [TranscriptPart]
     public var error: String?
     public var streaming: Bool
+    /// When the message was sent or the step started, and when the step finished, in milliseconds since 1970.
+    public var created: Double? = nil
+    public var completed: Double? = nil
+    /// The model that wrote an assistant message.
+    public var model: EngineModelRef? = nil
 
     public var text: String {
         parts.compactMap { part -> String? in
@@ -101,8 +106,9 @@ public struct Transcript: Hashable, Sendable {
         failure = nil
         for message in engineMessages {
             switch message {
-            case .user(let id, _, let text):
-                messages.append(TranscriptMessage(id: id, role: .user, parts: [TranscriptPart(id: "text", kind: .text(text))], error: nil, streaming: false))
+            case .user(let id, let created, let text):
+                messages.append(TranscriptMessage(id: id, role: .user, parts: [TranscriptPart(id: "text", kind: .text(text))], error: nil, streaming: false,
+                                                  created: created > 0 ? created : nil))
             case .assistant(let assistant):
                 var parts: [TranscriptPart] = []
                 var textOrdinal = 0
@@ -122,7 +128,8 @@ public struct Transcript: Hashable, Sendable {
                     }
                 }
                 messages.append(TranscriptMessage(id: assistant.id, role: .assistant, parts: parts, error: assistant.error?.message,
-                                                  streaming: !assistant.completed && running))
+                                                  streaming: !assistant.completed && running,
+                                                  created: assistant.createdAt, completed: assistant.completedAt, model: assistant.model))
             case .notice(let id, _, let text):
                 messages.append(TranscriptMessage(id: id, role: .notice, parts: [TranscriptPart(id: "text", kind: .text(text))], error: nil, streaming: false))
             case .shell(let id, _, let command, let output):
@@ -161,18 +168,19 @@ public struct Transcript: Hashable, Sendable {
             return true
         case "session.execution.succeeded", "session.execution.interrupted":
             running = false
-            finishStreaming()
+            finishStreaming(at: event.created)
             return true
         case "session.execution.failed":
             running = false
             failure = event.errorMessage ?? "The agent stopped with an error."
-            finishStreaming()
+            finishStreaming(at: event.created)
             return true
         case "session.inbox.enqueued":
             guard let id = event.data["inboxID"]?.stringValue, event.data["item"]?["type"]?.stringValue == "user",
                   !messages.contains(where: { $0.id == id }) else { return false }
             let text = event.data["item"]?["payload"]?["text"]?.stringValue ?? ""
-            messages.append(TranscriptMessage(id: id, role: .user, parts: [TranscriptPart(id: "text", kind: .text(text))], error: nil, streaming: false))
+            messages.append(TranscriptMessage(id: id, role: .user, parts: [TranscriptPart(id: "text", kind: .text(text))], error: nil, streaming: false,
+                                              created: event.created))
             return true
         case "session.inbox.cancelled":
             guard let id = event.data["inboxID"]?.stringValue, let index = messages.firstIndex(where: { $0.id == id }) else { return false }
@@ -180,17 +188,23 @@ public struct Transcript: Hashable, Sendable {
             return true
         case "session.step.started":
             guard let id = event.messageID else { return false }
-            assistantIndex(id)
+            let index = assistantIndex(id)
+            if messages[index].created == nil { messages[index].created = event.created }
+            if messages[index].model == nil, let model = event.data["model"], let ref = Transcript.modelRef(model) {
+                messages[index].model = ref
+            }
             return true
         case "session.step.failed":
             guard let id = event.messageID else { return false }
             let index = assistantIndex(id)
             messages[index].error = event.errorMessage
             messages[index].streaming = false
+            messages[index].completed = event.created ?? messages[index].completed
             return true
         case "session.step.ended":
             guard let id = event.messageID, let index = messages.firstIndex(where: { $0.id == id }) else { return false }
             messages[index].streaming = false
+            messages[index].completed = event.created ?? messages[index].completed
             return true
         case "session.text.started":
             return updateText(event, kind: "text") { _ in "" }
@@ -241,6 +255,13 @@ public struct Transcript: Hashable, Sendable {
         return messages.count - 1
     }
 
+    /// `{providerID, id}` or `"provider/model"`, as events may carry either.
+    static func modelRef(_ value: JSONValue) -> EngineModelRef? {
+        if let text = value.stringValue { return EngineModelRef(string: text) }
+        guard let id = value["id"]?.stringValue, let provider = value["providerID"]?.stringValue else { return nil }
+        return EngineModelRef(providerID: provider, id: id)
+    }
+
     private mutating func updateText(_ event: EngineEvent, kind: String, _ change: (String) -> String) -> Bool {
         guard let id = event.messageID else { return false }
         let message = assistantIndex(id)
@@ -276,7 +297,10 @@ public struct Transcript: Hashable, Sendable {
         return true
     }
 
-    private mutating func finishStreaming() {
-        for index in messages.indices { messages[index].streaming = false }
+    private mutating func finishStreaming(at time: Double?) {
+        for index in messages.indices where messages[index].streaming {
+            messages[index].streaming = false
+            if messages[index].completed == nil { messages[index].completed = time }
+        }
     }
 }

@@ -10,7 +10,8 @@ struct SeyaliAgentApp: App {
         Window("Seyali Agent", id: "main") {
             RootView()
                 .environment(model)
-                .frame(minWidth: 900, minHeight: 600)
+                .frame(minWidth: 960, minHeight: 620)
+                .tint(Theme.foreground)
                 .onAppear {
                     appDelegate.model = model
                     model.launch()
@@ -19,11 +20,19 @@ struct SeyaliAgentApp: App {
                     model.handle(url: url)
                 }
         }
-        .defaultSize(width: 1200, height: 800)
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1280, height: 820)
         .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") {
+                    model.route = .settings(.preferences)
+                }
+                .keyboardShortcut(",", modifiers: .command)
+                .disabled(model.phase != .ready)
+            }
             CommandGroup(replacing: .newItem) {
                 Button("New Session") {
-                    model.chat.newSession()
+                    model.startNewSession()
                 }
                 .keyboardShortcut("n", modifiers: .command)
                 .disabled(model.phase != .ready)
@@ -33,11 +42,13 @@ struct SeyaliAgentApp: App {
                 .keyboardShortcut("o", modifiers: .command)
                 .disabled(model.phase != .ready)
             }
-        }
-
-        Settings {
-            SettingsView()
-                .environment(model)
+            CommandGroup(before: .sidebar) {
+                Button(model.sidebarVisible ? "Hide Sidebar" : "Show Sidebar") {
+                    model.sidebarVisible.toggle()
+                }
+                .keyboardShortcut("s", modifiers: [.control, .command])
+                .disabled(model.phase != .ready)
+            }
         }
     }
 }

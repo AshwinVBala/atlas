@@ -1,75 +1,124 @@
 import AppKit
 import SwiftUI
 
+/// Settings > Account, as in the Windows app: the console and its state, who is signed in, and the organization.
 struct AccountView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
     @State private var confirmSignOut = false
 
     var body: some View {
-        Form {
-            Section("Signed in") {
-                LabeledContent("Name", value: model.account?.user.name ?? "")
-                LabeledContent("Email", value: model.account?.user.email ?? "")
-                LabeledContent("Organization", value: model.account?.organization.name ?? "")
-                LabeledContent("Console", value: model.console?.console.absoluteString ?? "")
-            }
-            Section("Agent") {
-                LabeledContent("Status", value: engineStatus)
-                LabeledContent("Folder", value: model.chat.folder.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? "None")
-                HStack {
-                    Button("Restart Agent") { model.engine.restart() }
-                    Button("Show Engine Log") {
-                        NSWorkspace.shared.activateFileViewerSelecting([EngineController.logFile])
-                    }
-                }
-            }
-            Section {
-                Button("Sign Out…", role: .destructive) { confirmSignOut = true }
-            } footer: {
-                Text("Signing out revokes this Mac's key in the console and removes it from the keychain.")
-                    .foregroundStyle(.secondary)
-            }
+        VStack(alignment: .leading, spacing: Theme.Space.xl) {
+            PageHeader(title: "Account", description: "Your sign-in and your organization.")
+            Hairline(color: Theme.hairline)
+            consoleSection
+            serverCard
+            personRow
+            organizationCard
         }
-        .formStyle(.grouped)
-        .frame(maxWidth: 640)
-        .frame(maxWidth: .infinity)
-        .navigationTitle("Account")
         .confirmationDialog("Sign out of Seyali Agent?", isPresented: $confirmSignOut) {
             Button("Sign Out", role: .destructive) { Task { await model.signOut() } }
         } message: {
-            Text("The agent stops. Your sessions stay on this Mac.")
+            Text("The agent stops and this Mac's key is revoked in the console. Your sessions stay on this Mac.")
         }
     }
 
-    private var engineStatus: String {
-        switch model.engine.state {
-        case .running(let version): return "Running (seyali \(version))"
-        case .starting: return "Starting"
-        case .failed(let message): return message
-        case .stopped: return "Stopped"
+    private var host: String {
+        guard let console = model.console?.console else { return AppSettings.consoleAddress }
+        return console.host ?? console.absoluteString
+    }
+
+    private var consoleSection: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.sm) {
+            HStack(spacing: Theme.Space.md) {
+                Text("Seyali Admin Console")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(Theme.foreground)
+                StatusDot(color: Theme.success, label: "Connected")
+            }
+            Text("Signed in to \(host).")
+                .font(Typography.body)
+                .foregroundStyle(Theme.mutedForeground)
+            if let email = model.account?.user.email, !email.isEmpty {
+                Text("Signed in as \(email).")
+                    .font(Typography.body)
+                    .foregroundStyle(Theme.mutedForeground)
+                    .padding(.horizontal, Theme.Space.md)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(Theme.muted))
+                    .padding(.top, Theme.Space.sm)
+            }
         }
     }
-}
 
-struct SettingsView: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        Form {
-            LabeledContent("Console", value: model.console?.console.absoluteString ?? AppSettings.consoleAddress)
-            if model.consoleIsManaged {
-                Text("Your organization manages this address.").font(.caption).foregroundStyle(.secondary)
-            }
-            LabeledContent("Engine data", value: (AppSettings.engineSupportDirectory.path as NSString).abbreviatingWithTildeInPath)
-            LabeledContent("Logs", value: (AppSettings.logDirectory.path as NSString).abbreviatingWithTildeInPath)
-            HStack {
-                Button("Show Logs") { NSWorkspace.shared.open(AppSettings.logDirectory) }
-                Button("Restart Agent") { model.engine.restart() }
-                    .disabled(model.phase != .ready)
+    private var serverCard: some View {
+        SeyaliCard {
+            SettingsRow(title: "Server") {
+                Text(model.console?.console.absoluteString ?? AppSettings.consoleAddress)
+                    .font(Typography.body)
+                    .foregroundStyle(Theme.foreground)
+                    .textSelection(.enabled)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
         }
-        .formStyle(.grouped)
-        .frame(width: 480)
-        .padding()
+    }
+
+    private var personRow: some View {
+        HStack(spacing: Theme.Space.md) {
+            Avatar(name: model.account?.user.name ?? "", size: 36)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.account?.user.name ?? "")
+                    .font(Typography.bodyMedium)
+                    .foregroundStyle(Theme.foreground)
+                Text(model.account?.user.email ?? "")
+                    .font(Typography.small)
+                    .foregroundStyle(Theme.mutedForeground)
+            }
+            Spacer()
+            if let console = model.console?.console {
+                Button {
+                    openURL(console)
+                } label: {
+                    Text("Open console")
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                .buttonStyle(SeyaliButtonStyle(kind: .secondary))
+            }
+            Button {
+                confirmSignOut = true
+            } label: {
+                Image(systemName: "rectangle.portrait.and.arrow.right")
+                Text("Sign out")
+            }
+            .buttonStyle(SeyaliButtonStyle(kind: .secondary))
+        }
+    }
+
+    private var organizationCard: some View {
+        SeyaliCard {
+            HStack(spacing: Theme.Space.md) {
+                Image(systemName: "building.2")
+                    .font(.system(size: 15))
+                    .foregroundStyle(Theme.successText)
+                    .frame(width: 36, height: 36)
+                    .background(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(Theme.success.opacity(0.12)))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.account?.organization.name ?? "Organization")
+                        .font(Typography.bodyMedium)
+                        .foregroundStyle(Theme.foreground)
+                    Text("Connected")
+                        .font(Typography.small)
+                        .foregroundStyle(Theme.mutedForeground)
+                }
+                Spacer()
+                Image(systemName: "checkmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.successText)
+            }
+            .padding(Theme.Space.lg)
+        }
     }
 }

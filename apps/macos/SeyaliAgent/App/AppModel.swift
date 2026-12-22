@@ -21,6 +21,9 @@ final class AppModel {
     private(set) var console: ConsoleClient?
     private(set) var desktopConfig: ConsoleDesktopConfig?
     private(set) var providers: [ConsoleProvider] = []
+    /// What the main window shows.
+    var route: AppRoute = .chat
+    var sidebarVisible = true
 
     let engine = EngineController()
     let chat: ChatModel
@@ -41,10 +44,36 @@ final class AppModel {
         ModelCatalog.options(console: providers, engine: chat.engineModels, defaultModelID: desktopConfig?.defaultModel?.modelID)
     }
 
+    /// The organization's name, the heading of its own models in the picker.
+    var organizationName: String? {
+        account?.organization.name ?? providers.first(where: { $0.id == ModelCatalog.consoleProviderID })?.name
+    }
+
+    /// A short name for the model that wrote a reply.
+    func modelLabel(for ref: EngineModelRef?) -> String? {
+        guard let ref = ref else { return nil }
+        if let option = modelOptions.first(where: { $0.engineRef.sameModel(as: ref) }) { return option.shortName }
+        if let last = ref.id.split(separator: "/").last { return String(last) }
+        return ref.id
+    }
+
+    /// Opens the chat on a new session.
+    func startNewSession() {
+        route = .chat
+        chat.newSession()
+    }
+
+    /// Opens a session from the sidebar.
+    func openSession(_ id: String) {
+        route = .chat
+        chat.select(id)
+    }
+
     // MARK: Launch
 
     func launch() {
         guard phase == .launching else { return }
+        AppSettings.forgetLegacyModelChoice()
         guard let console = AppSettings.signedInConsole, let token = Keychain.token(account: console.absoluteString) else {
             phase = .signedOut
             return
@@ -57,6 +86,8 @@ final class AppModel {
         let client = ConsoleClient(console: console, token: token, userAgent: AppModel.userAgent)
         self.console = client
         phase = .ready
+        route = .chat
+        chat.userID = account?.user.id
         engine.start(console: console, apiKey: token, workingDirectory: AppSettings.currentFolder)
         chat.attach(models: { [weak self] in self?.modelOptions ?? [] })
         if let folder = AppSettings.currentFolder { chat.open(folder: folder) }
@@ -74,6 +105,7 @@ final class AppModel {
                 AppSettings.account = saved
                 account = saved
             }
+            chat.userID = me.user.id
             desktopConfig = try? await console.desktopConfig()
             providers = (try? await console.providers()) ?? providers
             chat.refreshModelChoice()
@@ -167,6 +199,7 @@ final class AppModel {
         desktopConfig = nil
         providers = []
         signInError = message
+        route = .chat
         phase = .signedOut
     }
 
@@ -177,5 +210,38 @@ final class AppModel {
     static var userAgent: String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         return "SeyaliAgent-mac/\(version)"
+    }
+}
+
+/// The screens of the main window.
+enum AppRoute: Hashable {
+    case chat
+    case artifacts
+    case automations
+    case settings(SettingsPage)
+}
+
+/// The pages of Settings, in the order of its navigation.
+enum SettingsPage: String, CaseIterable, Identifiable, Hashable {
+    case preferences
+    case account
+    case usage
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .preferences: return "Preferences"
+        case .account: return "Account"
+        case .usage: return "Usage"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .preferences: return "slider.horizontal.3"
+        case .account: return "person.crop.circle"
+        case .usage: return "gauge.with.dots.needle.33percent"
+        }
     }
 }

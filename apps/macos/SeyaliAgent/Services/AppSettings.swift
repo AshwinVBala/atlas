@@ -9,7 +9,9 @@ enum AppSettings {
     private static let accountKey = "Account"
     private static let recentFoldersKey = "RecentFolders"
     private static let currentFolderKey = "CurrentFolder"
-    private static let lastModelKey = "LastModel"
+    /// Before 2026-12 one model choice was kept for everyone, and a model the app picked by itself was saved as if the
+    /// person had chosen it. That value is dropped; choices are now kept per person under `LastModel.<user id>`.
+    private static let legacyLastModelKey = "LastModel"
 
     private static var defaults: UserDefaults { UserDefaults.standard }
 
@@ -63,9 +65,19 @@ enum AppSettings {
         set { defaults.set(newValue, forKey: currentFolderKey) }
     }
 
-    static var lastModel: String? {
-        get { defaults.string(forKey: lastModelKey) }
-        set { defaults.set(newValue, forKey: lastModelKey) }
+    /// The model this person last picked in the model picker.
+    static func lastModel(forUser userID: String?) -> String? {
+        guard let userID = userID, !userID.isEmpty else { return nil }
+        return defaults.string(forKey: "\(legacyLastModelKey).\(userID)")
+    }
+
+    static func setLastModel(_ modelID: String, forUser userID: String?) {
+        guard let userID = userID, !userID.isEmpty else { return }
+        defaults.set(modelID, forKey: "\(legacyLastModelKey).\(userID)")
+    }
+
+    static func forgetLegacyModelChoice() {
+        defaults.removeObject(forKey: legacyLastModelKey)
     }
 
     static func remember(folder: String) {

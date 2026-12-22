@@ -27,7 +27,7 @@ public enum ModelCatalog {
     /// engine's own `paraframes` models are offered instead.
     public static func options(console providers: [ConsoleProvider], engine models: [EngineModel], defaultModelID: String?) -> [ModelOption] {
         let provider = providers.first(where: { $0.id == consoleProviderID }) ?? providers.first
-        let pinned = defaultModelID ?? provider?.pinnedModelIds?.first
+        let pinned = (defaultModelID.map(normalizedModelID) ?? provider?.pinnedModelIds?.first)
         var options: [ModelOption] = []
         if let provider = provider, !provider.models.isEmpty {
             for model in provider.models {
@@ -48,9 +48,114 @@ public enum ModelCatalog {
         return options.first(where: { $0.isDefault }) ?? options.first
     }
 
+    /// The console sometimes names the default with its provider, `lpr_seyali/qwen-coder` or `paraframes/qwen-coder`.
+    static func normalizedModelID(_ id: String) -> String {
+        for prefix in [consoleProviderID + "/", engineProviderID + "/"] where id.hasPrefix(prefix) {
+            return String(id.dropFirst(prefix.count))
+        }
+        return id
+    }
+
+    /// The models for the picker, grouped by who makes them: the organization's own models first (under its name),
+    /// then each vendor named before the `/` of a model id (`openai/gpt-6-luna` is under OpenAI). `query` filters by
+    /// name or id, ignoring case.
+    public static func groups(_ options: [ModelOption], organizationName: String?, query: String = "") -> [ModelGroup] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var order: [String] = []
+        var members: [String: [ModelOption]] = [:]
+        for option in options {
+            if !needle.isEmpty && !option.name.lowercased().contains(needle) && !option.engineRef.id.lowercased().contains(needle) { continue }
+            let key = option.vendor ?? ""
+            if members[key] == nil { order.append(key) }
+            members[key, default: []].append(option)
+        }
+        if let index = order.firstIndex(of: ""), index != 0 {
+            order.remove(at: index)
+            order.insert("", at: 0)
+        }
+        let organization = organizationName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return order.map { key in
+            ModelGroup(id: key, title: key.isEmpty ? (organization.isEmpty ? "Organization" : organization) : vendorName(key),
+                       options: members[key] ?? [])
+        }
+    }
+
+    /// A readable name for a vendor prefix.
+    public static func vendorName(_ key: String) -> String {
+        let known: [String: String] = [
+            "openai": "OpenAI", "anthropic": "Anthropic", "google": "Google", "gemini": "Google", "meta": "Meta",
+            "meta-llama": "Meta", "mistral": "Mistral", "mistralai": "Mistral", "qwen": "Qwen", "deepseek": "DeepSeek",
+            "xai": "xAI", "x-ai": "xAI", "cohere": "Cohere", "amazon": "Amazon", "azure": "Azure", "bedrock": "Amazon Bedrock",
+            "moonshot": "Moonshot", "moonshotai": "Moonshot", "zai": "Z.ai", "ollama": "Ollama",
+        ]
+        if let name = known[key.lowercased()] { return name }
+        guard let first = key.first else { return key }
+        return first.uppercased() + key.dropFirst()
+    }
+
     static func option(id: String, name: String, consoleProvider: String, isDefault: Bool) -> ModelOption {
         ModelOption(engineRef: EngineModelRef(providerID: engineProviderID, id: id),
                     automationRef: AutomationModelRef(providerId: consoleProvider, modelId: id),
                     name: name.isEmpty ? id : name, isDefault: isDefault)
+    }
+}
+
+/// One heading of the model picker and its models.
+public struct ModelGroup: Hashable, Sendable, Identifiable {
+    public var id: String
+    public var title: String
+    public var options: [ModelOption]
+}
+
+extension ModelOption {
+    /// The vendor before the `/` of the model id (`openai` for `openai/gpt-6-luna`); nil for the organization's own models.
+    public var vendor: String? {
+        let id = engineRef.id
+        guard let slash = id.firstIndex(of: "/"), slash != id.startIndex else { return nil }
+        return String(id[..<slash])
+    }
+
+    /// The name without its vendor prefix: `gpt-6-luna` for `openai/gpt-6-luna`.
+    public var shortName: String {
+        if let vendor = vendor, name.hasPrefix(vendor + "/") { return String(name.dropFirst(vendor.count + 1)) }
+        return name
+    }
+}
+
+/// Which model the composer has selected, and whether the person picked it.
+///
+/// An automatic choice follows what the app learns: the open session's model, the person's last pick, the
+/// organization's default (`GET /api/den/v1/me/desktop-config`), and the first model only when there is no default.
+/// It is worked out again whenever the model list changes, so a list that arrives before the console's default does
+/// not leave the first model selected. A choice the person makes stays until they open another session.
+public struct ModelChoice: Equatable, Sendable {
+    public private(set) var selectedID: String?
+    public private(set) var isExplicit = false
+
+    public init(selectedID: String? = nil) {
+        self.selectedID = selectedID
+    }
+
+    public mutating func resolve(_ options: [ModelOption], saved: String?, session: EngineModelRef?) {
+        if isExplicit, let id = selectedID, options.contains(where: { $0.id == id }) { return }
+        isExplicit = false
+        if let session = session, let match = options.first(where: { $0.engineRef.sameModel(as: session) }) {
+            selectedID = match.id
+        } else if let saved = saved, options.contains(where: { $0.id == saved }) {
+            selectedID = saved
+        } else {
+            selectedID = (options.first(where: { $0.isDefault }) ?? options.first)?.id
+        }
+    }
+
+    /// The person picked a model in the picker.
+    public mutating func choose(_ id: String) {
+        selectedID = id
+        isExplicit = true
+    }
+
+    /// Another session was opened: the next `resolve` follows that session again.
+    public mutating func release() {
+        isExplicit = false
     }
 }

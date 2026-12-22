@@ -7,12 +7,15 @@ public struct EngineEvent: Hashable, Sendable {
     public var type: String
     public var directory: String?
     public var data: JSONValue
+    /// When the engine recorded the event, in milliseconds since 1970.
+    public var created: Double?
 
-    public init(id: String, type: String, directory: String? = nil, data: JSONValue) {
+    public init(id: String, type: String, directory: String? = nil, data: JSONValue, created: Double? = nil) {
         self.id = id
         self.type = type
         self.directory = directory
         self.data = data
+        self.created = created
     }
 
     /// Decodes one SSE `data:` payload. Returns nil for text that is not an event.
@@ -22,7 +25,7 @@ public struct EngineEvent: Hashable, Sendable {
         guard let type = value["type"]?.stringValue else { return nil }
         return EngineEvent(id: value["id"]?.stringValue ?? "", type: type,
                            directory: value["location"]?["directory"]?.stringValue,
-                           data: value["data"] ?? .object([:]))
+                           data: value["data"] ?? .object([:]), created: value["created"]?.doubleValue)
     }
 
     public var sessionID: String? { data["sessionID"]?.stringValue }
