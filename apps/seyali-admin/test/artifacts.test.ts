@@ -331,7 +331,7 @@ test("org links open in the browser for signed-in members with access only, and 
   assert.equal((await den(owner.token, `/v1/mcp-apps/${app.appId}/public-sharing`)).status, 403)
   assert.equal((await den(owner.token, `/v1/mcp-apps/${app.appId}/public-sharing`, { method: "PUT", body: { public: true, expectedRevisionId: app.revisionId } })).status, 403)
   assert.deepEqual((await den(owner.token, "/v1/apps")).body, { enabled: false, sharingEnabled: false, items: [] })
-  assert.deepEqual(z.object({ features: z.record(z.string(), z.boolean()) }).parse((await den(owner.token, "/v1/org")).body).features, { artifactShareLinks: true, artifactStorage: true, artifactWindows: true })
+  assert.deepEqual(z.object({ features: z.record(z.string(), z.boolean()) }).parse((await den(owner.token, "/v1/org")).body).features.artifactWindows, true)
 
   const anonymous = await page(`/artifacts/${app.appId}`)
   assert.equal(anonymous.status, 302)

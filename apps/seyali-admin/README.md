@@ -145,11 +145,17 @@ console's address (`desktop-bootstrap.json` `baseUrl`, or type it on the first-l
 
 `/api/den/v1/me/desktop-config` gives the app's engine the member's agent rules as the same policy statements the
 CLI receives, in a locked managed configuration the app restores if it is edited, and the organization's default
-model. Org-wide rules from **Agent & models** therefore cover the desktop app and the CLI alike.
+model. Org-wide rules from **Agent & models** therefore cover the desktop app and the CLI alike. It also turns on the
+app's pages the console serves: Artifacts, Automations, Library and connectors.
+
+**Settings › Usage** in the app shows the member's own Guard usage for the past 30 days
+(`/api/den/v1/gateway/usage/me`) and, for each period, the budget closest to running out
+(`/api/den/v1/gateway/usage-limits/me`). Spend counts only models with a price under **Spend**.
 
 A code is refused once used, after 5 minutes, when the person is suspended, or when they were signed out everywhere
-after it was issued. Signing out of the app revokes its key. The app's Den-only screens (shared library, connectors,
-automations, cloud computers) stay hidden, because the console reports none of those features.
+after it was issued. Signing out of the app revokes its key. Den features the console does not run (the AI Gateway,
+cloud computers, cloud chats, organization settings inside the app) stay off: the console answers their checks with
+empty lists or turned-off switches, so the app hides them.
 
 ## Shared library
 

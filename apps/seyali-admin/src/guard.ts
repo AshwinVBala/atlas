@@ -6,12 +6,11 @@ import { consultDlp, inspectionOf } from "./dlp.ts"
 import { authenticate, type Authenticated } from "./identity.ts"
 import { newId } from "./ids.ts"
 import { effectiveModelAccess, resolveEffort } from "./policy.ts"
-import { budgetStates, recordUsage, type UsageRecord } from "./spend.ts"
+import { budgetStates, describeBudget, recordUsage, type UsageRecord } from "./spend.ts"
 import { storeTranscript } from "./compliance.ts"
 import { ipAllowed, readSettings, type Settings } from "./settings.ts"
 import { catalog, listProviders, ProviderError, providerBase, providerHeaders, route } from "./providers.ts"
-import { isRecord, one, parseJson, record, records, text, type Json } from "./json.ts"
-import { NameRow } from "./rows.ts"
+import { isRecord, parseJson, record, records, text, type Json } from "./json.ts"
 import { clientIp, type NodeBindings } from "./http.ts"
 
 const MAX_BODY_BYTES = 32 * 1024 * 1024
@@ -185,16 +184,6 @@ function client(c: Context) {
 
 function recordRefusal(db: Db, auth: Authenticated, model: string, c: Context, status: number, verdict: UsageRecord["verdict"]) {
   recordUsage(db, { member: auth.member, model: model || "(none)", client: client(c), inputTokens: 0, outputTokens: 0, status, verdict })
-}
-
-function describeBudget(db: Db, budget: { scope_type: string; scope_id: string }) {
-  if (budget.scope_type === "org") return "organization's"
-  if (budget.scope_type === "tier") return `${budget.scope_id} seat`
-  if (budget.scope_type === "group") {
-    const group = one(NameRow, db.prepare("SELECT name FROM groups WHERE id = ?").get(budget.scope_id))
-    return `${group?.name ?? "group"} group`
-  }
-  return "personal"
 }
 
 function error(c: Context, status: 400 | 401 | 403 | 404 | 413 | 429 | 502 | 503, code: string, message: string) {

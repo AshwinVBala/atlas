@@ -5,8 +5,8 @@ import { enqueue } from "./events.ts"
 import { newId, now } from "./ids.ts"
 import { memberGroupIds, type Member } from "./identity.ts"
 import { readSettings } from "./settings.ts"
-import { many } from "./json.ts"
-import { BudgetRow, SumRow } from "./rows.ts"
+import { many, one } from "./json.ts"
+import { BudgetRow, NameRow, SumRow } from "./rows.ts"
 
 export const BudgetSchema = z
   .object({
@@ -55,6 +55,23 @@ export function periodStart(period: Budget["period"], at = now()) {
   return date.getTime()
 }
 
+export function periodEnd(period: Budget["period"], at = now()) {
+  const date = new Date(periodStart(period, at))
+  if (period === "month") date.setUTCMonth(date.getUTCMonth() + 1)
+  else date.setUTCDate(date.getUTCDate() + (period === "week" ? 7 : 1))
+  return date.getTime()
+}
+
+export function describeBudget(db: Db, budget: Pick<Budget, "scope_type" | "scope_id">) {
+  if (budget.scope_type === "org") return "organization's"
+  if (budget.scope_type === "tier") return `${budget.scope_id} seat`
+  if (budget.scope_type === "group") {
+    const group = one(NameRow, db.prepare("SELECT name FROM groups WHERE id = ?").get(budget.scope_id))
+    return `${group?.name ?? "group"} group`
+  }
+  return "personal"
+}
+
 export interface BudgetState {
   budget: Budget
   spentUsd: number
@@ -92,9 +109,13 @@ function sum(db: Db, sql: string, ...params: (string | number)[]) {
   return SumRow.parse(db.prepare(sql).get(...params)).s
 }
 
-export function costOf(db: Db, model: string, inputTokens: number, outputTokens: number) {
+export function priceOf(db: Db, model: string) {
   const prices = readSettings(db).modelPrices
-  const price = prices[model] ?? Object.entries(prices).find(([pattern]) => pattern.endsWith("*") && model.startsWith(pattern.slice(0, -1)))?.[1]
+  return prices[model] ?? Object.entries(prices).find(([pattern]) => pattern.endsWith("*") && model.startsWith(pattern.slice(0, -1)))?.[1]
+}
+
+export function costOf(db: Db, model: string, inputTokens: number, outputTokens: number) {
+  const price = priceOf(db, model)
   if (!price) return 0
   return (inputTokens * price.input + outputTokens * price.output) / 1_000_000
 }

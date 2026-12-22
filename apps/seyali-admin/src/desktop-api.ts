@@ -31,13 +31,15 @@ import {
 } from "./library.ts"
 import { hashSecret, now } from "./ids.ts"
 import { many, one } from "./json.ts"
+import { memberUsage, usageLimitStatus } from "./member-usage.ts"
 import { effectiveModelAccess } from "./policy.ts"
 import { catalog } from "./providers.ts"
 import { readSettings, type Settings } from "./settings.ts"
 import { SESSION_COOKIE } from "./sso.ts"
 
 const GRANT_LIFETIME_MS = 5 * 60_000
-const ORG_FEATURES = { artifactShareLinks: true, artifactStorage: true, artifactWindows: true }
+const ORG_FEATURES = { artifactShareLinks: true, artifactStorage: true, artifactWindows: true, automationSimpleReview: true }
+const NO_ACTIVATION_CHECKLIST = { steps: [], dismissed: true }
 const DAY = 86_400_000
 
 const GrantRow = z.object({ member_id: z.string(), created_at: z.number(), expires_at: z.number(), used_at: z.number().nullable() })
@@ -138,6 +140,8 @@ export function denCompatibleRoutes(db: Db, fetcher: typeof fetch = fetch) {
     return c.json({ token: secret, user: user(auth.member), organization: organization(settings), connectEnabled: true })
   })
 
+  app.get("/v1/features", (c) => c.json({ features: ORG_FEATURES }))
+
   registerAutomationRunnerRoutes(app, db)
 
   app.use("*", async (c, next) => {
@@ -156,9 +160,10 @@ export function denCompatibleRoutes(db: Db, fetcher: typeof fetch = fetch) {
     return c.json({ orgs: [{ ...org, role: c.get("auth").member.role }], activeOrgId: org.id, activeOrgSlug: org.slug })
   })
   app.post("/v1/me/active-organization", (c) => c.json({ organizationId: ORG_ID }))
+  app.get("/v1/me/activation", (c) => c.json(NO_ACTIVATION_CHECKLIST))
+  app.post("/v1/me/activation/events", (c) => c.json(NO_ACTIVATION_CHECKLIST))
   app.get("/v1/me/desktop-config", (c) => c.json(desktopConfig(db, c.get("auth").member)))
   app.get("/v1/org", (c) => c.json(orgDirectory(db, c.get("auth").member)))
-  app.get("/v1/features", (c) => c.json({ features: ORG_FEATURES }))
   app.post("/v1/diagnostics/desktop-startup", (c) => c.body(null, 204))
 
   app.get("/v1/resources", (c) => {
@@ -172,6 +177,25 @@ export function denCompatibleRoutes(db: Db, fetcher: typeof fetch = fetch) {
   })
 
   app.get("/v1/llm-providers", async (c) => c.json({ llmProviders: [await llmProvider(db, c, fetcher)] }))
+  app.get("/v1/inference-providers", (c) => c.json({ inferenceProviders: [] }))
+  app.get("/v1/inference-providers/device-share-options", (c) => {
+    const ids = [...new Set((c.req.query("providerIds") ?? "").split(",").map((id) => id.trim()).filter((id) => id && id.length <= 255))].slice(0, 20)
+    return c.json({
+      canShare: false,
+      blocker: "gateway_unavailable",
+      managerName: null,
+      verificationRequired: false,
+      providers: ids.map((providerId) => ({ providerId, name: providerId, status: "unsupported" })),
+    })
+  })
+  app.get("/v1/gateway/usage-limits/me", (c) => c.json(usageLimitStatus(db, c.get("auth").member)))
+  app.get("/v1/gateway/usage/me", async (c) => {
+    const { member } = c.get("auth")
+    const days = Number(c.req.query("days") ?? 30)
+    const providerName = readSettings(db).orgName
+    const models = (await usableModels(db, member, fetcher)).map((id) => ({ id, providerName }))
+    return c.json(memberUsage(db, member, { days: Number.isFinite(days) ? days : 30, models }))
+  })
   app.get("/v1/llm-providers/:id/connect", async (c) => {
     if (c.req.param("id") !== PROVIDER_ID) return c.json({ error: "not_found", message: "No such provider" }, 404)
     const header = c.req.header("authorization") ?? ""
@@ -354,6 +378,7 @@ function desktopConfig(db: Db, member: Member) {
     },
     ...(policy.defaultModel ? { defaultModel: { providerID: PROVIDER_ID, modelID: policy.defaultModel, source: "organization" } } : {}),
     connectEnabled: true,
+    dashboardEnabled: true,
     automationsEnabled: true,
     desktopAutomationsEnabled: true,
     cloudAutomationsEnabled: cloudWorkerAvailable(db),
@@ -385,6 +410,8 @@ function orgDirectory(db: Db, member: Member) {
   return {
     ...organization(settings),
     features: ORG_FEATURES,
+    capabilities: {},
+    deploymentCapabilities: { deployment: "self_hosted" },
     organization: { ...organization(settings), ...(owner ? { owner: { memberId: owner.id, name: owner.name || owner.email } } : {}) },
     currentMember: {
       id: member.id,
@@ -414,20 +441,26 @@ function updatedAt(db: Db) {
   return new Date(row?.at ?? 0).toISOString()
 }
 
+async function usableModels(db: Db, member: Member, fetcher: typeof fetch) {
+  const access = effectiveModelAccess(db, member)
+  const { entries } = await catalog(db, fetcher)
+  return entries.filter((entry) => access.allowed(entry.id).ok).map((entry) => entry.id)
+}
+
 async function llmProvider(db: Db, c: Context<DenEnv>, fetcher: typeof fetch) {
   const settings = readSettings(db)
   const { member } = c.get("auth")
   const access = effectiveModelAccess(db, member)
-  const { entries } = await catalog(db, fetcher)
-  const models = entries
-    .filter((entry) => access.allowed(entry.id).ok)
-    .map((entry) => ({ id: entry.id, name: entry.id, config: { id: entry.id, name: entry.id, tool_call: true } }))
+  const models = (await usableModels(db, member, fetcher)).map((id) => ({ id, name: id, config: { id, name: id, tool_call: true } }))
   const origin = publicUrl(settings) ?? new URL(c.req.url).origin
   return {
     id: PROVIDER_ID,
     providerId: "seyali",
     name: settings.orgName,
-    source: "seyali",
+    source: "custom",
+    hasApiKey: true,
+    credentialMode: "per_member",
+    hasMyCredential: true,
     updatedAt: updatedAt(db),
     providerConfig: { npm: "@ai-sdk/openai-compatible", env: ["SEYALI_API_KEY"], options: { baseURL: `${origin}/v1` } },
     models,

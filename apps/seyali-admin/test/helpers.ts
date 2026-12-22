@@ -1,5 +1,5 @@
 import { createApp } from "../src/app.ts"
-import { record } from "../src/json.ts"
+import { isRecord, record } from "../src/json.ts"
 import { openDb } from "../src/db.ts"
 import { createMember, issueKey, type Member } from "../src/identity.ts"
 import { createProvider } from "../src/providers.ts"
@@ -144,4 +144,12 @@ export function automationSetup() {
     ...extra,
   })
   return { ...t, den, registration, desktopBody }
+}
+
+export async function clientSchema(specifier: string, name: string) {
+  const loaded: unknown = await import(specifier)
+  const schema = isRecord(loaded) ? loaded[name] : undefined
+  const parse = isRecord(schema) ? schema.parse : undefined
+  if (typeof parse !== "function") throw new Error(`${specifier} has no ${name}`)
+  return (value: unknown): unknown => Reflect.apply(parse, schema, [value])
 }
