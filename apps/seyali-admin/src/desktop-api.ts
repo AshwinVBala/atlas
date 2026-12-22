@@ -41,6 +41,11 @@ const GRANT_LIFETIME_MS = 5 * 60_000
 const ORG_FEATURES = { artifactShareLinks: true, artifactStorage: true, artifactWindows: true, automationSimpleReview: true }
 const NO_ACTIVATION_CHECKLIST = { steps: [], dismissed: true }
 const DAY = 86_400_000
+const DESKTOP_SCHEMES = ["openwork", "openwork-dev", "seyali-agent"] as const
+
+function desktopScheme(value: string | undefined) {
+  return DESKTOP_SCHEMES.find((scheme) => scheme === value) ?? "openwork"
+}
 
 const GrantRow = z.object({ member_id: z.string(), created_at: z.number(), expires_at: z.number(), used_at: z.number().nullable() })
 const UpdatedRow = z.object({ at: z.number().nullable() })
@@ -88,9 +93,13 @@ export function desktopWebRoutes(db: Db) {
     const settings = readSettings(db)
     const origin = publicUrl(settings)
     if (!origin) return c.text("Single sign-on is not set up. Set it in Security before signing in from the desktop app.", 503)
+    const scheme = desktopScheme(c.req.query("desktopScheme"))
     const cookie = getCookie(c, SESSION_COOKIE)
     const session = cookie ? authenticate(db, cookie, ["session"]) : undefined
-    if (!session) return c.redirect(`/auth/login?return_to=${encodeURIComponent("/desktop/sign-in")}`)
+    if (!session) {
+      const returnTo = scheme === "openwork" ? "/desktop/sign-in" : `/desktop/sign-in?${new URLSearchParams({ desktopScheme: scheme })}`
+      return c.redirect(`/auth/login?return_to=${encodeURIComponent(returnTo)}`)
+    }
     const grant = `sgr_${randomBytes(24).toString("base64url")}`
     db.prepare("DELETE FROM desktop_grants WHERE expires_at < ?").run(now() - DAY)
     db.prepare("INSERT INTO desktop_grants (hash, member_id, created_at, expires_at) VALUES (?, ?, ?, ?)").run(
@@ -99,7 +108,6 @@ export function desktopWebRoutes(db: Db) {
       now(),
       now() + GRANT_LIFETIME_MS,
     )
-    const scheme = c.req.query("desktopScheme") === "openwork-dev" ? "openwork-dev" : "openwork"
     const link = `${scheme}://den-auth?${new URLSearchParams({ grant, denBaseUrl: origin })}`
     c.header("cache-control", "no-store")
     return c.html(handoffPage(link, grant, "Seyali Agent"))

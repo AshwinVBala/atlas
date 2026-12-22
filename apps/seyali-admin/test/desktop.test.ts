@@ -105,6 +105,36 @@ test("a browser sign-in hands the desktop app a one-time code that becomes its o
   assert.equal((await t.guard(session.token, "/models")).status, 200, "the desktop key works with Seyali Guard")
 })
 
+test("the native Mac app gets its own callback scheme, kept through single sign-on, and unknown schemes fall back to openwork", async () => {
+  const { t, get, cookie, exchange } = desktopReady()
+  const returnTo = "/desktop/sign-in?desktopScheme=seyali-agent"
+  const anonymous = await get(returnTo)
+  assert.equal(anonymous.status, 302)
+  assert.equal(anonymous.headers.get("location"), `/auth/login?return_to=${encodeURIComponent(returnTo)}`)
+  const plain = await get("/desktop/sign-in?desktopScheme=javascript")
+  assert.equal(plain.headers.get("location"), `/auth/login?return_to=${encodeURIComponent("/desktop/sign-in")}`)
+
+  t.network.handlers.push((url) =>
+    url === "https://accounts.google.com/.well-known/openid-configuration"
+      ? Response.json({ issuer: "https://accounts.google.com", authorization_endpoint: "https://accounts.google.com/o/oauth2/v2/auth", token_endpoint: "https://oauth2.googleapis.com/token", jwks_uri: "https://www.googleapis.com/oauth2/v3/certs" })
+      : undefined,
+  )
+  const login = await t.app.request(anonymous.headers.get("location") ?? "", {}, { incoming: { socket: { remoteAddress: "10.0.0.1" } } })
+  assert.equal(login.status, 302)
+  const state = new URL(login.headers.get("location") ?? "").searchParams.get("state")
+  const attempt = z.object({ return_to: z.string() }).parse(t.db.prepare("SELECT return_to FROM sign_in_attempts WHERE state = ?").get(state))
+  assert.equal(attempt.return_to, returnTo, "the scheme survives the identity provider round trip")
+
+  const link = (page: string) => page.match(/href="([a-z-]+:\/\/den-auth\?[^"]+)"/)?.[1]?.replace(/&amp;/g, "&") ?? ""
+  const native = link(await (await get(returnTo, { cookie })).text())
+  assert.match(native, /^seyali-agent:\/\/den-auth\?/)
+  const handoff = new URL(native)
+  assert.equal(handoff.searchParams.get("denBaseUrl"), PUBLIC_URL)
+  assert.equal((await exchange(handoff.searchParams.get("grant") ?? "")).status, 200, "the code works the same for the native app")
+  assert.match(link(await (await get("/desktop/sign-in?desktopScheme=javascript", { cookie })).text()), /^openwork:\/\/den-auth\?/)
+  assert.match(link(await (await get("/desktop/sign-in", { cookie })).text()), /^openwork:\/\/den-auth\?/)
+})
+
 test("the desktop app receives one organization provider, pointed at Guard, with only the models the person may use", async () => {
   const { t, den, exchange, grant } = desktopReady()
   await t.admin("PUT", "/policies/models", { premium: ["gpt-*"], defaultModel: "qwen-coder" })
