@@ -7,8 +7,11 @@ enum AppSettings {
     static let consoleURLKey = "ConsoleURL"
     private static let signedInConsoleKey = "SignedInConsole"
     private static let accountKey = "Account"
-    private static let recentFoldersKey = "RecentFolders"
+    /// Before 2026-12 the app kept up to 8 recent folders here; they are copied into `Workspaces` on first launch.
+    private static let legacyRecentFoldersKey = "RecentFolders"
     private static let currentFolderKey = "CurrentFolder"
+    private static let workspacesKey = "Workspaces"
+    private static let expandedWorkspacesKey = "ExpandedWorkspaces"
     /// Before 2026-12 one model choice was kept for everyone, and a model the app picked by itself was saved as if the
     /// person had chosen it. That value is dropped; choices are now kept per person under `LastModel.<user id>`.
     private static let legacyLastModelKey = "LastModel"
@@ -55,14 +58,29 @@ enum AppSettings {
         }
     }
 
-    static var recentFolders: [String] {
-        get { defaults.stringArray(forKey: recentFoldersKey) ?? [] }
-        set { defaults.set(Array(newValue.prefix(8)), forKey: recentFoldersKey) }
-    }
-
+    /// The active workspace: the folder the agent works in.
     static var currentFolder: String? {
         get { defaults.string(forKey: currentFolderKey) }
         set { defaults.set(newValue, forKey: currentFolderKey) }
+    }
+
+    /// Every folder the person added to the sidebar, in order, with the expanded ones and the active one. The first
+    /// launch after the update builds the list from the old recent folders and current folder, and saves it.
+    static func loadWorkspaces() -> WorkspaceList {
+        guard let paths = defaults.stringArray(forKey: workspacesKey) else {
+            let migrated = WorkspaceList.migrated(recentFolders: defaults.stringArray(forKey: legacyRecentFoldersKey) ?? [],
+                                                  currentFolder: currentFolder)
+            save(workspaces: migrated)
+            return migrated
+        }
+        return WorkspaceList(paths: paths, expanded: defaults.stringArray(forKey: expandedWorkspacesKey) ?? [],
+                             active: currentFolder)
+    }
+
+    static func save(workspaces: WorkspaceList) {
+        defaults.set(workspaces.paths, forKey: workspacesKey)
+        defaults.set(workspaces.expanded, forKey: expandedWorkspacesKey)
+        currentFolder = workspaces.active
     }
 
     /// The model this person last picked in the model picker.
@@ -78,13 +96,6 @@ enum AppSettings {
 
     static func forgetLegacyModelChoice() {
         defaults.removeObject(forKey: legacyLastModelKey)
-    }
-
-    static func remember(folder: String) {
-        var folders = recentFolders.filter { $0 != folder }
-        folders.insert(folder, at: 0)
-        recentFolders = folders
-        currentFolder = folder
     }
 
     static var logDirectory: URL {

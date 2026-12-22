@@ -36,8 +36,8 @@ struct SeyaliAgentApp: App {
                 }
                 .keyboardShortcut("n", modifiers: .command)
                 .disabled(model.phase != .ready)
-                Button("Open Folder…") {
-                    model.chat.chooseFolder()
+                Button("Add Folder…") {
+                    model.chat.addWorkspace()
                 }
                 .keyboardShortcut("o", modifiers: .command)
                 .disabled(model.phase != .ready)

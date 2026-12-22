@@ -1,4 +1,5 @@
 import AppKit
+import SeyaliCore
 import SwiftUI
 
 /// Design tokens of the Windows app (`apps/app/src/app/index.css` and `styles/colors.css`), for light and dark.
@@ -56,8 +57,11 @@ enum Theme {
     /// blue-3 and blue-11: the account avatar.
     static let avatarFill = dynamic(0xE6F4FE, 0x0D2847)
     static let avatarInk = dynamic(0x0D74CE, 0x70B8FF)
-    /// violet-9: the workspace dot.
-    static let workspaceDot = dynamic(0x6E56CF, 0x6E56CF)
+    /// A workspace's dot: the Windows app's avatar palette, picked by a hash of the folder path so it never changes.
+    static func workspaceColor(for path: String) -> Color {
+        let value = WorkspacePath.color(for: path)
+        return dynamic(value, value)
+    }
 
     // MARK: Radii (V4)
 

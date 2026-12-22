@@ -6,12 +6,17 @@ import FoundationNetworking
 import Observation
 import SeyaliCore
 
-/// Sessions in the chosen folder, the open transcript, the composer and pending permission requests.
+/// The workspaces (folders) in the sidebar with their sessions, the open transcript, the composer and pending
+/// permission requests.
 @Observable
 @MainActor
 final class ChatModel {
-    private(set) var folder: String?
-    private(set) var sessions: [EngineSession] = []
+    /// Every folder the person added, which ones are expanded, and the active one.
+    private(set) var workspaceList = WorkspaceList()
+    /// The sessions of each workspace loaded so far, newest first. A workspace that was never expanded has none.
+    private(set) var sessionsByWorkspace: [String: [EngineSession]] = [:]
+    /// Listed folders that are no longer on disk.
+    private(set) var missingWorkspaces: Set<String> = []
     private(set) var selectedSessionID: String?
     private(set) var transcript: Transcript?
     private(set) var loadingTranscript = false
@@ -33,9 +38,26 @@ final class ChatModel {
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var connectedGeneration = -1
     @ObservationIgnored private var sessionRefresh: Task<Void, Never>?
+    @ObservationIgnored private var pendingRefresh: Set<String> = []
+    @ObservationIgnored private var activeObserver: NSObjectProtocol?
 
     init(engine: EngineController) {
         self.engine = engine
+        activeObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification,
+                                                                object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.checkWorkspacesOnDisk() }
+        }
+    }
+
+    var workspaces: [String] { workspaceList.paths }
+
+    /// The active workspace: the folder the agent works in and new sessions start in.
+    var folder: String? { workspaceList.active }
+
+    /// The sessions of the active workspace.
+    var sessions: [EngineSession] {
+        guard let folder = folder else { return [] }
+        return sessionsByWorkspace[folder] ?? []
     }
 
     var modelOptions: [ModelOption] { modelSource() }
@@ -48,7 +70,9 @@ final class ChatModel {
     }
 
     var selectedSession: EngineSession? {
-        sessions.first(where: { $0.id == selectedSessionID })
+        guard let id = selectedSessionID else { return nil }
+        if let session = sessions.first(where: { $0.id == id }) { return session }
+        return sessionsByWorkspace.values.lazy.compactMap { $0.first(where: { $0.id == id }) }.first
     }
 
     /// The request to show for the open session, oldest first.
@@ -68,8 +92,11 @@ final class ChatModel {
         eventTask?.cancel()
         eventTask = nil
         connectedGeneration = -1
-        folder = nil
-        sessions = []
+        sessionRefresh?.cancel()
+        pendingRefresh = []
+        workspaceList = WorkspaceList()
+        sessionsByWorkspace = [:]
+        missingWorkspaces = []
         selectedSessionID = nil
         transcript = nil
         permissions = []
@@ -89,7 +116,7 @@ final class ChatModel {
         eventTask?.cancel()
         eventTask = Task { [weak self] in await self?.listen(client: client) }
         Task {
-            await refreshSessions()
+            await refreshAllSessions()
             await refreshModels()
             loadSelected()
         }
@@ -135,58 +162,237 @@ final class ChatModel {
         default:
             break
         }
-        if event.changesSessionList { scheduleSessionRefresh() }
+        if event.changesSessionList { scheduleSessionRefresh(for: event) }
         if event.changesModels { Task { await refreshModels() } }
     }
 
-    private func scheduleSessionRefresh() {
+    /// Refreshes the sessions of the workspace the event happened in, a moment later so a burst of events loads once.
+    private func scheduleSessionRefresh(for event: EngineEvent) {
+        let directory = event.directory ?? event.data["location"]?["directory"]?.stringValue
+        if let directory = directory {
+            guard let workspace = workspaceList.workspace(containing: directory) else { return }
+            pendingRefresh.insert(workspace)
+        } else if let id = event.sessionID, let workspace = workspace(ofSession: id) {
+            pendingRefresh.insert(workspace)
+        } else {
+            pendingRefresh.formUnion(workspacesToLoad)
+        }
         sessionRefresh?.cancel()
         sessionRefresh = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 300_000_000)
             if Task.isCancelled { return }
-            await self?.refreshSessions()
+            await self?.flushSessionRefresh()
         }
     }
 
-    // MARK: Folder and sessions
+    private func flushSessionRefresh() async {
+        let targets = pendingRefresh
+        pendingRefresh = []
+        for path in workspacesToLoad where targets.contains(path) {
+            await refreshSessions(in: path)
+        }
+    }
 
-    func open(folder: String) {
-        AppSettings.remember(folder: folder)
-        self.folder = folder
+    // MARK: Workspaces
+
+    /// Reads the saved workspaces when the person signs in. An active folder that is gone is not used.
+    func loadWorkspaces() {
+        var list = AppSettings.loadWorkspaces()
+        missingWorkspaces = ChatModel.missing(in: list.paths)
+        if let active = list.active, missingWorkspaces.contains(active) { list.activate(nil) }
+        save(list)
+        sessionsByWorkspace = [:]
         selectedSessionID = nil
         transcript = nil
-        sessions = []
         Task {
-            await refreshSessions()
+            await refreshAllSessions()
             await refreshModels()
         }
     }
 
-    func chooseFolder() {
+    func isExpanded(_ workspace: String) -> Bool { workspaceList.isExpanded(workspace) }
+
+    func isMissing(_ workspace: String) -> Bool { missingWorkspaces.contains(workspace) }
+
+    /// Asks for a folder. A new one joins the end of the list; either way it becomes the active workspace.
+    func addWorkspace() {
+        guard let url = ChatModel.runFolderPanel(prompt: "Add Folder", directory: nil,
+                                                 message: "Choose a folder for Seyali Agent. The agent can read and change files in it.") else { return }
+        add(folder: url.path)
+    }
+
+    /// Adds `path` to the list if it is new and makes it the active workspace.
+    func add(folder path: String) {
+        let previous = folder
+        var list = workspaceList
+        let added = list.add(path)
+        save(list)
+        missingWorkspaces.remove(added)
+        if folder != previous { activeChanged() } else { Task { await refreshSessions(in: added) } }
+    }
+
+    /// Makes a listed workspace the one the agent works in. A folder that is gone asks to be located instead.
+    func activate(workspace path: String) {
+        guard workspaceList.contains(path) else { return }
+        if isMissing(path) {
+            locate(workspace: path)
+            return
+        }
+        let previous = folder
+        let wasExpanded = isExpanded(path)
+        var list = workspaceList
+        list.activate(path)
+        save(list)
+        if folder != previous {
+            activeChanged()
+        } else if !wasExpanded || sessionsByWorkspace[path] == nil {
+            Task { await refreshSessions(in: path) }
+        }
+    }
+
+    func toggleExpanded(workspace path: String) {
+        var list = workspaceList
+        list.toggleExpanded(path)
+        save(list)
+        if list.isExpanded(path) && !isMissing(path) { Task { await refreshSessions(in: path) } }
+    }
+
+    /// Takes a folder off the sidebar. Its files and its sessions stay; adding it again shows them.
+    func removeWorkspace(_ path: String) {
+        let previous = folder
+        let missing = missingWorkspaces
+        var list = workspaceList
+        list.remove(path, isAvailable: { !missing.contains($0) })
+        save(list)
+        sessionsByWorkspace[path] = nil
+        missingWorkspaces.remove(path)
+        if folder != previous { activeChanged() }
+    }
+
+    /// Asks where a folder that is gone moved to, and lists it there.
+    func locate(workspace path: String) {
+        guard let url = ChatModel.runFolderPanel(prompt: "Use Folder", directory: ChatModel.nearestExistingFolder(of: path),
+                                                 message: "\(WorkspacePath.displayName(path)) is no longer at \(path). Choose where it is now.") else { return }
+        let previous = folder
+        var list = workspaceList
+        let located = list.relocate(path, to: url.path)
+        save(list)
+        sessionsByWorkspace[path] = nil
+        missingWorkspaces = ChatModel.missing(in: list.paths)
+        if folder != previous { activeChanged() } else if list.isExpanded(located) { Task { await refreshSessions(in: located) } }
+    }
+
+    /// Starts a new session in `workspace`, making it the active one.
+    func newSession(in workspace: String) {
+        activate(workspace: workspace)
+        guard folder == workspace else { return }
+        newSession()
+    }
+
+    /// Opens a session from the sidebar. A session of another workspace makes that workspace active first.
+    func open(session id: String, in workspace: String) {
+        if workspace != folder {
+            activate(workspace: workspace)
+            guard folder == workspace else { return }
+        }
+        select(id)
+    }
+
+    func showInFinder(_ workspace: String) {
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: workspace, isDirectory: true)])
+    }
+
+    /// Marks folders that were moved or deleted since the last look, and loads the ones that came back.
+    func checkWorkspacesOnDisk() {
+        let missing = ChatModel.missing(in: workspaces)
+        guard missing != missingWorkspaces else { return }
+        let returned = missingWorkspaces.subtracting(missing)
+        missingWorkspaces = missing
+        Task {
+            for path in workspacesToLoad where returned.contains(path) { await refreshSessions(in: path) }
+        }
+    }
+
+    /// The open session and the composer belong to the active workspace: start over in the new one.
+    private func activeChanged() {
+        selectedSessionID = nil
+        transcript = nil
+        modelChoice.release()
+        refreshModelChoice()
+        let active = folder
+        Task {
+            if let active = active { await refreshSessions(in: active) }
+            await refreshModels()
+        }
+    }
+
+    private func save(_ list: WorkspaceList) {
+        workspaceList = list
+        AppSettings.save(workspaces: list)
+    }
+
+    /// Workspaces whose sessions are on screen: the expanded ones and the active one, while they are on disk.
+    private var workspacesToLoad: [String] {
+        workspaces.filter { (workspaceList.isExpanded($0) || $0 == folder) && !missingWorkspaces.contains($0) }
+    }
+
+    private func workspace(ofSession id: String) -> String? {
+        workspaces.first { sessionsByWorkspace[$0]?.contains(where: { $0.id == id }) == true }
+    }
+
+    private func workspace(of session: EngineSession) -> String? {
+        workspace(ofSession: session.id) ?? workspaceList.workspace(containing: session.location?.directory)
+    }
+
+    private static func missing(in paths: [String]) -> Set<String> {
+        Set(paths.filter { path in
+            var isDirectory: ObjCBool = false
+            return !FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) || !isDirectory.boolValue
+        })
+    }
+
+    private static func nearestExistingFolder(of path: String) -> URL? {
+        var url = URL(fileURLWithPath: path, isDirectory: true).deletingLastPathComponent()
+        while url.path != "/" && !FileManager.default.fileExists(atPath: url.path) {
+            url = url.deletingLastPathComponent()
+        }
+        return url
+    }
+
+    private static func runFolderPanel(prompt: String, directory: URL?, message: String) -> URL? {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = true
-        panel.prompt = "Work Here"
-        panel.message = "Choose the folder Seyali Agent works in. The agent can read and change files in it."
-        if panel.runModal() == .OK, let url = panel.url {
-            open(folder: url.path)
+        panel.prompt = prompt
+        panel.message = message
+        if let directory = directory { panel.directoryURL = directory }
+        guard panel.runModal() == .OK else { return nil }
+        return panel.url
+    }
+
+    // MARK: Sessions
+
+    func refreshAllSessions() async {
+        missingWorkspaces = ChatModel.missing(in: workspaces)
+        for path in workspacesToLoad {
+            await refreshSessions(in: path)
         }
     }
 
-    func refreshSessions() async {
-        guard let client = engine.client, let folder = folder else { return }
+    func refreshSessions(in workspace: String) async {
+        guard let client = engine.client, workspaceList.contains(workspace), !isMissing(workspace) else { return }
         do {
-            let listed = try await client.sessions(directory: folder)
-            sessions = listed
-            if let id = selectedSessionID, !listed.contains(where: { $0.id == id }) {
-                if transcript?.sessionID == id && transcript?.messages.isEmpty == false { return }
-                selectedSessionID = nil
-                transcript = nil
-            }
+            let listed = try await client.sessions(directory: workspace)
+            guard workspaceList.contains(workspace) else { return }
+            sessionsByWorkspace[workspace] = listed
+            guard workspace == folder, let id = selectedSessionID, !listed.contains(where: { $0.id == id }) else { return }
+            if transcript?.sessionID == id && transcript?.messages.isEmpty == false { return }
+            selectedSessionID = nil
+            transcript = nil
         } catch {
-            notice = "Sessions could not be loaded: \(error.localizedDescription)"
+            notice = "Sessions in \(WorkspacePath.displayName(workspace)) could not be loaded: \(error.localizedDescription)"
         }
     }
 
@@ -239,7 +445,7 @@ final class ChatModel {
         guard !trimmed.isEmpty else { return }
         do {
             try await client.rename(sessionID: session.id, title: trimmed)
-            await refreshSessions()
+            if let workspace = workspace(of: session) { await refreshSessions(in: workspace) }
         } catch {
             notice = "The session could not be renamed: \(error.localizedDescription)"
         }
@@ -248,9 +454,10 @@ final class ChatModel {
     func delete(_ session: EngineSession) async {
         guard let client = engine.client else { return }
         do {
+            let workspace = workspace(of: session)
             try await client.delete(sessionID: session.id)
             if selectedSessionID == session.id { newSession() }
-            await refreshSessions()
+            if let workspace = workspace { await refreshSessions(in: workspace) }
         } catch {
             notice = "The session could not be deleted: \(error.localizedDescription)"
         }
@@ -293,7 +500,7 @@ final class ChatModel {
     func sendRequestingFolder() async {
         guard canSend else { return }
         if folder == nil {
-            chooseFolder()
+            addWorkspace()
             guard folder != nil else { return }
         }
         await send()
@@ -310,7 +517,7 @@ final class ChatModel {
             if sessionID == nil {
                 let title = String(text.split(separator: "\n").first ?? "").prefix(80)
                 let created = try await client.createSession(directory: folder, title: String(title), model: option.engineRef)
-                sessions.insert(created, at: 0)
+                sessionsByWorkspace[folder, default: []].insert(created, at: 0)
                 transcript = Transcript(sessionID: created.id)
                 sessionID = created.id
                 selectedSessionID = created.id

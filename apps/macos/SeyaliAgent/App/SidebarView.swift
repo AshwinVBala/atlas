@@ -1,7 +1,7 @@
 import SwiftUI
 import SeyaliCore
 
-/// The Windows app's sidebar: brand, navigation, the workspace folder with its sessions, and the account card.
+/// The Windows app's sidebar: brand, navigation, every workspace with its sessions, and the account card.
 struct SidebarView: View {
     @Environment(AppModel.self) private var model
     @State private var renaming: EngineSession?
@@ -14,9 +14,9 @@ struct SidebarView: View {
             titleBar
             brandRow
             navigation
-            WorkspaceHeader()
+            WorkspacesHeader()
                 .padding(.top, Theme.Space.lg)
-            sessionList
+            workspaceList
             Hairline(color: Theme.hairline)
             AccountCard(confirmSignOut: $confirmSignOut)
         }
@@ -96,10 +96,10 @@ struct SidebarView: View {
         model.route == .chat && model.chat.selectedSessionID == nil
     }
 
-    private var sessionList: some View {
+    private var workspaceList: some View {
         ScrollView {
             TimelineView(.periodic(from: Date(), by: 30)) { context in
-                SessionListRows(now: context.date, renaming: $renaming, newTitle: $newTitle, deleting: $deleting)
+                WorkspaceListRows(now: context.date, renaming: $renaming, newTitle: $newTitle, deleting: $deleting)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, Theme.Space.xs)
@@ -108,99 +108,31 @@ struct SidebarView: View {
     }
 }
 
-/// "Workspaces" and the folder the agent works in, with a menu to change it.
-struct WorkspaceHeader: View {
+/// "Workspaces" and the button that adds a folder.
+struct WorkspacesHeader: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
-                Text("Workspaces")
-                    .font(Typography.smallMedium)
-                    .foregroundStyle(Theme.foreground)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.muted))
-                Spacer()
-                IconButton(systemName: "plus", help: "Choose another folder") {
-                    model.chat.chooseFolder()
-                }
+        HStack(spacing: 6) {
+            Text("Workspaces")
+                .font(Typography.smallMedium)
+                .foregroundStyle(Theme.foreground)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.muted))
+            Spacer()
+            IconButton(systemName: "plus", help: "Add Folder…") {
+                model.route = .chat
+                model.chat.addWorkspace()
             }
-            .padding(.leading, 10)
-            .padding(.trailing, 0)
-            folderRow
-        }
-        .padding(.horizontal, 10)
-    }
-
-    private var folderRow: some View {
-        HStack(spacing: 10) {
-            if model.chat.folder != nil {
-                Circle()
-                    .fill(Theme.workspaceDot)
-                    .frame(width: 14, height: 14)
-                    .frame(width: 18)
-            } else {
-                Image(systemName: "folder.badge.plus")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Theme.mutedForeground)
-                    .frame(width: 18)
-            }
-            Text(folderName)
-                .font(Typography.body)
-                .foregroundStyle(model.chat.folder == nil ? Theme.mutedForeground : Theme.foreground)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .help(folderPath)
-            Spacer(minLength: 4)
-            FolderMenu()
         }
         .padding(.leading, 10)
-        .padding(.trailing, 4)
-        .frame(height: Theme.Layout.rowHeight)
-    }
-
-    private var folderName: String {
-        guard let folder = model.chat.folder else { return "Choose a folder" }
-        return (folder as NSString).lastPathComponent
-    }
-
-    private var folderPath: String {
-        guard let folder = model.chat.folder else { return "The agent reads and changes files in the folder you choose." }
-        return (folder as NSString).abbreviatingWithTildeInPath
+        .padding(.horizontal, 10)
     }
 }
 
-/// The chevron menu next to the folder: choose a folder, or go back to a recent one.
-struct FolderMenu: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        Menu {
-            Button("Choose Folder…") { model.chat.chooseFolder() }
-            let recent: [String] = AppSettings.recentFolders.filter { $0 != model.chat.folder }
-            if !recent.isEmpty {
-                Divider()
-                ForEach(recent, id: \.self) { path in
-                    Button((path as NSString).abbreviatingWithTildeInPath) {
-                        model.route = .chat
-                        model.chat.open(folder: path)
-                    }
-                }
-            }
-        } label: {
-            Image(systemName: "chevron.down")
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .frame(width: 24, height: 24)
-        .help("Change folder")
-    }
-}
-
-/// The sessions of the open folder, newest first.
-struct SessionListRows: View {
+/// Every workspace in the order it was added, each followed by its sessions when expanded.
+struct WorkspaceListRows: View {
     @Environment(AppModel.self) private var model
     let now: Date
     @Binding var renaming: EngineSession?
@@ -209,33 +141,180 @@ struct SessionListRows: View {
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 2) {
-            if model.chat.folder != nil && model.chat.sessions.isEmpty {
+            if model.chat.workspaces.isEmpty {
+                SidebarRow(icon: "folder.badge.plus", title: "Add a folder") {
+                    model.route = .chat
+                    model.chat.addWorkspace()
+                }
+                .help("The agent reads and changes files in the folders you add.")
+            }
+            ForEach(model.chat.workspaces, id: \.self) { path in
+                WorkspaceRow(path: path)
+                if model.chat.isExpanded(path) && !model.chat.isMissing(path) {
+                    WorkspaceSessionRows(workspace: path, now: now, renaming: $renaming, newTitle: $newTitle, deleting: $deleting)
+                }
+            }
+        }
+    }
+}
+
+/// One workspace: its colored dot, the folder name and the chevron that shows or hides its sessions. A folder that
+/// is no longer on disk stays listed, dimmed, with Locate and Remove.
+struct WorkspaceRow: View {
+    @Environment(AppModel.self) private var model
+    let path: String
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Button(action: select) { label }
+                .buttonStyle(.plain)
+            if hovering && !missing {
+                IconButton(systemName: "plus", help: "New session in \(name)", size: 24) {
+                    model.startNewSession(in: path)
+                }
+            }
+            trailing
+        }
+        .padding(.trailing, 4)
+        .frame(height: Theme.Layout.rowHeight)
+        .modifier(RowHighlight(selected: highlighted))
+        .opacity(missing ? 0.55 : 1)
+        .onHover { inside in hovering = inside }
+        .help(help)
+        .contextMenu { WorkspaceMenu(model: model, path: path) }
+    }
+
+    private var label: some View {
+        HStack(spacing: 10) {
+            Circle()
+                .fill(Theme.workspaceColor(for: path))
+                .frame(width: 14, height: 14)
+                .frame(width: 18)
+            Text(name)
+                .font(active ? Typography.bodyMedium : Typography.body)
+                .foregroundStyle(Theme.foreground)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 4)
+        }
+        .padding(.leading, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private var trailing: some View {
+        if missing {
+            IconButton(systemName: "questionmark.folder", help: "Locate…", size: 24) {
+                model.chat.locate(workspace: path)
+            }
+        } else {
+            WorkspaceChevron(expanded: model.chat.isExpanded(path)) {
+                withAnimation(.easeOut(duration: 0.15)) { model.chat.toggleExpanded(workspace: path) }
+            }
+        }
+    }
+
+    private var name: String { WorkspacePath.displayName(path) }
+    private var missing: Bool { model.chat.isMissing(path) }
+    private var active: Bool { model.chat.folder == path }
+
+    /// The active workspace is filled while no session of it is open, so one row is filled at a time.
+    private var highlighted: Bool {
+        active && (model.route != .chat || model.chat.selectedSessionID == nil)
+    }
+
+    private var help: String {
+        let shown = (path as NSString).abbreviatingWithTildeInPath
+        return missing ? "Folder not found: \(shown)" : shown
+    }
+
+    private func select() {
+        model.route = .chat
+        model.chat.activate(workspace: path)
+    }
+}
+
+/// The chevron that expands or collapses a workspace (React `ChevronRight`, turned down when open).
+struct WorkspaceChevron: View {
+    let expanded: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "chevron.right")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Theme.mutedForeground)
+                .rotationEffect(.degrees(expanded ? 90 : 0))
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(expanded ? "Hide sessions" : "Show sessions")
+        .accessibilityLabel(expanded ? "Collapse" : "Expand")
+    }
+}
+
+/// The right-click menu of a workspace row.
+struct WorkspaceMenu: View {
+    let model: AppModel
+    let path: String
+
+    var body: some View {
+        if model.chat.isMissing(path) {
+            Button("Locate…") { model.chat.locate(workspace: path) }
+        } else {
+            Button("New Session") { model.startNewSession(in: path) }
+            Button("Show in Finder") { model.chat.showInFinder(path) }
+        }
+        Divider()
+        Button("Remove from Sidebar") { model.chat.removeWorkspace(path) }
+    }
+}
+
+/// The sessions of one workspace, newest first. Nothing shows until they have loaded once.
+struct WorkspaceSessionRows: View {
+    @Environment(AppModel.self) private var model
+    let workspace: String
+    let now: Date
+    @Binding var renaming: EngineSession?
+    @Binding var newTitle: String
+    @Binding var deleting: EngineSession?
+
+    var body: some View {
+        if let sessions = model.chat.sessionsByWorkspace[workspace] {
+            if sessions.isEmpty {
                 Text("No sessions yet.")
                     .font(Typography.body)
                     .foregroundStyle(Theme.mutedForeground)
                     .padding(.horizontal, 10)
                     .frame(height: Theme.Layout.rowHeight)
             }
-            ForEach(model.chat.sessions) { session in
-                SessionRow(session: session, now: now, selected: isSelected(session),
-                           waiting: model.chat.permissions.contains(where: { $0.sessionID == session.id })) {
-                    model.openSession(session.id)
-                }
-                .contextMenu {
-                    Button("Rename…") {
-                        newTitle = session.title ?? ""
-                        renaming = session
-                    }
-                    Button("Delete…", role: .destructive) {
-                        deleting = session
-                    }
-                }
+            ForEach(sessions) { session in
+                row(session)
+            }
+        }
+    }
+
+    private func row(_ session: EngineSession) -> some View {
+        SessionRow(session: session, now: now, selected: isSelected(session),
+                   waiting: model.chat.permissions.contains(where: { $0.sessionID == session.id })) {
+            model.openSession(session.id, in: workspace)
+        }
+        .contextMenu {
+            Button("Rename…") {
+                newTitle = session.title ?? ""
+                renaming = session
+            }
+            Button("Delete…", role: .destructive) {
+                deleting = session
             }
         }
     }
 
     private func isSelected(_ session: EngineSession) -> Bool {
-        model.route == .chat && model.chat.selectedSessionID == session.id
+        model.route == .chat && model.chat.folder == workspace && model.chat.selectedSessionID == session.id
     }
 }
 

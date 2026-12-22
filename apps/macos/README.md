@@ -112,17 +112,25 @@ pages and nothing else.
 - **Window.** The title bar is hidden (`.windowStyle(.hiddenTitleBar)`) and the content runs under it. The traffic
   lights sit at the top of a 280pt sidebar; the page beside it has its own top bar with the session title and the
   folder. The sidebar hides with the button next to the traffic lights or Control-Command-S.
-- **Sidebar.** Brand row, New session (Command-N), Artifacts, Automations, the "Workspaces" folder with a menu to
-  change it, the folder's sessions with how long ago each changed, and the account card with Settings, Usage,
-  Account and Sign out. A dot appears next to the account when the agent is starting or stopped.
-- **Home.** "What do you need done?", the composer and four suggestions that fill it. Without a folder the
-  composer still works: the first send asks for one.
+- **Sidebar.** Brand row, New session (Command-N), Artifacts, Automations, the workspaces, and the account card
+  with Settings, Usage, Account and Sign out. A dot appears next to the account when the agent is starting or
+  stopped.
+- **Workspaces.** "Workspaces" with `+` (Add Folder..., also Command-O) lists every folder the person added, in the
+  order they were added, each with a colored dot, its name and a chevron. The dot color comes from a hash of the
+  path with the React app's avatar palette (`WorkspacePath` in SeyaliCore). Clicking a folder makes it the active
+  workspace: the one the composer sends to and Command-N starts a session in. The chevron shows or hides its
+  sessions, with how long ago each changed. Opening a session of another folder makes that folder active. The
+  right-click menu has New Session, Show in Finder and Remove from Sidebar; removing never touches files or
+  sessions, and adding the folder again brings its sessions back. A folder that was moved or deleted stays listed,
+  dimmed, with "Folder not found" on hover and Locate... to point it at its new place.
+- **Home.** "What do you need done?", the composer and four suggestions that fill it. Without a workspace the
+  composer still works: the first send asks for a folder.
 - **Chat.** The person's messages sit in a bubble on the right; replies are full width. A finished turn folds its
   steps into "Worked for 3.2s · 2 steps"; each step is one sentence ("Ran echo hi", "Read plan.md") with the raw
   input and output behind a code button. Reasoning is collapsed under "Thought". Under each reply: copy, the time
   and the model. The approval card sits above the composer while the agent waits (Allow once is Command-Return,
   Deny is Escape).
-- **Composer.** A rounded card: the text, `+` for the folder, the model pill and one round send or stop button.
+- **Composer.** A rounded card: the text, `+` to add a folder or switch workspace, the model pill and one round send or stop button.
   Return sends, Option-Return starts a new line, Command-period stops.
 - **Model picker.** A popover with a search field and the models grouped by maker: the organization's own models
   under its name first, then each vendor named before the `/` of a model id (`openai/gpt-6-luna` is under OpenAI).
@@ -143,7 +151,8 @@ The app uses the system font at the React sizes (13pt body, 12pt captions, 20pt 
 
 - No Library page, search, notifications, Feed tab, microphone, attachments or effort (reasoning variants). The
   app leaves these out rather than showing controls that do nothing.
-- One workspace: the chosen folder. Recent folders are in the folder menu instead of a workspace list.
+- Workspaces are local folders only. They cannot be renamed, reordered by dragging or given a picture, and sessions
+  are not grouped, pinned or archived.
 - Settings has Preferences, Account and Usage only.
 - Artifacts cannot be created from the Artifacts page; ask the agent in a session.
 - Menus (folder, account, session context menu) are native macOS menus, and the model picker is a popover with an
@@ -217,7 +226,7 @@ All calls go to the engine's v2 API with `Authorization: Basic opencode:<passwor
 
 | What | Call |
 |---|---|
-| Sessions in the folder | `GET /api/session?directory=<folder>&order=desc&limit=100&archived=false&parentID=null` |
+| Sessions in a workspace | `GET /api/session?directory=<folder>&order=desc&limit=100&archived=false&parentID=null`, for each expanded workspace |
 | New session | `POST /api/session` with `{title, model: {providerID, id}, location: {directory}}` |
 | Rename, delete | `PATCH /api/session/:id` with `{title}`, `DELETE /api/session/:id` |
 | Messages | `GET /api/session/:id/message?order=desc&limit=200` (shown oldest first) |
@@ -233,11 +242,20 @@ The transcript applies these events as they arrive: `session.execution.started`,
 `.ended`, `.failed`; `session.text.started`, `.delta`, `.ended`; `session.reasoning.started`, `.delta`, `.ended`;
 `session.tool.input.started`, `.delta`, `.ended`, `session.tool.called`, `.success`, `.failed`. `permission.asked`
 and `permission.replied` drive the approval card above the composer. Session list events (`session.created`,
-`.renamed`, `.deleted` and the execution events) refresh the sidebar; `model.updated` refreshes the models. When the
+`.renamed`, `.deleted` and the execution events) refresh the workspace whose folder holds the event's directory; `model.updated` refreshes the models. When the
 stream drops, the app reconnects and reloads the open session.
 
 The approval card offers Allow once and Deny, and Always allow only when the request carries patterns the engine
 can remember. Rules the console sets to "ask" never offer Always.
+
+### Workspaces
+
+The list lives in the app's defaults: `Workspaces` (folder paths in sidebar order), `ExpandedWorkspaces` and
+`CurrentFolder` (the active one). Paths are kept absolute, without a trailing slash, with `~` expanded and symbolic
+links resolved, so one folder is listed once however it was chosen. The first launch after this change copies the
+old `RecentFolders` (up to 8) and `CurrentFolder` into the list, current folder first, so no folder the person
+added is lost. The rules (adding, activating, removing, locating, and which workspace an engine event belongs to)
+are `WorkspaceList` in SeyaliCore, covered by `WorkspacesTests`.
 
 ### Models
 

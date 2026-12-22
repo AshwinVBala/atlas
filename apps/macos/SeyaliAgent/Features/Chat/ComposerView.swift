@@ -53,12 +53,12 @@ struct ComposerFolderButton: View {
 
     var body: some View {
         Menu {
-            Button("Choose Folder…") { model.chat.chooseFolder() }
-            let recent: [String] = AppSettings.recentFolders.filter { $0 != model.chat.folder }
-            if !recent.isEmpty {
+            Button("Add Folder…") { model.chat.addWorkspace() }
+            let others: [String] = model.chat.workspaces.filter { $0 != model.chat.folder && !model.chat.isMissing($0) }
+            if !others.isEmpty {
                 Divider()
-                ForEach(recent, id: \.self) { path in
-                    Button((path as NSString).abbreviatingWithTildeInPath) { model.chat.open(folder: path) }
+                ForEach(others, id: \.self) { path in
+                    Button((path as NSString).abbreviatingWithTildeInPath) { model.chat.activate(workspace: path) }
                 }
             }
         } label: {

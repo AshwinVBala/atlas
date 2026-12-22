@@ -115,7 +115,7 @@ struct PreferencesView: View {
                 }
                 Hairline(color: Theme.hairline)
                 SettingsRow(title: "Folder", detail: folder) {
-                    Button("Choose folder") { model.chat.chooseFolder() }
+                    Button("Add folder") { model.chat.addWorkspace() }
                         .buttonStyle(SeyaliButtonStyle(kind: .secondary, height: 28))
                 }
                 Hairline(color: Theme.hairline)

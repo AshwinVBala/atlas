@@ -63,10 +63,16 @@ final class AppModel {
         chat.newSession()
     }
 
-    /// Opens a session from the sidebar.
-    func openSession(_ id: String) {
+    /// Opens a session from the sidebar, making its workspace the active one.
+    func openSession(_ id: String, in workspace: String) {
         route = .chat
-        chat.select(id)
+        chat.open(session: id, in: workspace)
+    }
+
+    /// Opens the chat on a new session in `workspace`.
+    func startNewSession(in workspace: String) {
+        route = .chat
+        chat.newSession(in: workspace)
     }
 
     // MARK: Launch
@@ -88,9 +94,9 @@ final class AppModel {
         phase = .ready
         route = .chat
         chat.userID = account?.user.id
-        engine.start(console: console, apiKey: token, workingDirectory: AppSettings.currentFolder)
+        chat.loadWorkspaces()
+        engine.start(console: console, apiKey: token, workingDirectory: chat.folder)
         chat.attach(models: { [weak self] in self?.modelOptions ?? [] })
-        if let folder = AppSettings.currentFolder { chat.open(folder: folder) }
         Task { await refreshAccount() }
     }
 
