@@ -39,7 +39,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Support/SeyaliMobile.entitlements
         CODE_SIGN_STYLE: Automatic
         CODE_SIGN_IDENTITY: "Apple Development"
-        DEVELOPMENT_TEAM: ""
+        DEVELOPMENT_TEAM: Y2752F2UKR
         TARGETED_DEVICE_FAMILY: "1"
         SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"
         SUPPORTS_MACCATALYST: NO
