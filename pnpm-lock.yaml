@@ -2260,7 +2260,11 @@ importers:
         specifier: ^19.1.13
         version: 19.2.14
 
-  packages/product-analytics: {}
+  packages/product-analytics:
+    devDependencies:
+      tsx:
+        specifier: ^4.23.1
+        version: 4.23.1
 
   packages/remote-desktop:
     dependencies:

@@ -154,7 +154,7 @@ export const CHECKS = [
   },
   {
     name: "product-analytics",
-    command: ["pnpm", "exec", "tsx", "--test", "packages/product-analytics/src/analytics-task-turns.test.ts"],
+    command: ["pnpm", "--dir", "packages/product-analytics", "exec", "tsx", "--test", "src/analytics-task-turns.test.ts"],
     fix: "Fix the task-turn or tool-outcome analytics regression; never send tool arguments, output or private tool names.",
   },
   {
