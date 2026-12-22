@@ -556,7 +556,8 @@ async function providers(main) {
       )),
     ),
     failures.length ? el("p", { class: "muted" }, failures.map((f) => `${f.provider}: ${f.message}`).join(" · ")) : null,
-    el("h2", {}, "Models people can choose from"),
+    el("h2", {}, "Models the providers offer"),
+    el("p", { class: "muted" }, "Before access rules. Who may use each model is set in Agent & models."),
     el("p", { class: "muted" }, models.length ? models.map((m) => m.id).join(", ") : "None yet. Add a provider below."),
   )
   if (!editable) return
