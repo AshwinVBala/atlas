@@ -54,6 +54,7 @@ export const RUNNER_CAPABILITIES: readonly string[] = [
   REMOTE_SESSION_CHOICE_RUNNER_CAPABILITY,
 ]
 export const EVENTS_PATH = "/v1/automation-runners/events"
+export const CLOUD_RUNNER_PREFIX = "seyali-cloud-"
 const RUNNER_SECRET_KEY = "automation_runner_secret"
 const CLOUD_WORKER_KEY = "automation_cloud_worker"
 const TERMINAL = ["succeeded", "failed", "cancelled", "skipped"] as const
@@ -154,7 +155,7 @@ const EventRow = z.object({
 const RunnerRow = z.object({
   id: z.string(),
   member_id: z.string(),
-  platform: z.enum(["darwin", "win32", "linux"]),
+  platform: z.enum(["darwin", "win32", "linux", "cloud"]),
   app_version: z.string(),
   capabilities: z.string(),
   created_at: z.number(),
@@ -789,6 +790,8 @@ export function disconnectRunner(db: Db, id: string, at = now()) {
 
 export function mintRunnerToken(db: Db, auth: Authenticated, registration: AutomationDesktopRunnerRegistration, audience: string, at = now()) {
   const capabilities = registration.capabilities.filter((capability) => RUNNER_CAPABILITIES.includes(capability))
+  if (registration.runnerId.startsWith(CLOUD_RUNNER_PREFIX))
+    throw new AutomationRequestError(409, "automation_runner_identity_conflict", "This computer id is reserved for the console's Cloud computer")
   const existing = getRunner(db, registration.runnerId)
   if (existing && existing.member_id !== auth.member.id)
     throw new AutomationRequestError(409, "automation_runner_identity_conflict", "This computer is registered to someone else in your organization")

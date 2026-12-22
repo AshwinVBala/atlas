@@ -420,6 +420,104 @@ const migrations: readonly string[] = [
   CREATE INDEX push_devices_member ON push_devices (member_id);
   CREATE INDEX push_devices_key ON push_devices (key_id);
   `,
+  `
+  CREATE TABLE handoff_computers (
+    runner_id TEXT PRIMARY KEY,
+    member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    enabled INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE handoffs (
+    id TEXT PRIMARY KEY,
+    member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    runner_id TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    folder_name TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('local', 'checkpointed', 'moving', 'cloud', 'returning', 'returned', 'discarded', 'failed')),
+    session_status TEXT NOT NULL CHECK (session_status IN ('running', 'waiting', 'idle')),
+    last_step_at INTEGER,
+    checkpoint_id TEXT,
+    base_checkpoint_id TEXT,
+    reason TEXT,
+    error_code TEXT,
+    error_message TEXT,
+    key_id TEXT,
+    cloud_status TEXT,
+    files INTEGER NOT NULL DEFAULT 0,
+    bytes INTEGER NOT NULL DEFAULT 0,
+    moved_at INTEGER,
+    returning_at INTEGER,
+    return_ready_at INTEGER,
+    return_resume INTEGER,
+    return_session_sha256 TEXT,
+    return_session_size INTEGER,
+    return_skipped TEXT,
+    finished_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+  CREATE UNIQUE INDEX handoffs_active ON handoffs (runner_id, workspace_id, session_id)
+    WHERE state IN ('local', 'checkpointed', 'moving', 'cloud', 'returning');
+  CREATE INDEX handoffs_member ON handoffs (member_id, state);
+  CREATE INDEX handoffs_expiry ON handoffs (expires_at);
+
+  CREATE TABLE handoff_checkpoints (
+    id TEXT PRIMARY KEY,
+    handoff_id TEXT NOT NULL REFERENCES handoffs(id) ON DELETE CASCADE,
+    base_id TEXT,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'committed')),
+    session_status TEXT NOT NULL CHECK (session_status IN ('running', 'waiting', 'idle')),
+    step_at INTEGER NOT NULL,
+    session_sha256 TEXT NOT NULL,
+    session_size INTEGER NOT NULL,
+    git INTEGER NOT NULL,
+    ignores TEXT NOT NULL,
+    files INTEGER NOT NULL,
+    bytes INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    committed_at INTEGER
+  );
+  CREATE INDEX handoff_checkpoints_handoff ON handoff_checkpoints (handoff_id, status);
+
+  CREATE TABLE handoff_files (
+    checkpoint_id TEXT NOT NULL REFERENCES handoff_checkpoints(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('file', 'symlink')),
+    sha256 TEXT,
+    size INTEGER NOT NULL,
+    mode INTEGER NOT NULL,
+    target TEXT,
+    PRIMARY KEY (checkpoint_id, path)
+  );
+  CREATE INDEX handoff_files_sha256 ON handoff_files (sha256);
+
+  CREATE TABLE handoff_changes (
+    handoff_id TEXT NOT NULL REFERENCES handoffs(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('write', 'delete')),
+    kind TEXT CHECK (kind IN ('file', 'symlink')),
+    sha256 TEXT,
+    size INTEGER,
+    mode INTEGER,
+    target TEXT,
+    base_kind TEXT CHECK (base_kind IN ('file', 'symlink')),
+    base_sha256 TEXT,
+    base_target TEXT,
+    PRIMARY KEY (handoff_id, path)
+  );
+  CREATE INDEX handoff_changes_sha256 ON handoff_changes (sha256);
+
+  CREATE TABLE handoff_blobs (
+    member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    sha256 TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (member_id, sha256)
+  );
+  `,
 ]
 
 export function openDb(path: string): Db {

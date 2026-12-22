@@ -15,6 +15,11 @@ const cidr = z
 
 export const DEFAULT_BUNDLE_ID = "org.paraframes.seyali-agent.ios"
 
+export const MIB = 1024 * 1024
+export const GIB = 1024 * MIB
+export const HANDOFF_FOLDER_CEILING = 20 * GIB
+export const HANDOFF_FILE_CEILING = 2 * GIB
+
 function isApnsKey(value: string) {
   try {
     const key = createPrivateKey(value)
@@ -99,6 +104,13 @@ export const SettingsSchema = z.object({
       optIn: z.boolean().default(false),
     })
     .default({ ceiling: "all", optIn: false }),
+  handoff: z
+    .object({
+      enabled: z.boolean().default(true),
+      maxFolderBytes: z.number().int().min(MIB).max(HANDOFF_FOLDER_CEILING).default(2 * GIB),
+      maxFileBytes: z.number().int().min(MIB).max(HANDOFF_FILE_CEILING).default(100 * MIB),
+    })
+    .default({ enabled: true, maxFolderBytes: 2 * GIB, maxFileBytes: 100 * MIB }),
 })
 
 export type Settings = z.infer<typeof SettingsSchema>

@@ -146,6 +146,7 @@ type ComputerState = {
   access: RemoteSessionAccessMode | null
   chosen: boolean | null
   sessionsAt: number | null
+  contactAt: number | null
 }
 
 export type StreamEvent = { event: string; data: unknown }
@@ -192,12 +193,13 @@ export function createRemoteSessionHub(db: Db, options: HubOptions = {}) {
   const sessions = new Map<string, SessionRecord>()
   const subscribers = new Set<Subscriber>()
   const waiters = new Map<string, Set<() => void>>()
+  const hidden = new Set<string>()
   let cursor = 0
 
   const computerState = (runnerId: string, memberId: string) => {
     const existing = computers.get(runnerId)
     if (existing && existing.memberId === memberId) return existing
-    const created: ComputerState = { runnerId, memberId, lastSeenAt: null, streams: new Set(), streamClosedAt: null, inventory: null, access: null, chosen: null, sessionsAt: null }
+    const created: ComputerState = { runnerId, memberId, lastSeenAt: null, streams: new Set(), streamClosedAt: null, inventory: null, access: null, chosen: null, sessionsAt: null, contactAt: null }
     computers.set(runnerId, created)
     return created
   }
@@ -219,6 +221,15 @@ export function createRemoteSessionHub(db: Db, options: HubOptions = {}) {
   }
 
   const lastSeen = (row: RunnerRecord) => computers.get(row.id)?.lastSeenAt ?? row.last_seen_at
+
+  const offlineSince = (row: RunnerRecord, at = clock()) => {
+    if (online(row, at)) return null
+    if (row.disconnected_at !== null) return row.disconnected_at
+    const state = computers.get(row.id)
+    const seen = state?.lastSeenAt ?? row.last_seen_at
+    if (state?.streamClosedAt !== null && state?.streamClosedAt !== undefined && state.streamClosedAt >= seen) return state.streamClosedAt + STREAM_GRACE_MS
+    return seen + ONLINE_WINDOW_MS
+  }
 
   const accessOf = (row: RunnerRecord) => {
     const settings = policy()
@@ -312,7 +323,8 @@ export function createRemoteSessionHub(db: Db, options: HubOptions = {}) {
     return {
       computerId: row.id,
       label: computerLabel(row),
-      platform: row.platform,
+      platform: row.platform === "cloud" ? null : row.platform,
+      kind: row.platform === "cloud" ? ("cloud" as const) : ("computer" as const),
       appVersion: row.app_version,
       online: online(row),
       lastSeenAt: iso(lastSeen(row)),
@@ -390,7 +402,7 @@ export function createRemoteSessionHub(db: Db, options: HubOptions = {}) {
   }
 
   const visibleSession = (session: SessionRecord, row: RunnerRecord | undefined) => {
-    if (!row || row.disconnected_at !== null) return false
+    if (!row || row.disconnected_at !== null || hidden.has(session.ref)) return false
     if (session.holder) return true
     return session.listed && accessOf(row).effective === "all"
   }
@@ -606,12 +618,77 @@ export function createRemoteSessionHub(db: Db, options: HubOptions = {}) {
   return {
     sweep,
     online,
+    offlineSince,
+    lastContact: (runnerId: string) => computers.get(runnerId)?.contactAt ?? null,
+
+    adopt(runner: RunnerAuth, input: { workspaceId: string; sessionId: string; title: string }) {
+      const at = clock()
+      const command: CommandRecord = {
+        id: randomId("rsc"),
+        memberId: runner.member.id,
+        runnerId: runner.runnerId,
+        kind: "remote_session_create",
+        title: titleFrom(input.title),
+        prompt: null,
+        model: null,
+        workspaceId: input.workspaceId,
+        sessionId: input.sessionId,
+        createdAt: at,
+        expiresAt: at + COMMAND_TTL_MS,
+        updatedAt: at,
+        status: "delivered",
+        error: null,
+        retired: false,
+        lastObservedAt: null,
+      }
+      commands.set(command.id, command)
+      const session = upsertSession(runner.member.id, runner.runnerId, input.workspaceId, input.sessionId, at)
+      if (session.holder && session.holder !== command.id) {
+        const previous = commands.get(session.holder)
+        if (previous) previous.retired = true
+      }
+      session.holder = command.id
+      session.title = command.title
+      session.listed = true
+      session.updatedAt = at
+      emitSession(session)
+      snapshot(runner.member.id)
+      return command.id
+    },
+
+    putVirtualInventory(runner: RunnerAuth, inventory: DesktopRunnerInventory) {
+      computerState(runner.runnerId, runner.member.id).inventory = inventory
+      snapshot(runner.member.id)
+    },
+
+    drop(runnerId: string, workspaceId: string, sessionId: string) {
+      const ref = sessionRefFor(runnerId, workspaceId, sessionId)
+      const session = sessions.get(ref)
+      if (!session) return
+      const holder = session.holder ? commands.get(session.holder) : undefined
+      if (holder) holder.retired = true
+      sessions.delete(ref)
+      snapshot(session.memberId)
+    },
+
+    retire(runnerId: string) {
+      forgetRunner(runnerId, { code: "session_moved", message: "This session moved back to its computer." })
+    },
+
+    hide(runnerId: string, workspaceId: string, sessionId: string, value: boolean) {
+      const ref = sessionRefFor(runnerId, workspaceId, sessionId)
+      if (value) hidden.add(ref)
+      else hidden.delete(ref)
+      const row = getRunner(db, runnerId)
+      if (row) snapshot(row.member_id)
+    },
 
     seen(runner: RunnerAuth) {
       const state = computerState(runner.runnerId, runner.member.id)
       const before = getRunner(db, runner.runnerId)
       const wasOnline = before ? online(before) : false
       state.lastSeenAt = clock()
+      state.contactAt = state.lastSeenAt
       if (before && !wasOnline) emit(runner.member.id, { event: "computer", data: { computer: computerView(before) } })
     },
 
@@ -619,6 +696,7 @@ export function createRemoteSessionHub(db: Db, options: HubOptions = {}) {
       const state = computerState(runner.runnerId, runner.member.id)
       state.streams.add(stream)
       state.lastSeenAt = clock()
+      state.contactAt = state.lastSeenAt
       const row = getRunner(db, runner.runnerId)
       if (row) emit(runner.member.id, { event: "computer", data: { computer: computerView(row) } })
       const queued =

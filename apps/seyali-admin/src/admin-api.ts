@@ -47,6 +47,7 @@ import { ArtifactError, deleteArtifact, isArtifactPlugin, listArtifacts, pluginO
 import { accessJson, addGrant, createPlugin, LibraryError, objectJson, objectsOf, pluginJson, removeGrant, setStatus, updateObject, visiblePlugins } from "./library.ts"
 import { catalog, createProvider, deleteProvider, getProvider, listProviders, ProviderError, providerCatalog, redactProvider, updateProvider } from "./providers.ts"
 import { adminAutomation, adminOverview, allRunners, AutomationRequestError, cancelRun, getAutomation, getRun, getRunner, setActive } from "./automations.ts"
+import { HandoffError } from "./handoff.ts"
 import { allDevices, removeDevice } from "./push.ts"
 import type { Services } from "./remote-sessions-api.ts"
 import { testSlack } from "./slack.ts"
@@ -75,6 +76,7 @@ const SETTINGS_PERMISSION: Record<string, Permission> = {
   collaboration: "settings.manage",
   mobileApp: "security.manage",
   remoteSessions: "security.manage",
+  handoff: "security.manage",
 }
 
 export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = fetch) {
@@ -533,7 +535,7 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
 
   app.get("/computers", can("members.read"), (c) => {
     const emails = new Map(listMembers(db).map((member) => [member.id, member.email]))
-    const computers = services.hub.adminComputers(allRunners(db)).map((computer) => ({ ...computer, email: emails.get(computer.memberId) ?? "" }))
+    const computers = services.hub.adminComputers(allRunners(db).filter((runner) => runner.platform !== "cloud")).map((computer) => ({ ...computer, email: emails.get(computer.memberId) ?? "" }))
     return c.json({ computers, devices: allDevices(db) })
   })
   app.post("/computers/:id/disconnect", can("members.signout"), (c) => {
@@ -543,6 +545,15 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
     const owner = getMember(db, runner.member_id)
     log(c, "computer.disconnected", runner.id, { memberId: runner.member_id, email: owner?.email ?? "", label: runner.label ?? "", platform: runner.platform })
     return c.json({ computerId: runner.id, disconnected: true })
+  })
+  app.get("/handoffs", can("members.read"), (c) => c.json(services.handoff.admin()))
+  app.post("/handoffs/:id/discard", can("members.signout"), async (c) => {
+    try {
+      return c.json(await services.handoff.adminDiscard(c.get("auth").member.email, c.req.param("id")))
+    } catch (error) {
+      if (error instanceof HandoffError) return c.json({ error: error.message }, error.status === 404 ? 404 : 409)
+      throw error
+    }
   })
   app.delete("/push-devices/:id", can("members.signout"), (c) => {
     if (!removeDevice(db, c.req.param("id"))) return c.json({ error: "No such device" }, 404)

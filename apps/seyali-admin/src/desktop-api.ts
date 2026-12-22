@@ -34,6 +34,8 @@ import { many, one } from "./json.ts"
 import { memberUsage, usageLimitStatus } from "./member-usage.ts"
 import { effectiveModelAccess } from "./policy.ts"
 import { catalog } from "./providers.ts"
+import { HandoffError } from "./handoff.ts"
+import { handoffErrorResponse } from "./handoff-api.ts"
 import { RemoteSessionError } from "./remote-sessions.ts"
 import { registerRemoteSessionRoutes, remoteSessionErrorResponse, type Services } from "./remote-sessions-api.ts"
 import { readSettings, type Settings } from "./settings.ts"
@@ -123,6 +125,7 @@ export function denCompatibleRoutes(db: Db, services: Services, fetcher: typeof 
 
   app.onError((failure, c) => {
     if (failure instanceof RemoteSessionError) return remoteSessionErrorResponse(c, failure)
+    if (failure instanceof HandoffError) return handoffErrorResponse(c, failure)
     if (failure instanceof LibraryError) return c.json({ error: "library_error", message: failure.message }, failure.status)
     if (failure instanceof ConnectorError) return c.json({ error: "connector_error", message: failure.message }, failure.status)
     if (failure instanceof AutomationRequestError) return c.json({ error: failure.code, message: failure.message }, failure.status)
@@ -153,7 +156,7 @@ export function denCompatibleRoutes(db: Db, services: Services, fetcher: typeof 
 
   app.get("/v1/features", (c) => c.json({ features: ORG_FEATURES }))
 
-  registerAutomationRunnerRoutes(app, db, services.hub)
+  registerAutomationRunnerRoutes(app, db, services.hub, services.handoff)
 
   app.use("*", async (c, next) => {
     const header = c.req.header("authorization")
@@ -453,17 +456,25 @@ function updatedAt(db: Db) {
   return new Date(row?.at ?? 0).toISOString()
 }
 
-async function usableModels(db: Db, member: Member, fetcher: typeof fetch) {
+async function usableEntries(db: Db, member: Member, fetcher: typeof fetch) {
   const access = effectiveModelAccess(db, member)
   const { entries } = await catalog(db, fetcher)
-  return entries.filter((entry) => access.allowed(entry.id).ok).map((entry) => entry.id)
+  return entries.filter((entry) => access.allowed(entry.id).ok)
+}
+
+async function usableModels(db: Db, member: Member, fetcher: typeof fetch) {
+  return (await usableEntries(db, member, fetcher)).map((entry) => entry.id)
 }
 
 async function llmProvider(db: Db, c: Context<DenEnv>, fetcher: typeof fetch) {
   const settings = readSettings(db)
   const { member } = c.get("auth")
   const access = effectiveModelAccess(db, member)
-  const models = (await usableModels(db, member, fetcher)).map((id) => ({ id, name: id, config: { id, name: id, tool_call: true } }))
+  const models = (await usableEntries(db, member, fetcher)).map(({ id, images }) => ({
+    id,
+    name: id,
+    config: { id, name: id, tool_call: true, attachment: images, modalities: { input: images ? ["text", "image"] : ["text"], output: ["text"] } },
+  }))
   const origin = publicUrl(settings) ?? new URL(c.req.url).origin
   return {
     id: PROVIDER_ID,

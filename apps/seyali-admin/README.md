@@ -275,7 +275,46 @@ with it as is. The full contract, for the Mac runner and the iPhone app, is in
   its registration, and phones Apple reports as gone are removed. **Send test** checks the setup against your
   own iPhone.
 - **Computers.** The **Computers** page lists every signed-in computer with its owner, platform, last contact and
-  what phones can reach on it, and every registered phone.
+  what phones can reach on it, the sessions that moved to the cloud, and every registered phone.
+
+## Cloud handoff
+
+When a member's Mac goes offline for two minutes while one of their sessions is working, the session moves to a
+private cloud copy on the console and keeps going; their iPhone follows it on a computer named **Cloud** and
+answers its approvals there. When the Mac is back, the console pauses the cloud run at the next step, hands the
+session and its file changes back, and deletes the cloud copy once the Mac confirms. Files both sides changed keep
+the Mac's version, with the cloud's saved next to it as `name.cloud.ext`. The contract for the Mac app is
+[docs/cloud-handoff.md](docs/cloud-handoff.md).
+
+- **Checkpoints.** While a session runs, the Mac saves the session and its folder's files after each step. Files
+  are content-addressed per member, so each checkpoint uploads only new content, and git-ignored files are left
+  out. A folder may hold at most 2 GB and a file at most 100 MB (**Security › Cloud handoff**); larger
+  checkpoints are refused with a message the Mac shows.
+- **Who decides.** The organization switch (on by default) and the owner's switch on each Mac must both be on.
+- **In the cloud.** Each moved session runs in its own `seyali serve` on loopback, in `<root>/<handoff id>` (mode
+  0700) with its own HOME and XDG folders, and the owner's own personal key that lasts a day and is revoked when
+  the session comes back. Guard, budgets, DLP and the owner's agent rules apply as on the Mac. Approvals wait for
+  the phone, up to 30 minutes, then are denied. There is no operating system sandbox: the engine runs as the
+  console's user, as cloud Automations do.
+- **Retention.** Checkpoints and cloud copies are the member's temporary working state: never shown to admins,
+  kept even under zero data retention, and deleted when the session comes back, when it is discarded, when the
+  owner turns handoff off, after a day idle, or after 7 days at most. The audit log records moves, returns,
+  discards and expiries with ids and counts only. The **Computers** page lists handoffs (member, computer, state,
+  size, age) and can discard one.
+
+On the console's host it runs inside the console with the cloud worker; set `SEYALI_WORKER_BIN` and `SEYALI_WORKER_ROOT` as
+above. Then:
+
+| Variable | Meaning |
+| --- | --- |
+| `SEYALI_HANDOFF_ROOT` | Where checkpoints and cloud copies live, default `<SEYALI_WORKER_ROOT>/handoff` (without a worker, `seyali-handoff` next to the database, which stores checkpoints but moves nothing) |
+| `SEYALI_HANDOFF_CONCURRENCY` | Cloud sessions at once, default `SEYALI_WORKER_CONCURRENCY` |
+
+Plan disk for the root: up to the folder limit per member with a session running, plus their cloud copies (a
+restored folder and the session's engine data). `du -sh $SEYALI_HANDOFF_ROOT` shows it, and the Computers page
+shows the total the console holds. Each cloud session is one engine process (a few hundred MB of memory). The
+console checks for offline Macs every 15 seconds and removes unused content in the hourly retention run. Cloud
+sessions survive a console restart: the console starts their engines again from their folders.
 
 ## Slack
 
@@ -345,6 +384,9 @@ pnpm --filter @openwork/seyali-admin test
 ```
 
 The tests run the whole service in memory against a fake upstream, DLP service, SIEM, and identity provider.
+`test/handoff-engine.test.ts` moves a real engine session to the cloud and back; it runs when
+`SEYALI_HANDOFF_ENGINE` names a `seyali` binary whose model hosts include `127.0.0.1` (build one with
+`make cli SEYALI_MODEL_HOSTS=127.0.0.1`), and is skipped otherwise.
 `test/electron-runner.test.ts` drives the desktop app's own session runner (`apps/desktop/electron`) against the
 console; it needs the desktop's runner packages built, which `npm run test:electron-runner` does first, and is
 skipped by `test` when they are not.

@@ -55,6 +55,8 @@ import type { Db } from "./db.ts"
 import { DEN_API_PATH, publicUrl, type DenEnv } from "./den.ts"
 import { audit } from "./events.ts"
 import { registerRemoteSessionRunnerRoutes } from "./remote-sessions-api.ts"
+import type { HandoffService } from "./handoff.ts"
+import { registerHandoffRunnerRoutes } from "./handoff-api.ts"
 import type { RemoteSessionHub } from "./remote-sessions.ts"
 import { readSettings } from "./settings.ts"
 import { eventStream, sseMessage } from "./sse.ts"
@@ -92,7 +94,7 @@ function bearer(c: Context<DenEnv>) {
   return header?.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : ""
 }
 
-export function registerAutomationRunnerRoutes(app: Hono<DenEnv>, db: Db, hub: RemoteSessionHub) {
+export function registerAutomationRunnerRoutes(app: Hono<DenEnv>, db: Db, hub: RemoteSessionHub, handoff: HandoffService) {
   const runner: MiddlewareHandler<DenEnv> = async (c, next) => {
     const credential = runnerCredential(db, bearer(c))
     if (credential.kind === "disconnected")
@@ -129,6 +131,7 @@ export function registerAutomationRunnerRoutes(app: Hono<DenEnv>, db: Db, hub: R
     })
   })
   registerRemoteSessionRunnerRoutes(app, hub, runner)
+  registerHandoffRunnerRoutes(app, handoff, runner)
 
   app.post("/v1/automation-runs/:id/claim", runner, (c) => c.json({ assignment: claimDesktopRun(db, c.get("runner"), c.req.param("id")) }))
   app.post("/v1/automation-runs/:id/heartbeat", runner, async (c) => {

@@ -1,11 +1,14 @@
 import { serve } from "@hono/node-server"
+import path from "node:path"
 import { parseArgs } from "node:util"
 import { createApp } from "./app.ts"
 import { tickAutomations } from "./automations.ts"
 import { applyRetention } from "./compliance.ts"
 import { openDb, type Db } from "./db.ts"
 import { audit, flushSiem } from "./events.ts"
+import type { HandoffOptions } from "./handoff.ts"
 import { createMember, findMemberByEmail, issueKey, listMembers } from "./identity.ts"
+import { createServices } from "./remote-sessions-api.ts"
 import { readSettings } from "./settings.ts"
 import { startCloudWorker } from "./worker.ts"
 import { startSlackBot } from "./slack.ts"
@@ -17,13 +20,15 @@ const USAGE = `seyali-admin: Seyali Admin Console and Seyali Guard
 
 Environment: SEYALI_ADMIN_DB (default ./seyali-admin.db), HOST (default 127.0.0.1), PORT (default 8787)
 Cloud worker (optional): SEYALI_WORKER_BIN (the seyali CLI), SEYALI_WORKER_ROOT (a private, writable folder),
-  SEYALI_WORKER_CONCURRENCY (default 2), SEYALI_WORKER_CONSOLE_URL (default: the console's public address)`
+  SEYALI_WORKER_CONCURRENCY (default 2), SEYALI_WORKER_CONSOLE_URL (default: the console's public address)
+Cloud handoff: SEYALI_HANDOFF_ROOT (default <SEYALI_WORKER_ROOT>/handoff, else seyali-handoff next to the database),
+  SEYALI_HANDOFF_CONCURRENCY (default: SEYALI_WORKER_CONCURRENCY)`
 
 export async function main(argv: string[]) {
   const [command, ...rest] = argv
   const db = () => openDb(process.env.SEYALI_ADMIN_DB ?? "seyali-admin.db")
   if (command === "bootstrap") return bootstrap(db(), rest)
-  if (command === "serve") return run(db())
+  if (command === "serve") return run(db(), process.env.SEYALI_ADMIN_DB ?? "seyali-admin.db")
   console.log(USAGE)
   return command === undefined || command === "help" || command === "--help" ? 0 : 1
 }
@@ -45,21 +50,28 @@ function bootstrap(db: Db, argv: string[]) {
   return 0
 }
 
-async function run(db: Db) {
+async function run(db: Db, dbPath: string) {
   const port = Number(process.env.PORT ?? 8787)
   const hostname = process.env.HOST ?? "127.0.0.1"
-  const app = createApp(db)
+  const services = createServices(db, { handoff: handoffOptions(dbPath) })
+  const app = createApp(db, { services })
+  await services.handoff.start()
   const server = serve({ fetch: app.fetch, port, hostname })
   console.log(`Seyali Admin Console on http://${hostname}:${port} (${readSettings(db).orgName})`)
   const siem = setInterval(() => void flushSiem(db).catch((error: unknown) => console.error("SIEM delivery failed", error)), 30_000)
-  const retention = setInterval(() => applyRetention(db), 60 * 60_000)
+  const retention = setInterval(() => {
+    applyRetention(db)
+    void services.handoff.collect().catch((error: unknown) => console.error("Cloud handoff cleanup failed", error))
+  }, 60 * 60_000)
   applyRetention(db)
+  void services.handoff.collect().catch((error: unknown) => console.error("Cloud handoff cleanup failed", error))
   const scheduler = setInterval(() => {
     try {
       tickAutomations(db)
     } catch (error) {
       console.error("Automation scheduling failed", error)
     }
+    void services.handoff.tick().catch((error: unknown) => console.error("Cloud handoff failed", error))
   }, 15_000)
   const worker = cloudWorker(db)
   const slack = startSlackBot(db, { onError: (error) => console.error("Slack", error) })
@@ -69,7 +81,7 @@ async function run(db: Db) {
       clearInterval(retention)
       clearInterval(scheduler)
       slack.stop()
-      void (worker?.stop() ?? Promise.resolve()).finally(() => server.close(() => resolve()))
+      void Promise.all([worker?.stop(), services.handoff.stop()]).finally(() => server.close(() => resolve()))
     }
     process.once("SIGINT", stop)
     process.once("SIGTERM", stop)
@@ -92,4 +104,13 @@ function cloudWorker(db: Db) {
   })
   console.log(`Cloud worker ${worker.workerId} runs Automations with ${bin} in ${root}`)
   return worker
+}
+
+function handoffOptions(dbPath: string): HandoffOptions {
+  const bin = process.env.SEYALI_WORKER_BIN?.trim() || null
+  const workerRoot = process.env.SEYALI_WORKER_ROOT?.trim()
+  const root = process.env.SEYALI_HANDOFF_ROOT?.trim() || (workerRoot ? path.join(workerRoot, "handoff") : dbPath === ":memory:" ? null : path.join(path.dirname(path.resolve(dbPath)), "seyali-handoff"))
+  const concurrency = Number(process.env.SEYALI_HANDOFF_CONCURRENCY ?? process.env.SEYALI_WORKER_CONCURRENCY ?? 2)
+  const consoleUrl = process.env.SEYALI_WORKER_CONSOLE_URL?.trim() || null
+  return { root, bin: bin && workerRoot ? bin : null, consoleUrl, concurrency: Number.isInteger(concurrency) && concurrency > 0 ? concurrency : 2 }
 }

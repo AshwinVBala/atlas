@@ -4,6 +4,7 @@ import { openDb } from "../src/db.ts"
 import { createMember, issueKey, type Member } from "../src/identity.ts"
 import { createProvider } from "../src/providers.ts"
 import type { ApnsRequest, ApnsResponse, ApnsTransport } from "../src/push.ts"
+import type { HandoffOptions } from "../src/handoff.ts"
 import { createServices } from "../src/remote-sessions-api.ts"
 import { updateSettings } from "../src/settings.ts"
 
@@ -63,7 +64,9 @@ export function fakeNetwork() {
   return { calls, handlers, fetcher, upstreamCalls: () => calls.filter((call) => call.url.startsWith(UPSTREAM)) }
 }
 
-export function setup() {
+export type SetupOptions = { handoff?: HandoffOptions }
+
+export function setup(options: SetupOptions = {}) {
   const db = openDb(":memory:")
   updateSettings(db, { domains: ["paraframes.org"] })
   createProvider(db, { name: "Upstream", kind: "openai", baseURL: UPSTREAM, apiKey: "upstream-secret" })
@@ -77,7 +80,7 @@ export function setup() {
     pushed.push(request)
     return apnsReplies.get(request.path.split("/").at(-1) ?? "") ?? { status: 200, reason: null }
   }
-  const services = createServices(db, { now: clock.now, push: { transport, now: clock.now, onError: () => {} } })
+  const services = createServices(db, { now: clock.now, push: { transport, now: clock.now, onError: () => {} }, ...(options.handoff ? { handoff: options.handoff } : {}) })
   const app = createApp(db, { fetcher: network.fetcher, services })
   const env = (ip: string) => ({ incoming: { socket: { remoteAddress: ip } } })
 
@@ -119,8 +122,8 @@ export type { Member }
 
 export const PUBLIC_URL = "https://seyali-admin.internal.paraframes.org"
 
-export function automationSetup() {
-  const t = setup()
+export function automationSetup(options: SetupOptions = {}) {
+  const t = setup(options)
   updateSettings(t.db, { sso: { issuer: "https://accounts.google.com", clientId: "id", clientSecret: "secret", publicUrl: PUBLIC_URL } })
   const den = async (path: string, token: string, init: { method?: string; body?: unknown } = {}) => {
     const response = await t.app.request(`/api/den${path}`, {

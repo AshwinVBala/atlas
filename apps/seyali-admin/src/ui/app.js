@@ -483,6 +483,19 @@ async function security(main) {
         m.privateKey ? el("button", { class: "danger", onclick: () => confirm("Remove the APNs key? Phones stop getting notifications.") && act(() => api("PATCH", "/settings", { mobileApp: { privateKey: null } }), "APNs key removed") }, "Remove key") : null,
       ),
     )
+    const h = s.handoff
+    const handoffOn = el("input", { type: "checkbox", checked: h.enabled })
+    const folderGb = el("input", { type: "number", min: 0.01, max: 20, step: "0.01", value: (h.maxFolderBytes / 1024 ** 3).toFixed(2) })
+    const fileMb = el("input", { type: "number", min: 1, max: 2048, step: "1", value: String(Math.round(h.maxFileBytes / 1024 ** 2)) })
+    add(main,
+      el("h2", {}, "Cloud handoff"),
+      el("p", { class: "muted" }, "When a member's Mac goes offline for two minutes while one of their agent sessions is working, the session moves to a private cloud copy on this console and keeps going. Their iPhone follows it under the computer named Cloud and answers its approvals. When the Mac is back, the session and its file changes move back and the cloud copy is deleted. To make that possible the Mac saves a checkpoint of the session and its folder after each step. Checkpoints and cloud copies are the member's temporary working data: never shown to admins, kept even under zero data retention, and deleted on return, on discard, when the member turns it off, or after 7 days at most. Each Mac's owner also turns it on for that Mac."),
+      field("Cloud handoff", el("label", { class: "row" }, handoffOn, "Members may turn it on for their Macs")),
+      field("Largest folder (GB)", folderGb), field("Largest file (MB)", fileMb),
+      el("div", { class: "row" },
+        el("button", { class: "primary", onclick: () => act(() => api("PATCH", "/settings", { handoff: { enabled: handoffOn.checked, maxFolderBytes: Math.round(Number(folderGb.value) * 1024 ** 3), maxFileBytes: Math.round(Number(fileMb.value) * 1024 ** 2) } }), "Cloud handoff settings saved") }, "Save cloud handoff settings"),
+      ),
+    )
     const [{ keys: scim }, { keys: adminKeys }] = await Promise.all([api("GET", "/scim-tokens"), can("settings.manage") ? api("GET", "/admin-keys") : { keys: [] }])
     add(main, 
       el("h2", {}, "SCIM provisioning"),
@@ -495,7 +508,7 @@ async function security(main) {
 }
 
 async function computersPage(main) {
-  const { computers, devices } = await api("GET", "/computers")
+  const [{ computers, devices }, handoff] = await Promise.all([api("GET", "/computers"), api("GET", "/handoffs")])
   const disconnect = can("members.signout")
   const status = (c) => c.disconnectedAt ? el("span", { class: "chip bad" }, "disconnected") : c.online ? el("span", { class: "chip ok" }, "online") : el("span", { class: "chip" }, "offline")
   add(main,
@@ -516,6 +529,25 @@ async function computersPage(main) {
           )),
         )
       : el("p", { class: "muted" }, "No computers yet. They appear here once someone signs in to Seyali Agent."),
+    el("h2", {}, "Cloud handoff"),
+    el("p", { class: "muted" }, `Sessions that moved, or may move, to the cloud while their Mac is offline. Only sizes and states are shown, never content. ${handoff.cloud.available ? "" : "The cloud worker is not set up, so sessions stay on their Macs. "}Stored checkpoints and cloud changes take ${bytes(handoff.storedBytes)}.`),
+    handoff.handoffs.length
+      ? el("table", {},
+          el("tr", {}, ["Member", "Computer", "State", "Files", "Size", "Age", "Deleted by", ""].map((h) => el("th", {}, h))),
+          handoff.handoffs.map((h) => el("tr", {},
+            el("td", {}, h.email),
+            el("td", {}, h.computerLabel ?? h.computerId),
+            el("td", {}, handoffState(h)),
+            el("td", { class: "num" }, String(h.files)),
+            el("td", { class: "num" }, bytes(h.bytes)),
+            el("td", {}, age(h.createdAt)),
+            el("td", {}, date(h.expiresAt)),
+            el("td", {}, disconnect && ["local", "checkpointed", "moving", "cloud", "returning"].includes(h.state)
+              ? el("button", { class: "danger", onclick: () => confirm(`Discard ${h.email}'s cloud copy? Work done in the cloud since the Mac went offline is lost.`) && act(() => api("POST", `/handoffs/${encodeURIComponent(h.handoffId)}/discard`), "Cloud copy discarded") }, "Discard")
+              : null),
+          )),
+        )
+      : el("p", { class: "muted" }, "None."),
     el("h2", {}, "Phones"),
     devices.length
       ? el("table", {},
@@ -531,6 +563,28 @@ async function computersPage(main) {
         )
       : el("p", { class: "muted" }, "No phones registered."),
   )
+}
+
+function handoffState(h) {
+  const labels = { local: "on the Mac", checkpointed: "on the Mac, saved", moving: "moving to the cloud", cloud: "running in the cloud", returning: "moving back", returned: "back on the Mac", discarded: "discarded", failed: "failed" }
+  const tone = h.state === "failed" ? "bad" : h.state === "cloud" || h.state === "moving" || h.state === "returning" ? "warn" : ""
+  const reasons = { organization_off: "turned off for the organization", computer_off: "turned off on this Mac", cloud_unavailable: "the cloud worker is not set up", no_console_url: "the console has no public address", cloud_busy: "waiting for room in the cloud", checkpoint_stale: "its checkpoint is too old to move", member_inactive: "the account is suspended", expired: "deleted after 7 days", move_failed: "moving to the cloud failed", return_failed: "moving back failed, retrying", restart_failed: "could not restart after the console restarted" }
+  const why = h.reason ?? h.error
+  return el("span", {}, el("span", { class: `chip ${tone}` }, labels[h.state] ?? h.state), why ? el("div", { class: "muted" }, reasons[why] ?? why) : null)
+}
+
+function bytes(value) {
+  if (value >= 1024 ** 3) return `${(value / 1024 ** 3).toFixed(1)} GB`
+  if (value >= 1024 ** 2) return `${(value / 1024 ** 2).toFixed(1)} MB`
+  if (value >= 1024) return `${(value / 1024).toFixed(1)} KB`
+  return `${value} B`
+}
+
+function age(ms) {
+  const minutes = Math.max(0, Math.round((Date.now() - ms) / 60_000))
+  if (minutes < 60) return `${minutes} min`
+  if (minutes < 48 * 60) return `${Math.round(minutes / 60)} h`
+  return `${Math.round(minutes / 1440)} days`
 }
 
 function keyTable(keys) {

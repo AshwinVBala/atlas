@@ -12,6 +12,7 @@ import type { Db } from "./db.ts"
 import type { DenEnv } from "./den.ts"
 import { audit } from "./events.ts"
 import { clientIp } from "./http.ts"
+import { createHandoffService, type HandoffOptions, type HandoffService } from "./handoff.ts"
 import { authenticate } from "./identity.ts"
 import { isRecord } from "./json.ts"
 import { createPushService, deviceInputSchema, deviceJson, devicePatchSchema, memberDevices, ownDevice, registerDevice, removeDevice, updateDevice, type PushOptions, type PushService } from "./push.ts"
@@ -19,12 +20,17 @@ import { createRemoteSessionHub, MAX_WAIT_MS, RemoteSessionError, type RemoteSes
 import { readSettings } from "./settings.ts"
 import { eventStream, sseMessage } from "./sse.ts"
 
-export type Services = { hub: RemoteSessionHub; push: PushService }
+export type Services = { hub: RemoteSessionHub; push: PushService; handoff: HandoffService }
 
-export function createServices(db: Db, options: { now?: () => number; push?: PushOptions } = {}): Services {
+export function createServices(db: Db, options: { now?: () => number; push?: PushOptions; handoff?: HandoffOptions } = {}): Services {
   const push = createPushService(db, { onError: (error) => console.error("Push notification failed", error), ...options.push })
   const hub = createRemoteSessionHub(db, { ...(options.now ? { now: options.now } : {}), notify: (memberId, intent) => push.notify(memberId, intent) })
-  return { hub, push }
+  const handoff = createHandoffService(db, hub, {
+    onError: (error) => console.error("Cloud handoff", error),
+    ...(options.now ? { now: options.now } : {}),
+    ...(options.handoff ?? { root: null }),
+  })
+  return { hub, push, handoff }
 }
 
 export function remoteSessionErrorResponse(c: Context, error: RemoteSessionError) {

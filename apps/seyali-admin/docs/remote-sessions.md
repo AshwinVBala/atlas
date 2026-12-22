@@ -426,6 +426,7 @@ The member's computers and sessions, newest first. The shape is Den's `MemberSes
       "computerId": "mac-3f2a9c1e",
       "label": "Dev's MacBook Pro",
       "platform": "darwin",
+      "kind": "computer",
       "appVersion": "1.0.0",
       "online": true,
       "lastSeenAt": "2026-12-22T19:59:06.919Z",
@@ -465,6 +466,8 @@ The member's computers and sessions, newest first. The shape is Den's `MemberSes
 ```
 
 Computer fields: `online` (polled or streamed recently: an open stream, or a poll within 150 seconds), `lastSeenAt` (ISO), `effectiveAccess` (what phones can reach now), `canAnswer` (the computer takes answers), `workspaces` (for the folder picker).
+
+`kind` is `computer` for a person's own computer and `cloud` for the console's **Cloud**: the virtual computer that runs a person's sessions while their Mac is offline ([cloud handoff](cloud-handoff.md)). The Cloud has `label: "Cloud"`, `platform: null` and an id starting with `seyali-cloud-`, and is listed only while one of the person's sessions runs there. Its sessions are `reachable` at once (no attach) and answer `read`, `send`, `stop` and `answer` like a Mac's. Starting a new session on it fails with `cloud_continues_only`; the phone should not offer the Cloud in its new-task computer picker.
 
 Session fields:
 
