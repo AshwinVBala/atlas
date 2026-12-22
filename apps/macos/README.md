@@ -49,8 +49,10 @@ apps/macos/
 
 2. Open `apps/macos/SeyaliAgent.xcodeproj`. Xcode resolves the local `SeyaliCore` package by itself.
 
-3. In the SeyaliAgent target, Signing & Capabilities, pick your Team. Debug builds also run with "Sign to Run
-   Locally" and no team.
+3. In the SeyaliAgent target, Signing & Capabilities, pick your Team. The app needs one: it keeps the sign-in in
+   the data protection keychain through the `keychain-access-groups` entitlement, which is what stops macOS from
+   asking for the login keychain password after every rebuild. Xcode registers the bundle identifier and makes the
+   provisioning profile for you.
 
 4. Run the SeyaliAgent scheme. On first launch, check the console address and click Sign in. The browser sign-in
    page opens in a sheet; after single sign-on the console hands the app a one-time code, which the app exchanges
@@ -188,8 +190,11 @@ person types. To try a value locally: `defaults write org.paraframes.seyali-agen
    the console it opened.
 3. `POST <console>/api/den/v1/auth/desktop-handoff/exchange` with `{"grant": "..."}` returns
    `{token, user, organization}`. The token is the member's personal key, named "Seyali Agent desktop" in the
-   console. It goes in the login keychain (generic password, service `org.paraframes.seyali-agent.console-key`,
-   account = console address).
+   console. It goes in the data protection keychain (generic password, service
+   `org.paraframes.seyali-agent.console-key`, account = console address), readable only by apps from your team with
+   this bundle identifier, so updates and rebuilds keep it without a password prompt. A build signed without a team
+   falls back to the login keychain, which asks for the password whenever the app's signature changes. A sign-in that
+   an older build saved in the login keychain is not read, so after updating you sign in once more.
 4. Signing out calls `POST <console>/api/den/api/auth/sign-out`, which revokes the key, then deletes it from the
    keychain.
 
