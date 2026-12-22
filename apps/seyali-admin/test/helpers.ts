@@ -3,6 +3,8 @@ import { isRecord, record } from "../src/json.ts"
 import { openDb } from "../src/db.ts"
 import { createMember, issueKey, type Member } from "../src/identity.ts"
 import { createProvider } from "../src/providers.ts"
+import type { ApnsRequest, ApnsResponse, ApnsTransport } from "../src/push.ts"
+import { createServices } from "../src/remote-sessions-api.ts"
 import { updateSettings } from "../src/settings.ts"
 
 export const UPSTREAM = "http://upstream.test/v1"
@@ -68,7 +70,15 @@ export function setup() {
   const owner = createMember(db, { email: "owner@paraframes.org", role: "owner" }, [])
   const ownerKey = issueKey(db, { memberId: owner.id, kind: "admin", name: "test" }).secret
   const network = fakeNetwork()
-  const app = createApp(db, { fetcher: network.fetcher })
+  const clock = { offset: 0, now: () => Date.now() + clock.offset }
+  const pushed: ApnsRequest[] = []
+  const apnsReplies = new Map<string, ApnsResponse>()
+  const transport: ApnsTransport = async (request) => {
+    pushed.push(request)
+    return apnsReplies.get(request.path.split("/").at(-1) ?? "") ?? { status: 200, reason: null }
+  }
+  const services = createServices(db, { now: clock.now, push: { transport, now: clock.now, onError: () => {} } })
+  const app = createApp(db, { fetcher: network.fetcher, services })
   const env = (ip: string) => ({ incoming: { socket: { remoteAddress: ip } } })
 
   const admin = async (method: string, path: string, body?: unknown, key = ownerKey, ip = "10.0.0.1") =>
@@ -97,7 +107,7 @@ export function setup() {
       env("10.0.0.1"),
     )
 
-  return { db, owner, ownerKey, network, app, admin, member, guard, seyali }
+  return { db, owner, ownerKey, network, app, admin, member, guard, seyali, services, clock, pushed, apnsReplies }
 }
 
 export function chat(model: string, extra: Record<string, unknown> = {}) {

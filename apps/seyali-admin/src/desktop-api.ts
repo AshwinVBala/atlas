@@ -34,6 +34,8 @@ import { many, one } from "./json.ts"
 import { memberUsage, usageLimitStatus } from "./member-usage.ts"
 import { effectiveModelAccess } from "./policy.ts"
 import { catalog } from "./providers.ts"
+import { RemoteSessionError } from "./remote-sessions.ts"
+import { registerRemoteSessionRoutes, remoteSessionErrorResponse, type Services } from "./remote-sessions-api.ts"
 import { readSettings, type Settings } from "./settings.ts"
 import { SESSION_COOKIE } from "./sso.ts"
 
@@ -116,10 +118,11 @@ export function desktopWebRoutes(db: Db) {
   return app
 }
 
-export function denCompatibleRoutes(db: Db, fetcher: typeof fetch = fetch) {
+export function denCompatibleRoutes(db: Db, services: Services, fetcher: typeof fetch = fetch) {
   const app = new Hono<DenEnv>()
 
   app.onError((failure, c) => {
+    if (failure instanceof RemoteSessionError) return remoteSessionErrorResponse(c, failure)
     if (failure instanceof LibraryError) return c.json({ error: "library_error", message: failure.message }, failure.status)
     if (failure instanceof ConnectorError) return c.json({ error: "connector_error", message: failure.message }, failure.status)
     if (failure instanceof AutomationRequestError) return c.json({ error: failure.code, message: failure.message }, failure.status)
@@ -150,7 +153,7 @@ export function denCompatibleRoutes(db: Db, fetcher: typeof fetch = fetch) {
 
   app.get("/v1/features", (c) => c.json({ features: ORG_FEATURES }))
 
-  registerAutomationRunnerRoutes(app, db)
+  registerAutomationRunnerRoutes(app, db, services.hub)
 
   app.use("*", async (c, next) => {
     const header = c.req.header("authorization")
@@ -353,7 +356,8 @@ export function denCompatibleRoutes(db: Db, fetcher: typeof fetch = fetch) {
     return c.body(null, 204)
   })
 
-  registerAutomationRoutes(app, db)
+  registerAutomationRoutes(app, db, services.hub)
+  registerRemoteSessionRoutes(app, db, services)
 
   app.post("/api/auth/sign-out", (c) => {
     const { key, member } = c.get("auth")

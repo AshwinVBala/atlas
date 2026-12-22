@@ -46,7 +46,9 @@ import { adminConnectionJson, ConnectorError, createConnection, deleteConnection
 import { ArtifactError, deleteArtifact, isArtifactPlugin, listArtifacts, pluginOf, revisionCounts, savedRowCount } from "./artifacts.ts"
 import { accessJson, addGrant, createPlugin, LibraryError, objectJson, objectsOf, pluginJson, removeGrant, setStatus, updateObject, visiblePlugins } from "./library.ts"
 import { catalog, createProvider, deleteProvider, getProvider, listProviders, ProviderError, providerCatalog, redactProvider, updateProvider } from "./providers.ts"
-import { adminAutomation, adminOverview, AutomationRequestError, cancelRun, getAutomation, getRun, setActive } from "./automations.ts"
+import { adminAutomation, adminOverview, allRunners, AutomationRequestError, cancelRun, getAutomation, getRun, getRunner, setActive } from "./automations.ts"
+import { allDevices, removeDevice } from "./push.ts"
+import type { Services } from "./remote-sessions-api.ts"
 import { testSlack } from "./slack.ts"
 import { SESSION_COOKIE } from "./sso.ts"
 
@@ -71,9 +73,11 @@ const SETTINGS_PERMISSION: Record<string, Permission> = {
   zeroDataRetention: "retention.manage",
   retentionDays: "retention.manage",
   collaboration: "settings.manage",
+  mobileApp: "security.manage",
+  remoteSessions: "security.manage",
 }
 
-export function adminRoutes(db: Db, fetcher: typeof fetch = fetch) {
+export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = fetch) {
   const app = new Hono<Env>()
 
   app.onError((error, c) => {
@@ -525,6 +529,30 @@ export function adminRoutes(db: Db, fetcher: typeof fetch = fetch) {
     const cancelled = cancelRun(db, run)
     log(c, "automation.run_cancelled", automation.name, { automationId: automation.id, runId: run.id })
     return c.json({ id: cancelled.id, status: cancelled.status, cancelRequested: cancelled.cancel_requested === 1 })
+  })
+
+  app.get("/computers", can("members.read"), (c) => {
+    const emails = new Map(listMembers(db).map((member) => [member.id, member.email]))
+    const computers = services.hub.adminComputers(allRunners(db)).map((computer) => ({ ...computer, email: emails.get(computer.memberId) ?? "" }))
+    return c.json({ computers, devices: allDevices(db) })
+  })
+  app.post("/computers/:id/disconnect", can("members.signout"), (c) => {
+    const runner = getRunner(db, c.req.param("id"))
+    if (!runner) return c.json({ error: "No such computer" }, 404)
+    services.hub.disconnect(runner.id)
+    const owner = getMember(db, runner.member_id)
+    log(c, "computer.disconnected", runner.id, { memberId: runner.member_id, email: owner?.email ?? "", label: runner.label ?? "", platform: runner.platform })
+    return c.json({ computerId: runner.id, disconnected: true })
+  })
+  app.delete("/push-devices/:id", can("members.signout"), (c) => {
+    if (!removeDevice(db, c.req.param("id"))) return c.json({ error: "No such device" }, 404)
+    log(c, "push.device_removed", c.req.param("id"), { by: "admin" })
+    return c.body(null, 204)
+  })
+  app.post("/mobile-app/test", can("security.manage"), async (c) => {
+    const result = await services.push.test(c.get("auth").member)
+    log(c, "push.test_sent", c.get("auth").member.email, { ok: result.ok })
+    return c.json(result)
   })
 
   return app

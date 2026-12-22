@@ -12,6 +12,8 @@ SQLite database; it does not use or change anything under `ee/`.
 | Provisioning | `/scim/v2/*` | The identity provider (SCIM token) |
 | Console UI | `/` | Admins and members |
 | Artifact links | `/artifacts/<app id>` | Members' browsers (console session) |
+| Remote sessions | `/api/den/v1/sessions`, `/api/den/v1/remote-sessions/*`, `/api/den/v1/push/devices` | The Seyali Agent iPhone app, with a member's own key |
+| Session runners | `/api/den/v1/session-runners/*`, `/api/den/v1/remote-session-*`, `/api/den/v1/automation-runner*` | Seyali Agent on members' computers, with a runner token |
 
 ## Run
 
@@ -243,6 +245,35 @@ Run results and event text follow the owner's retention: under zero data retenti
 counts still are), and the retention run clears them once the transcript period has passed, except for members
 under a legal hold.
 
+## Remote sessions and the iPhone app
+
+Members follow and steer agent sessions on their own computers from the Seyali Agent iPhone app: see what runs,
+read the conversation, send a follow-up, stop a turn, approve or reject a permission request, answer a question,
+and start a new session in one of a computer's folders. The console is the relay. Each computer connects out to
+it and keeps an event stream open; the phone talks only to the console; nothing on a computer accepts a
+connection. It is the same wire protocol the OpenWork desktop speaks to Den, so the existing desktop app works
+with it as is. The full contract, for the Mac runner and the iPhone app, is in
+[docs/remote-sessions.md](docs/remote-sessions.md).
+
+- **Who sees what.** A member only ever sees and reaches their own computers and sessions. Each computer's owner
+  chooses on the computer what phones may reach (nothing, sessions a phone started, or all sessions); the
+  organization's ceiling under **Security › Mobile app** caps that choice, and can require owners to opt in.
+- **Credentials.** A computer's runner token is bound to its owner, the computer and the sign-in that minted it,
+  and lasts an hour. Signing out on the computer, signing the member out everywhere, suspending them, or
+  **Computers › Disconnect** ends it at once; a disconnected computer stays off until someone signs in on it again.
+- **Privacy.** Prompts, transcripts and answers pass through the console's memory only and are never written to
+  its database. Transcript tails are kept for 15 minutes, and not at all under zero data retention. The audit log
+  records who created, attached, sent, stopped or answered what kind of command on which computer and session,
+  never the text.
+- **Notifications.** With an Apple Team ID, Key ID and `.p8` key under **Security › Mobile app**, the console
+  sends a notification through Apple Push Notification service when a session needs approval, has a question,
+  finishes or fails. APNs is outside the company network, so a notification carries only a fixed sentence and
+  opaque ids; the phone fetches the details from the console. Members can mute each phone, signing out removes
+  its registration, and phones Apple reports as gone are removed. **Send test** checks the setup against your
+  own iPhone.
+- **Computers.** The **Computers** page lists every signed-in computer with its owner, platform, last contact and
+  what phones can reach on it, and every registered phone.
+
 ## Slack
 
 Off by default. When an owner or admin turns it on under **Security › Slack**, members mention the Seyali app in a
@@ -311,3 +342,6 @@ pnpm --filter @openwork/seyali-admin test
 ```
 
 The tests run the whole service in memory against a fake upstream, DLP service, SIEM, and identity provider.
+`test/electron-runner.test.ts` drives the desktop app's own session runner (`apps/desktop/electron`) against the
+console; it needs the desktop's runner packages built, which `npm run test:electron-runner` does first, and is
+skipped by `test` when they are not.

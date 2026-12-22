@@ -94,6 +94,7 @@ const PAGES = [
   { id: "roles", label: "Roles", permission: "members.read", render: roles },
   { id: "policies", label: "Agent & models", permission: "members.read", render: policies },
   { id: "spend", label: "Spend", permission: "spend.manage", render: spend },
+  { id: "computers", label: "Computers", permission: "members.read", render: computersPage },
   { id: "security", label: "Security", permission: "members.read", render: security },
   { id: "data", label: "Data & compliance", permission: "audit.read", render: data },
   { id: "providers", label: "Model providers", permission: "models.manage", render: providers },
@@ -459,6 +460,29 @@ async function security(main) {
         el("button", { onclick: () => act(async () => { const result = await api("POST", "/slack/test"); toast(result.message, !result.ok) }) }, "Test connection"),
       ),
     )
+    const m = s.mobileApp
+    const teamId = el("input", { value: m.teamId ?? "", placeholder: "e.g. A1B2C3D4E5" })
+    const keyId = el("input", { value: m.keyId ?? "", placeholder: "e.g. 9Z8Y7X6W5V" })
+    const p8 = el("textarea", { placeholder: m.privateKey ? "set (paste a new key to replace it)" : "-----BEGIN PRIVATE KEY-----" })
+    const bundleId = el("input", { value: m.bundleId })
+    const environment = el("select", {}, ["production", "sandbox"].map((value) => el("option", { value, selected: value === m.environment }, value)))
+    const ceiling = el("select", {}, [["all", "Any session on their computers"], ["created", "Only sessions their phone started"], ["off", "Nothing"]].map(([value, label]) => el("option", { value, selected: value === s.remoteSessions.ceiling }, label)))
+    const optIn = el("input", { type: "checkbox", checked: s.remoteSessions.optIn })
+    add(main,
+      el("h2", {}, "Mobile app"),
+      el("p", { class: "muted" }, "Members use the Seyali Agent iPhone app to follow and steer agent sessions on their own computers. The phone talks only to this console, and each computer connects to the console on its own; nothing on a computer is reachable from outside. Notifications go through Apple Push Notification service, outside your network. They carry only a fixed message such as \"A session needs your approval\" and opaque ids, never task text; the phone fetches details from this console."),
+      field("What phones can reach", ceiling),
+      field("Computers start switched off", el("label", { class: "row" }, optIn, "Nothing reaches a computer until its owner allows it in Seyali Agent on that computer")),
+      field("Apple Team ID", teamId), field("Key ID", keyId), field("APNs key (.p8)", p8), field("Bundle ID", bundleId), field("Default environment", environment),
+      el("div", { class: "row" },
+        el("button", { class: "primary", onclick: () => act(() => api("PATCH", "/settings", {
+          remoteSessions: { ceiling: ceiling.value, optIn: optIn.checked },
+          mobileApp: { teamId: teamId.value.trim() || null, keyId: keyId.value.trim() || null, bundleId: bundleId.value.trim(), environment: environment.value, ...(p8.value.trim() ? { privateKey: p8.value.trim() } : {}) },
+        }), "Mobile app settings saved") }, "Save mobile app settings"),
+        el("button", { onclick: () => act(async () => { const result = await api("POST", "/mobile-app/test"); toast(result.message, !result.ok) }) }, "Send test to my iPhone"),
+        m.privateKey ? el("button", { class: "danger", onclick: () => confirm("Remove the APNs key? Phones stop getting notifications.") && act(() => api("PATCH", "/settings", { mobileApp: { privateKey: null } }), "APNs key removed") }, "Remove key") : null,
+      ),
+    )
     const [{ keys: scim }, { keys: adminKeys }] = await Promise.all([api("GET", "/scim-tokens"), can("settings.manage") ? api("GET", "/admin-keys") : { keys: [] }])
     add(main, 
       el("h2", {}, "SCIM provisioning"),
@@ -468,6 +492,45 @@ async function security(main) {
       can("settings.manage") ? [el("h2", {}, "Admin API keys"), keyTable(adminKeys), el("button", { onclick: () => issueSecret("/admin-keys", { name: "Automation", days: 90 }) }, "Create admin API key")] : null,
     )
   }
+}
+
+async function computersPage(main) {
+  const { computers, devices } = await api("GET", "/computers")
+  const disconnect = can("members.signout")
+  const status = (c) => c.disconnectedAt ? el("span", { class: "chip bad" }, "disconnected") : c.online ? el("span", { class: "chip ok" }, "online") : el("span", { class: "chip" }, "offline")
+  add(main,
+    el("p", { class: "muted" }, "Computers signed in to Seyali Agent. Each one connects to this console on its own, runs its owner's desktop Automations and, if its owner allows it, lets their phone follow and steer its sessions. Disconnecting a computer ends its connection at once; it connects again only after someone signs in on it."),
+    computers.length
+      ? el("table", {},
+          el("tr", {}, ["Computer", "Member", "Platform", "Status", "Last seen", "Phones can reach", ""].map((h) => el("th", {}, h))),
+          computers.map((c) => el("tr", {},
+            el("td", {}, c.label, el("div", { class: "muted" }, c.computerId)),
+            el("td", {}, c.email),
+            el("td", {}, c.platform, el("div", { class: "muted" }, c.appVersion)),
+            el("td", {}, status(c)),
+            el("td", {}, date(c.lastSeenAt)),
+            el("td", {}, c.remoteSessions ? { all: "any session", created: "sessions it started for the phone", off: "nothing" }[c.access] : el("span", { class: "muted" }, "needs an update")),
+            el("td", {}, disconnect && !c.disconnectedAt
+              ? el("button", { class: "danger", onclick: () => confirm(`Disconnect ${c.label} (${c.email})? It stops taking work until someone signs in on it again.`) && act(() => api("POST", `/computers/${encodeURIComponent(c.computerId)}/disconnect`), "Computer disconnected") }, "Disconnect")
+              : null),
+          )),
+        )
+      : el("p", { class: "muted" }, "No computers yet. They appear here once someone signs in to Seyali Agent."),
+    el("h2", {}, "Phones"),
+    devices.length
+      ? el("table", {},
+          el("tr", {}, ["Member", "Phone", "Environment", "Notifications", "Registered", ""].map((h) => el("th", {}, h))),
+          devices.map((d) => el("tr", {},
+            el("td", {}, d.email),
+            el("td", {}, d.name || "iPhone", el("div", { class: "muted" }, `…${d.tokenSuffix}`)),
+            el("td", {}, d.environment),
+            el("td", {}, d.enabled ? el("span", { class: "chip ok" }, "on") : el("span", { class: "chip" }, "muted")),
+            el("td", {}, date(d.createdAt)),
+            el("td", {}, disconnect ? el("button", { class: "danger", onclick: () => confirm(`Stop notifications to ${d.email}'s phone?`) && act(() => api("DELETE", `/push-devices/${encodeURIComponent(d.id)}`), "Phone removed") }, "Remove") : null),
+          )),
+        )
+      : el("p", { class: "muted" }, "No phones registered."),
+  )
 }
 
 function keyTable(keys) {

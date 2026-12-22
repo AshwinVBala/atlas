@@ -401,6 +401,25 @@ const migrations: readonly string[] = [
   CREATE INDEX artifact_rows_collection ON artifact_rows (artifact_id, collection, created_at);
   CREATE INDEX artifact_rows_expiry ON artifact_rows (delete_after);
   `,
+  `
+  ALTER TABLE automation_runners ADD COLUMN label TEXT;
+  ALTER TABLE automation_runners ADD COLUMN disconnected_at INTEGER;
+
+  CREATE TABLE push_devices (
+    id TEXT PRIMARY KEY,
+    member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    key_id TEXT NOT NULL,
+    platform TEXT NOT NULL CHECK (platform IN ('ios')),
+    environment TEXT NOT NULL CHECK (environment IN ('sandbox', 'production')),
+    token TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX push_devices_member ON push_devices (member_id);
+  CREATE INDEX push_devices_key ON push_devices (key_id);
+  `,
 ]
 
 export function openDb(path: string): Db {

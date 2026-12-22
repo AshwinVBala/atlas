@@ -7,10 +7,14 @@ import { denCompatibleRoutes, desktopWebRoutes } from "./desktop-api.ts"
 import { guardRoutes, type GuardOptions } from "./guard.ts"
 import { mcpRoutes } from "./mcp.ts"
 import { memberRoutes } from "./member-api.ts"
+import { createServices, type Services } from "./remote-sessions-api.ts"
 import { scimRoutes } from "./scim.ts"
 import { SsoError, ssoRoutes } from "./sso.ts"
 
-export function createApp(db: Db, options: GuardOptions = {}) {
+export type AppOptions = GuardOptions & { services?: Services }
+
+export function createApp(db: Db, options: AppOptions = {}) {
+  const services = options.services ?? createServices(db)
   const app = new Hono()
   app.onError((error, c) => {
     if (error instanceof SsoError) return c.text(error.message, 503)
@@ -41,11 +45,11 @@ export function createApp(db: Db, options: GuardOptions = {}) {
   })
   app.route("/", desktopWebRoutes(db))
   app.route("/", artifactWebRoutes(db, options.fetcher))
-  app.route("/api/den", denCompatibleRoutes(db, options.fetcher))
+  app.route("/api/den", denCompatibleRoutes(db, services, options.fetcher))
   app.route("/mcp", mcpRoutes(db, options.fetcher))
   app.route("/v1", guardRoutes(db, options))
   app.route("/seyali/v1", memberRoutes(db))
-  app.route("/api/v1", adminRoutes(db, options.fetcher))
+  app.route("/api/v1", adminRoutes(db, services, options.fetcher))
   app.route("/auth", ssoRoutes(db, options.fetcher))
   app.route("/scim/v2", scimRoutes(db))
   return app

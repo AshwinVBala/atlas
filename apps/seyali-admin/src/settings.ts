@@ -1,3 +1,4 @@
+import { createPrivateKey } from "node:crypto"
 import { z } from "zod"
 import type { Db } from "./db.ts"
 import { one } from "./json.ts"
@@ -11,6 +12,19 @@ const cidr = z
   .string()
   .trim()
   .refine((value) => parseCidr(value) !== undefined, "Not an IPv4 or IPv6 address or CIDR range")
+
+export const DEFAULT_BUNDLE_ID = "org.paraframes.seyali-agent.ios"
+
+function isApnsKey(value: string) {
+  try {
+    const key = createPrivateKey(value)
+    return key.asymmetricKeyType === "ec" && key.asymmetricKeyDetails?.namedCurve === "prime256v1"
+  } catch {
+    return false
+  }
+}
+
+const appleId = z.string().trim().regex(/^[A-Z0-9]{10}$/, "Ten capital letters or digits, as Apple shows it")
 
 export const SettingsSchema = z.object({
   orgName: z.string().trim().min(1).max(120).default("ParaFrames"),
@@ -70,6 +84,21 @@ export const SettingsSchema = z.object({
       connectorDomains: z.array(domain).default([]),
     })
     .default({ connectorDomains: [] }),
+  mobileApp: z
+    .object({
+      teamId: appleId.nullable().default(null),
+      keyId: appleId.nullable().default(null),
+      privateKey: z.string().trim().max(4_096).refine(isApnsKey, "Paste the whole .p8 key from Apple, including its BEGIN and END lines").nullable().default(null),
+      bundleId: z.string().trim().regex(/^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/, "Not a bundle ID").default(DEFAULT_BUNDLE_ID),
+      environment: z.enum(["sandbox", "production"]).default("production"),
+    })
+    .default({ teamId: null, keyId: null, privateKey: null, bundleId: DEFAULT_BUNDLE_ID, environment: "production" }),
+  remoteSessions: z
+    .object({
+      ceiling: z.enum(["off", "created", "all"]).default("all"),
+      optIn: z.boolean().default(false),
+    })
+    .default({ ceiling: "all", optIn: false }),
 })
 
 export type Settings = z.infer<typeof SettingsSchema>
@@ -95,6 +124,7 @@ export function redactSettings(settings: Settings) {
     dlp: { ...settings.dlp, secret: set(settings.dlp.secret) },
     slack: { ...settings.slack, appToken: set(settings.slack.appToken), botToken: set(settings.slack.botToken) },
     siem: { ...settings.siem, secret: set(settings.siem.secret) },
+    mobileApp: { ...settings.mobileApp, privateKey: set(settings.mobileApp.privateKey) },
   }
 }
 

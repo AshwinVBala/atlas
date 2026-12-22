@@ -10,6 +10,7 @@ import {
   automationRunnerHeartbeatRequestSchema,
   copySharedAutomationSchema,
   createAutomationSchema,
+  desktopRunnerInventorySchema,
   createCloudAutomationSchema,
   readableAutomationScheduleKinds,
   runAutomationNowSchema,
@@ -33,6 +34,7 @@ import {
   listRuns,
   mintRunnerToken,
   ownedAutomation,
+  runnerCredential,
   ownedRun,
   getRevision,
   receiptJson,
@@ -47,15 +49,18 @@ import {
   sharedWith,
   sharingOf,
   updateAutomation,
-  verifyRunnerToken,
   type AutomationPatch,
 } from "./automations.ts"
 import type { Db } from "./db.ts"
 import { DEN_API_PATH, publicUrl, type DenEnv } from "./den.ts"
 import { audit } from "./events.ts"
+import { registerRemoteSessionRunnerRoutes } from "./remote-sessions-api.ts"
+import type { RemoteSessionHub } from "./remote-sessions.ts"
 import { readSettings } from "./settings.ts"
+import { eventStream, sseMessage } from "./sse.ts"
 
 const DEFAULT_PAGE = 50
+const REMOTE_SESSION_PUSH_HEADER = "x-openwork-remote-session-push"
 const MAX_PAGE = 100
 
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -87,24 +92,43 @@ function bearer(c: Context<DenEnv>) {
   return header?.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : ""
 }
 
-export function registerAutomationRunnerRoutes(app: Hono<DenEnv>, db: Db) {
+export function registerAutomationRunnerRoutes(app: Hono<DenEnv>, db: Db, hub: RemoteSessionHub) {
   const runner: MiddlewareHandler<DenEnv> = async (c, next) => {
-    const auth = verifyRunnerToken(db, bearer(c))
-    if (!auth) return c.json({ error: "invalid_token", message: "This computer's Automation credential is not valid. Sign in again." }, 401)
-    c.set("runner", auth)
+    const credential = runnerCredential(db, bearer(c))
+    if (credential.kind === "disconnected")
+      return c.json({ error: "computer_disconnected", message: "An admin disconnected this computer. Sign in again to connect it." }, 403)
+    if (credential.kind !== "ok") return c.json({ error: "invalid_token", message: "This computer's Automation credential is not valid. Sign in again." }, 401)
+    c.set("runner", credential.auth)
+    hub.seen(credential.auth)
     await next()
   }
-  const notOffered: MiddlewareHandler<DenEnv> = async (c, next) => {
-    if (!verifyRunnerToken(db, bearer(c))) return next()
-    return c.json({ error: "not_found", message: "Remote sessions are not available in Seyali" }, 404)
-  }
 
-  app.get("/v1/automation-runner/work", runner, (c) => c.json(desktopWork(db, c.get("runner"))))
-  app.put("/v1/automation-runner/inventory", runner, (c) => c.body(null, 204))
-  app.get("/v1/automation-runners/events", runner, (c) => c.json({ error: "not_found", message: "Push notifications are not available; poll for work" }, 404))
-  app.all("/v1/session-runners/sessions", notOffered)
-  app.all("/v1/remote-session-commands/*", notOffered)
-  app.all("/v1/remote-session-requests/*", notOffered)
+  app.get("/v1/automation-runner/work", runner, (c) => {
+    const auth = c.get("runner")
+    const remote = hub.work(auth)
+    return c.json({ items: [...remote.commands, ...desktopWork(db, auth).items, ...remote.requests], sessionAccess: hub.policy() })
+  })
+  app.put("/v1/automation-runner/inventory", runner, async (c) => {
+    const updatedAt = hub.putInventory(c.get("runner"), parse(desktopRunnerInventorySchema, await body(c)))
+    return c.json({ ok: true, updatedAt })
+  })
+  app.get("/v1/automation-runners/events", runner, (c) => {
+    if (c.req.header(REMOTE_SESSION_PUSH_HEADER) === undefined)
+      return c.json({ error: "not_found", message: "Only remote-session announcements are streamed; poll for Automation work" }, 404)
+    const token = bearer(c)
+    const auth = c.get("runner")
+    const valid = () => runnerCredential(db, token).kind === "ok"
+    return eventStream(c.req.raw.signal, {
+      valid,
+      start: ({ write, close }) =>
+        hub.openRunnerStream(auth, {
+          wake: (cursor) => write(sseMessage("remote_session_work_available", { type: "remote_session_work_available", cursor })),
+          valid,
+          close,
+        }),
+    })
+  })
+  registerRemoteSessionRunnerRoutes(app, hub, runner)
 
   app.post("/v1/automation-runs/:id/claim", runner, (c) => c.json({ assignment: claimDesktopRun(db, c.get("runner"), c.req.param("id")) }))
   app.post("/v1/automation-runs/:id/heartbeat", runner, async (c) => {
@@ -124,7 +148,7 @@ export function registerAutomationRunnerRoutes(app: Hono<DenEnv>, db: Db) {
   })
 }
 
-export function registerAutomationRoutes(app: Hono<DenEnv>, db: Db) {
+export function registerAutomationRoutes(app: Hono<DenEnv>, db: Db, hub: RemoteSessionHub) {
   const log = (c: Context<DenEnv>, action: string, target: string, detail: Record<string, unknown>) =>
     audit(db, { actor: c.get("auth").member.email, action, target, detail })
 
@@ -246,9 +270,13 @@ export function registerAutomationRoutes(app: Hono<DenEnv>, db: Db) {
 
   app.get("/v1/automation-runners/presence", (c) => c.json(runnerPresence(db, c.get("auth").member)))
   app.get("/v1/automation-runners", (c) => c.json(executionTargets(db, c.get("auth").member)))
-  app.post("/v1/automation-runners/token", async (c) => {
-    const registration = parse(automationDesktopRunnerRegistrationSchema, await body(c))
-    const audience = `${publicUrl(readSettings(db)) ?? new URL(c.req.url).origin}${DEN_API_PATH}`
-    return c.json(mintRunnerToken(db, c.get("auth"), registration, audience))
-  })
+  for (const path of ["/v1/automation-runners/token", "/v1/session-runners/token"]) {
+    app.post(path, async (c) => {
+      const registration = parse(automationDesktopRunnerRegistrationSchema, await body(c))
+      const audience = `${publicUrl(readSettings(db)) ?? new URL(c.req.url).origin}${DEN_API_PATH}`
+      const minted = mintRunnerToken(db, c.get("auth"), registration, audience)
+      hub.seen({ member: c.get("auth").member, runnerId: registration.runnerId, capabilities: registration.capabilities })
+      return c.json(minted)
+    })
+  }
 }

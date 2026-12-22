@@ -140,6 +140,7 @@ export function signOutEverywhere(db: Db, memberId: string) {
       at,
       memberId,
     )
+    db.prepare("DELETE FROM push_devices WHERE member_id = ?").run(memberId)
   })
   return at
 }
@@ -303,6 +304,7 @@ export function listKeys(db: Db, memberId?: string) {
 
 export function revokeKey(db: Db, id: string) {
   db.prepare("UPDATE keys SET revoked_at = coalesce(revoked_at, ?) WHERE id = ?").run(now(), id)
+  db.prepare("DELETE FROM push_devices WHERE key_id = ?").run(id)
 }
 
 export type Authenticated = { member: Member; key: KeyRecord }

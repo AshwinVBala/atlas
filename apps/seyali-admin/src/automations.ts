@@ -8,6 +8,13 @@ import {
   AUTOMATION_MODEL_ATTENTION_CAPABILITY,
   AUTOMATION_RETRY_DELAY_MS,
   AUTOMATION_RUNNER_WORK_RUN_LIMIT,
+  REMOTE_SESSION_ACCESS_RUNNER_CAPABILITY,
+  REMOTE_SESSION_ANSWER_RUNNER_CAPABILITY,
+  REMOTE_SESSION_CHOICE_RUNNER_CAPABILITY,
+  REMOTE_SESSION_CONTROL_RUNNER_CAPABILITY,
+  REMOTE_SESSION_DESKTOP_RUNNER_CAPABILITY,
+  REMOTE_SESSION_ONLY_RUNNER_CAPABILITY,
+  REMOTE_SESSION_RECOVERY_RUNNER_CAPABILITY,
   automationErrorSchema,
   automationNeedsAttentionReasonSchema,
   automationScheduleSchema,
@@ -36,7 +43,16 @@ export const LEASE_MS = 60_000
 export const UNCLAIMED_WINDOW_MS = 15 * 60_000
 export const RUNNER_TOKEN_LIFETIME_MS = 60 * 60_000
 export const CLOUD_WORKER_PRESENCE_MS = 2 * 60_000
-export const RUNNER_CAPABILITIES: readonly string[] = [AUTOMATION_MODEL_ATTENTION_CAPABILITY]
+export const RUNNER_CAPABILITIES: readonly string[] = [
+  AUTOMATION_MODEL_ATTENTION_CAPABILITY,
+  REMOTE_SESSION_DESKTOP_RUNNER_CAPABILITY,
+  REMOTE_SESSION_CONTROL_RUNNER_CAPABILITY,
+  REMOTE_SESSION_ONLY_RUNNER_CAPABILITY,
+  REMOTE_SESSION_RECOVERY_RUNNER_CAPABILITY,
+  REMOTE_SESSION_ANSWER_RUNNER_CAPABILITY,
+  REMOTE_SESSION_ACCESS_RUNNER_CAPABILITY,
+  REMOTE_SESSION_CHOICE_RUNNER_CAPABILITY,
+]
 export const EVENTS_PATH = "/v1/automation-runners/events"
 const RUNNER_SECRET_KEY = "automation_runner_secret"
 const CLOUD_WORKER_KEY = "automation_cloud_worker"
@@ -143,7 +159,11 @@ const RunnerRow = z.object({
   capabilities: z.string(),
   created_at: z.number(),
   last_seen_at: z.number(),
+  label: z.string().nullable(),
+  disconnected_at: z.number().nullable(),
 })
+export type RunnerRecord = z.infer<typeof RunnerRow>
+const Capabilities = z.array(z.string())
 
 const KeyStateRow = z.object({ revoked_at: z.number().nullable(), expires_at: z.number().nullable() })
 const Payload = z.record(z.string(), z.unknown())
@@ -697,12 +717,38 @@ function sign(db: Db, payload: string) {
   return createHmac("sha256", runnerSecret(db)).update(payload).digest("base64url")
 }
 
+export function getRunner(db: Db, id: string) {
+  return one(RunnerRow, db.prepare("SELECT * FROM automation_runners WHERE id = ?").get(id))
+}
+
+export function memberRunners(db: Db, memberId: string) {
+  return many(RunnerRow, db.prepare("SELECT * FROM automation_runners WHERE member_id = ? ORDER BY last_seen_at DESC").all(memberId))
+}
+
+export function allRunners(db: Db) {
+  return many(RunnerRow, db.prepare("SELECT * FROM automation_runners ORDER BY last_seen_at DESC").all())
+}
+
+export function runnerCapabilities(runner: RunnerRecord): readonly string[] {
+  const parsed = Capabilities.safeParse(parseJson(runner.capabilities))
+  return parsed.success ? parsed.data : []
+}
+
+export function disconnectRunner(db: Db, id: string, at = now()) {
+  db.prepare("UPDATE automation_runners SET disconnected_at = ? WHERE id = ?").run(at, id)
+}
+
 export function mintRunnerToken(db: Db, auth: Authenticated, registration: AutomationDesktopRunnerRegistration, audience: string, at = now()) {
   const capabilities = registration.capabilities.filter((capability) => RUNNER_CAPABILITIES.includes(capability))
+  const existing = getRunner(db, registration.runnerId)
+  if (existing && existing.member_id !== auth.member.id)
+    throw new AutomationRequestError(409, "automation_runner_identity_conflict", "This computer is registered to someone else in your organization")
+  if (existing && existing.disconnected_at !== null && auth.key.created_at <= existing.disconnected_at)
+    throw new AutomationRequestError(403, "computer_disconnected", "An admin disconnected this computer. Sign in again to connect it.")
   db.prepare(
     `INSERT INTO automation_runners (id, member_id, platform, app_version, capabilities, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET member_id = excluded.member_id, platform = excluded.platform, app_version = excluded.app_version,
-       capabilities = excluded.capabilities, last_seen_at = excluded.last_seen_at`,
+     ON CONFLICT(id) DO UPDATE SET platform = excluded.platform, app_version = excluded.app_version,
+       capabilities = excluded.capabilities, last_seen_at = excluded.last_seen_at, disconnected_at = NULL`,
   ).run(registration.runnerId, auth.member.id, registration.platform, registration.appVersion, JSON.stringify(capabilities), at, at)
   const expiresAt = at + RUNNER_TOKEN_LIFETIME_MS
   const payload = Buffer.from(
@@ -711,34 +757,42 @@ export function mintRunnerToken(db: Db, auth: Authenticated, registration: Autom
   return { token: `${payload}.${sign(db, payload)}`, expiresAt, eventsPath: EVENTS_PATH }
 }
 
-export function verifyRunnerToken(db: Db, token: string, at = now()): RunnerAuth | undefined {
+export type RunnerCredential = { kind: "ok"; auth: RunnerAuth } | { kind: "disconnected" } | { kind: "invalid" }
+
+export function runnerCredential(db: Db, token: string, at = now()): RunnerCredential {
   const [payload, signature, extra] = token.split(".")
-  if (!payload || !signature || extra !== undefined || !safeEqual(signature, sign(db, payload))) return undefined
+  if (!payload || !signature || extra !== undefined || !safeEqual(signature, sign(db, payload))) return { kind: "invalid" }
   let decoded: unknown
   try {
     decoded = parseJson(Buffer.from(payload, "base64url").toString("utf8"))
   } catch {
-    return undefined
+    return { kind: "invalid" }
   }
   const claims = TokenPayload.safeParse(decoded)
-  if (!claims.success || claims.data.o !== ORG_ID || claims.data.exp <= at) return undefined
-  const runner = one(RunnerRow, db.prepare("SELECT * FROM automation_runners WHERE id = ?").get(claims.data.r))
+  if (!claims.success || claims.data.o !== ORG_ID || claims.data.exp <= at) return { kind: "invalid" }
+  const runner = getRunner(db, claims.data.r)
   const member = getMember(db, claims.data.m)
   const key = one(KeyStateRow, db.prepare("SELECT revoked_at, expires_at FROM keys WHERE id = ? AND member_id = ?").get(claims.data.k, claims.data.m))
-  if (!runner || runner.member_id !== claims.data.m || !member || member.status !== "active" || member.signed_out_at > claims.data.iat) return undefined
-  if (!key || key.revoked_at !== null || (key.expires_at !== null && key.expires_at <= at)) return undefined
+  if (!runner || runner.member_id !== claims.data.m || !member || member.status !== "active" || member.signed_out_at > claims.data.iat) return { kind: "invalid" }
+  if (!key || key.revoked_at !== null || (key.expires_at !== null && key.expires_at <= at)) return { kind: "invalid" }
+  if (runner.disconnected_at !== null && runner.disconnected_at >= claims.data.iat) return { kind: "disconnected" }
   if (at - runner.last_seen_at > 30_000) db.prepare("UPDATE automation_runners SET last_seen_at = ? WHERE id = ?").run(at, runner.id)
-  return { member, runnerId: runner.id }
+  return { kind: "ok", auth: { member, runnerId: runner.id, capabilities: claims.data.c } }
+}
+
+export function verifyRunnerToken(db: Db, token: string, at = now()): RunnerAuth | undefined {
+  const credential = runnerCredential(db, token, at)
+  return credential.kind === "ok" ? credential.auth : undefined
 }
 
 export function runnerPresence(db: Db, member: Member, at = now()) {
-  const row = one(z.object({ at: z.number().nullable() }), db.prepare("SELECT max(last_seen_at) AS at FROM automation_runners WHERE member_id = ?").get(member.id))
+  const row = one(z.object({ at: z.number().nullable() }), db.prepare("SELECT max(last_seen_at) AS at FROM automation_runners WHERE member_id = ? AND disconnected_at IS NULL AND capabilities NOT LIKE ?").get(member.id, `%${REMOTE_SESSION_ONLY_RUNNER_CAPABILITY}%`))
   const lastSeenAt = row?.at ?? null
   return { connected: lastSeenAt !== null && lastSeenAt > at - AUTOMATION_DESKTOP_RUNNER_PRESENCE_WINDOW_MS, lastSeenAt }
 }
 
 export function executionTargets(db: Db, member: Member, at = now()) {
-  const runners = many(RunnerRow, db.prepare("SELECT * FROM automation_runners WHERE member_id = ? ORDER BY last_seen_at DESC").all(member.id))
+  const runners = memberRunners(db, member.id).filter((runner) => runner.disconnected_at === null && !runnerCapabilities(runner).includes(REMOTE_SESSION_ONLY_RUNNER_CAPABILITY))
   const cloud = cloudWorkerAvailable(db, at)
   return {
     items: [
@@ -756,6 +810,7 @@ export function executionTargets(db: Db, member: Member, at = now()) {
 }
 
 export function desktopWork(db: Db, runner: RunnerAuth, at = now()) {
+  if (runner.capabilities.includes(REMOTE_SESSION_ONLY_RUNNER_CAPABILITY)) return { items: [] }
   const rows = many(
     RunRow,
     db

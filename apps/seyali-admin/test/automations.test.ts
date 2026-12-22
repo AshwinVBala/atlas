@@ -117,7 +117,7 @@ test("a desktop claims a manual run, reports progress and finishes it, and the o
   assert.equal(claims.v, 2)
   assert.equal(claims.a, `${PUBLIC_URL}/api/den`, "the credential is bound to the address the desktop uses")
   assert.deepEqual([claims.o, claims.m, claims.r], ["org_seyali", dev.record.id, "runner-dev-laptop-1"])
-  assert.deepEqual(claims.c, ["model_attention_v1"], "remote sessions are not offered")
+  assert.deepEqual(claims.c, ["model_attention_v1", "remote_session_v1", "remote_session_control_v1"], "remote sessions are offered")
 
   assert.deepEqual(automationDesktopRunnerPresenceSchema.parse((await t.den("/v1/automation-runners/presence", dev.key)).body).connected, true)
   const targets = automationExecutionTargetListSchema.parse((await t.den("/v1/automation-runners", dev.key)).body)
@@ -133,8 +133,10 @@ test("a desktop claims a manual run, reports progress and finishes it, and the o
   assert.equal((await t.den("/v1/automations", token)).status, 401, "the runner credential is not a personal key")
   const work = automationRunnerWorkResponseSchema.parse((await t.den("/v1/automation-runner/work", token)).body)
   assert.deepEqual(work.items, [{ runId: run.id, executionTarget: "desktop" }])
-  assert.equal((await t.den("/v1/automation-runners/events", token)).status, 404, "no push stream: the desktop polls")
-  assert.equal((await t.den("/v1/automation-runner/inventory", token, { method: "PUT", body: { computer: {}, workspaces: [] } })).status, 204)
+  assert.equal((await t.den("/v1/automation-runners/events", token)).status, 404, "only remote-session announcements stream; Automation work is polled")
+  assert.equal((await t.den("/v1/automation-runner/inventory", token, { method: "PUT", body: { computer: {}, workspaces: [] } })).status, 400, "a malformed inventory is refused")
+  const inventory = { computer: { label: "Dev's MacBook", platform: "darwin", appVersion: "0.1.0" }, workspaces: [] }
+  assert.equal((await t.den("/v1/automation-runner/inventory", token, { method: "PUT", body: inventory })).body.ok, true)
 
   const claimed = await t.den(`/v1/automation-runs/${run.id}/claim`, token, { body: {} })
   assert.equal(claimed.status, 200)
