@@ -97,6 +97,7 @@ import { createComputerRequestAnswers } from "./session-runner-computer-requests
 import { applyDesktopEngineForcePolicy } from "./engine-force-policy.mjs";
 import {
   desktopActivationRequired,
+  desktopDocsUrl,
   enterpriseActivationComplete,
   enterprisePreactivationCommandAllowed,
   normalizeBrandDeepLink,
@@ -280,7 +281,7 @@ async function installCommandLineTool() {
 
 const applicationMenu = createApplicationMenu({
   appName: APP_NAME,
-  docsUrl: DOCS_PAGE_URL,
+  docsUrl: desktopDocsUrl(DESKTOP_DISTRIBUTION, DOCS_PAGE_URL),
   commandLineItems: () => DESKTOP_DISTRIBUTION.cliCommand && app.isPackaged
     ? [{
         label: `Install "${DESKTOP_DISTRIBUTION.cliCommand}" Command in PATH`,

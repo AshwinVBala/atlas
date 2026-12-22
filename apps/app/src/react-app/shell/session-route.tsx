@@ -89,7 +89,7 @@ import type {
   WorkspaceDisplay,
   WorkspaceSessionGroup,
 } from "@/app/types";
-import { buildFeedbackUrl } from "@/app/lib/feedback";
+import { supportLinkUrl } from "@/app/lib/feedback";
 import {
   isDesktopRuntime,
   isElectronRuntime,
@@ -4403,6 +4403,7 @@ export function SessionRoute() {
     (denAuth.isSignedIn || (denAuth.status === "signed_out" && !readDenBootstrapConfig().requireSignin)),
   );
   const composerImpressionRef = useOnboardingStep("composer", !effectiveLoading && !selectedSessionId && !activityRouteActive && !workspaceTakeover);
+  const statusBarFeedbackUrl = supportLinkUrl({ kind: "feedback", entrypoint: "status-bar" });
 
   return (
     <WorkspaceProvider
@@ -4495,13 +4496,7 @@ export function SessionRoute() {
       hasUsableModel={hasUsableModel}
       providers={providers}
       mcpConnectedCount={mcpConnectedCount}
-      onSendFeedback={() => {
-        platform.openLink(
-          buildFeedbackUrl({
-            entrypoint: "status-bar",
-          }),
-        );
-      }}
+      onSendFeedback={statusBarFeedbackUrl ? () => platform.openLink(statusBarFeedbackUrl) : undefined}
       onOpenSettings={() => handleOpenSettings("/settings/general")}
       onOpenExtensions={() => handleOpenExtensions()}
       onLibraryStart={onboardingImprovement && denAuth.isSignedIn ? (kind) => {

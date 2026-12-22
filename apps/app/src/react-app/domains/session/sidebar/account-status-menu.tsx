@@ -55,6 +55,7 @@ import {
   type OpenWorkConnectStatus,
 } from "../../connections/openwork-connect-status";
 import type { SessionCloudMcpMaintenanceState } from "../../connections/use-session-mcp-maintenance";
+import { supportLinkUrl } from "@/app/lib/feedback";
 import {
   getOpenWorkModelsActionUrl,
   hasOpenWorkModelsProvider,
@@ -64,7 +65,6 @@ import {
   useOpenWorkModelsPromoEligibility,
 } from "../../cloud/openwork-models-promo";
 
-const DOCS_URL = "https://openworklabs.com/docs";
 const BOOT_STARTED_AT = Date.now();
 const INITIALIZING_MS = 15_000;
 
@@ -238,23 +238,27 @@ export function AccountStatusMenu(props: AccountStatusMenuProps) {
   }, [initializing]);
 
   const openSettings = props.onOpenAccountSettings;
-  const openDocs = useCallback(() => platform.openLink(DOCS_URL), [platform]);
+  const docsUrl = supportLinkUrl({ kind: "docs" });
+  const openDocs = useCallback(() => {
+    if (docsUrl) platform.openLink(docsUrl);
+  }, [docsUrl, platform]);
   const controlSettingsBlocked = useDesktopRestriction("allowControlSettings");
 
   const docsControlAction = useMemo<OpenworkControlAction>(() => ({
     id: "status.docs.open",
-    label: "Open OpenWork docs",
+    label: "Open docs",
     description: "Open the documentation from the account menu.",
     sideEffect: "external",
+    disabled: !docsUrl,
     targetRef: triggerRef,
     execute: openDocs,
-  }), [openDocs]);
+  }), [docsUrl, openDocs]);
   useControlAction(docsControlAction);
 
   const feedbackControlAction = useMemo<OpenworkControlAction>(() => ({
     id: "status.feedback.open",
     label: "Send feedback",
-    description: "Open the OpenWork feedback surface from the account menu.",
+    description: "Open the feedback surface from the account menu.",
     sideEffect: "external",
     disabled: !props.onSendFeedback,
     targetRef: triggerRef,
@@ -508,7 +512,7 @@ export function AccountStatusMenu(props: AccountStatusMenuProps) {
             {t("status.organization_setting")}
           </DropdownMenuItem>
         ) : null}
-        {shellConfig.docsButton ? (
+        {shellConfig.docsButton && docsUrl ? (
           <DropdownMenuItem onClick={openDocs}>
             <BookOpen className="size-3.5" />
             {t("status.docs")}

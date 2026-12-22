@@ -223,12 +223,14 @@ export function createApplicationMenu({
                 },
                 { type: "separator" },
               ]),
-          {
-            label: "Docs",
-            click: () => {
-              runDetachedTask("open documentation from menu", () => shell.openExternal(docsUrl));
-            },
-          },
+          ...(docsUrl
+            ? [{
+                label: "Docs",
+                click: () => {
+                  runDetachedTask("open documentation from menu", () => shell.openExternal(docsUrl));
+                },
+              }]
+            : []),
           ...helpDebugItems(),
         ],
       },

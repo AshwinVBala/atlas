@@ -123,6 +123,7 @@ make desktop      # → apps/desktop/dist-electron/seyali-agent-<os>-<arch>-<ver
    - URL scheme `seyali-agent://` (`openwork://` is also registered, because Den's sign-in hands off on it)
    - Linux executable `seyali-agent`
    - no public update feed
+   - no OpenWork feedback, docs or issue-tracker links. To show your own, set `feedbackUrl` and `docsUrl` (http or https) under `extraMetadata.openworkBrand` in that file; while unset, the Send feedback, Docs and Report issue entries are hidden.
 
 **Signing.** Unsigned installers trigger Gatekeeper and SmartScreen warnings. Set electron-builder's standard variables before `make desktop`:
 - macOS: `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`

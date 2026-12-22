@@ -1,11 +1,15 @@
+import type { DesktopDistributionInfo } from "@openwork/types/desktop-ipc";
+import { readDesktopDistributionInfo } from "./desktop";
 import { isDesktopRuntime } from "./runtime-env";
 
 const ENV_FEEDBACK_URL = String(import.meta.env.VITE_OPENWORK_FEEDBACK_URL ?? "").trim();
 const ENV_APP_VERSION = String(import.meta.env.VITE_OPENWORK_APP_VERSION ?? "").trim();
 const ENV_BUILD_SHA = String(import.meta.env.VITE_OPENWORK_BUILD_SHA ?? "").trim();
 
-export const DEFAULT_FEEDBACK_URL =
+const DEFAULT_FEEDBACK_URL =
   ENV_FEEDBACK_URL || "https://openworklabs.com/feedback";
+const DEFAULT_DOCS_URL = "https://openworklabs.com/docs";
+const DEFAULT_ISSUE_URL = "https://github.com/different-ai/openwork/issues/new?template=bug.yml";
 
 type FeedbackUrlOptions = {
   entrypoint: string;
@@ -84,7 +88,7 @@ function parseClientOsContext(): ClientOsContext {
   return platform ? { platform } : {};
 }
 
-export function buildFeedbackUrl(options: FeedbackUrlOptions): string {
+function buildFeedbackUrl(options: FeedbackUrlOptions): string {
   const url = new URL(DEFAULT_FEEDBACK_URL);
   const osContext = parseClientOsContext();
   const deployment = options.deployment ?? (isDesktopRuntime() ? "desktop" : "web");
@@ -114,4 +118,25 @@ export function buildFeedbackUrl(options: FeedbackUrlOptions): string {
   }
 
   return url.toString();
+}
+
+export type SupportLink =
+  | ({ kind: "feedback" } & FeedbackUrlOptions)
+  | { kind: "docs"; path?: string }
+  | { kind: "issue" };
+
+export type SupportLinkDistribution = Pick<DesktopDistributionInfo, "branded" | "feedbackUrl" | "docsUrl">;
+
+export function supportLinkUrl(
+  link: SupportLink,
+  distribution: SupportLinkDistribution = readDesktopDistributionInfo(),
+): string | null {
+  if (distribution.branded) {
+    if (link.kind === "feedback") return distribution.feedbackUrl ?? null;
+    if (link.kind === "docs" && !link.path) return distribution.docsUrl ?? null;
+    return null;
+  }
+  if (link.kind === "feedback") return buildFeedbackUrl(link);
+  if (link.kind === "docs") return `${DEFAULT_DOCS_URL}${link.path ?? ""}`;
+  return DEFAULT_ISSUE_URL;
 }

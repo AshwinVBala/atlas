@@ -306,7 +306,7 @@ export type SessionPageProps = {
   hasUsableModel?: boolean;
   providers?: ProviderListItem[];
   mcpConnectedCount: number;
-  onSendFeedback: () => void;
+  onSendFeedback?: () => void;
   onOpenSettings: () => void;
   onOpenExtensions: () => void;
   onLibraryStart?: (kind: "connection" | "skill") => void;

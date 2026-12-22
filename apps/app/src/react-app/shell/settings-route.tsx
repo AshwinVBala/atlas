@@ -211,7 +211,7 @@ import { CommandPalette, type PaletteItem } from "./command-palette";
 import { applyDefaultModelPreference } from "./command-palette-models";
 import { buildCommandPaletteSessions } from "./command-palette-sessions";
 import { useCommandPaletteShortcut, useNewSessionShortcut } from "./use-shell-shortcuts";
-import { buildFeedbackUrl } from "@/app/lib/feedback";
+import { supportLinkUrl } from "@/app/lib/feedback";
 import { getDenInferenceUrl, markFeatureUsed, isDenOrgAdminRole, readDenSettings, type DenSettings } from "@/app/lib/den";
 import { denDashboardUrl } from "@/app/lib/den-dashboard-links";
 import { useOpenOrganizationPage } from "@/react-app/infra/organization-navigation";
@@ -2368,15 +2368,18 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
 
   const settingsView = (() => {
     switch (route.tab) {
-      case "general":
+      case "general": {
+        const feedbackUrl = supportLinkUrl({ kind: "feedback", entrypoint: "settings" });
+        const reportIssueUrl = supportLinkUrl({ kind: "issue" });
         return (
           <GeneralSettingsView
             onNavigateTab={(tab) => navigateSettingsPath(tab)}
             developerMode={developerMode}
-            onSendFeedback={() => platform.openLink(buildFeedbackUrl({ entrypoint: "settings" }))}
-            onReportIssue={() => platform.openLink("https://github.com/different-ai/openwork/issues/new?template=bug.yml")}
+            onSendFeedback={feedbackUrl ? () => platform.openLink(feedbackUrl) : undefined}
+            onReportIssue={reportIssueUrl ? () => platform.openLink(reportIssueUrl) : undefined}
           />
         );
+      }
       case "permissions":
         return (
           <SettingsStack>
