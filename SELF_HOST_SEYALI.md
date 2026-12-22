@@ -304,7 +304,7 @@ An Internal consent screen admits only accounts in your Workspace, which include
 sudo useradd --system --home /srv/seyali --shell /usr/sbin/nologin seyali
 sudo chown seyali: /srv/seyali
 sudo git clone <this repository> /opt/seyali
-cd /opt/seyali && sudo pnpm install --frozen-lockfile --filter @openwork/seyali-admin
+cd /opt/seyali && sudo pnpm install --frozen-lockfile --filter "@openwork/seyali-admin..."
 ```
 
 2. Create the first owner. It prints an admin key that expires in 7 days.
