@@ -143,8 +143,9 @@ pages and nothing else.
   input and output behind a code button. Reasoning is collapsed under "Thought". Under each reply: copy, the time
   and the model. The approval card sits above the composer while the agent waits (Allow once is Command-Return,
   Deny is Escape).
-- **Composer.** A rounded card: the text, `+` to add a folder or switch workspace, the model pill and one round send or stop button.
-  Return sends, Shift-Return or Option-Return starts a new line, Command-period stops.
+- **Composer.** A rounded card: attached images, the text, `+` to attach images, add a folder or switch workspace, the
+  model pill and one round send or stop button. Return sends, Shift-Return or Option-Return starts a new line,
+  Command-period stops.
 - **Model picker.** A popover with a search field and the models grouped by maker: the organization's own models
   under its name first, then each vendor named before the `/` of a model id (`openai/gpt-6-luna` is under OpenAI).
 - **Settings.** Command-comma opens Settings inside the window, with "Back to app", Preferences (console address,
@@ -162,8 +163,8 @@ The app uses the system font at the React sizes (13pt body, 12pt captions, 20pt 
 
 ### Differences from the Windows app
 
-- No Library page, search, notifications, Feed tab, microphone, attachments or effort (reasoning variants). The
-  app leaves these out rather than showing controls that do nothing.
+- No Library page, search, notifications, Feed tab, microphone or effort (reasoning variants). The app leaves these
+  out rather than showing controls that do nothing. Images are the only attachments; files and folders are not.
 - Workspaces are local folders only. They cannot be renamed, reordered by dragging or given a picture, and sessions
   are not grouped, pinned or archived.
 - Settings has Preferences, Account and Usage only.
@@ -246,7 +247,7 @@ All calls go to the engine's v2 API with `Authorization: Basic opencode:<passwor
 | New session | `POST /api/session` with `{title, model: {providerID, id}, location: {directory}}` |
 | Rename, delete | `PATCH /api/session/:id` with `{title}`, `DELETE /api/session/:id` |
 | Messages | `GET /api/session/:id/message?order=desc&limit=200` (shown oldest first) |
-| Send | `POST /api/session/:id/prompt` with `{text}` |
+| Send | `POST /api/session/:id/prompt` with `{text, files?}`; each file is `{uri: "data:<mime>;base64,...", name}` |
 | Change model | `POST /api/session/:id/model` with `{model}` |
 | Stop | `POST /api/session/:id/interrupt` |
 | Permission requests | `GET /api/session/:id/permission`, then `POST /api/session/:id/permission/:requestID/reply` with `{decision: "once" \| "always" \| "reject"}` |
@@ -263,6 +264,37 @@ stream drops, the app reconnects and reloads the open session.
 
 The approval card offers Allow once and Deny, and Always allow only when the request carries patterns the engine
 can remember. Rules the console sets to "ask" never offer Always.
+
+### Images
+
+People attach images with **Attach Images...** in the composer's `+` menu (PNG, JPEG, GIF, WebP and HEIC), by dropping
+image files or pictures on the composer, or with Command-V when an image or an image file is on the clipboard (copied
+text still pastes as text). Thumbnails sit above the text, each with an × to remove it.
+
+Before sending, the app (`ImagePreparation`, with ImageIO) keeps an image as it is when it is PNG, JPEG, GIF or WebP,
+upright, at most 2000 pixels on its longest side and at most 3.75 MB (5 MiB once base64 encoded). Anything else is
+drawn upright at most 2000 pixels on a side and written as PNG when it has transparency, else JPEG, stepping down in
+quality and size until it fits; HEIC always becomes JPEG. These are the engine's own image limits, so it never has
+to shrink an image again or refuse one. A message holds at most 10 images and 15 MB of them. The rules are
+`ImageAttachments` in SeyaliCore, covered by `ImageAttachmentsTests`.
+
+Images go to the engine inline as `data:` URLs in the prompt's `files`. The engine stores them on the user message
+(`GET /api/session/:id/message` returns `files: [{data, mime, name}]`) and sends them to the model as `image_url`
+parts through Seyali Guard. The person's bubble shows them as thumbnails; a click opens a larger view with **Open in
+Preview**.
+
+Whether a model reads images comes from the console: each model's **Accepts images** setting in Model providers,
+sent in `GET /api/den/v1/llm-providers` as the model's `modalities.input` (and in Guard's `/v1/models` as
+`input_modalities`, which the engine reads too). A model the console does not mark is treated as text only. When the
+selected model cannot read images the composer says so, names models that can ("qwen3-coder can't see images. Pick a
+model that can, such as gpt-5."), and Send stays off until the person removes the images or picks another model. The
+images are never dropped without telling them. The engine applies the same setting: for a model that cannot read
+images it replaces each image with a note asking the model to tell the person, so a text-only model never receives
+one (this needs an engine built with the `input_modalities` support in `paraframes.ts`).
+
+On the iPhone, a message with images shows a chip with each image's name: transcript pages relayed through the
+console carry `{type: "image", mime, name, bytes}` parts and never the pictures. Messages sent from the phone are text
+only.
 
 ### Workspaces
 
@@ -352,7 +384,7 @@ Compared with the Electron app, these are not implemented:
 - Connector setup and per-person connector keys.
 - Skills authoring and slash commands.
 - Sharing artifacts with people or groups, copying their organization link, and deleting them.
-- Attachments, file mentions, dictation and images in the composer.
+- File and folder attachments, file mentions and dictation in the composer (images are supported).
 - Questions the agent asks with forms, shell mode, compaction controls, session forking and reverting changes.
 - Reasoning effort (model variants) in the model picker.
 - Settings beyond Preferences, Account and Usage.

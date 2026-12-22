@@ -158,7 +158,10 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
   app.get("/providers", can("models.manage"), (c) => c.json({ providers: listProviders(db).map(redactProvider) }))
   app.get("/providers/catalog", can("models.manage"), async (c) => {
     const { entries, failures } = await catalog(db, fetcher)
-    return c.json({ models: entries.map((entry) => ({ id: entry.id, provider: entry.provider.name })), failures })
+    return c.json({
+      models: entries.map((entry) => ({ id: entry.id, provider: entry.provider.name, providerId: entry.provider.id, upstream: entry.upstream, images: entry.images, imagesSetByAdmin: entry.imagesSetByAdmin })),
+      failures,
+    })
   })
   app.post("/providers", can("owners.manage"), async (c) => {
     const provider = createProvider(db, await c.req.json())
@@ -167,7 +170,7 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
   })
   app.patch("/providers/:id", can("owners.manage"), async (c) => {
     const provider = updateProvider(db, c.req.param("id"), await c.req.json())
-    log(c, "provider.updated", provider.name, { id: provider.id, enabled: provider.enabled })
+    log(c, "provider.updated", provider.name, { id: provider.id, enabled: provider.enabled, imageInput: provider.imageInput })
     return c.json({ provider: redactProvider(provider) })
   })
   app.delete("/providers/:id", can("owners.manage"), (c) => {

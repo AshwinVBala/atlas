@@ -203,11 +203,20 @@ public struct ControllerConversation: Hashable, Sendable {
         return messages.enumerated().map { index, message in
             if message.role == "user" {
                 return TranscriptMessage(id: message.id, role: .user, parts: [TranscriptPart(id: "text", kind: .text(message.text))],
-                                         error: message.error?.message, streaming: false, created: message.createdAt)
+                                         error: message.error?.message, streaming: false, created: message.createdAt,
+                                         attachments: attachments(message))
             }
             let live = running && index == lastAssistant && message.completedAt == nil
             return TranscriptMessage(id: message.id, role: .assistant, parts: parts(message), error: message.error?.message,
                                      streaming: live, created: message.createdAt, completed: message.completedAt)
+        }
+    }
+
+    /// The images on the person's message, as chips: the phone never receives their bytes.
+    static func attachments(_ message: ControllerMessage) -> [TranscriptAttachment] {
+        (message.parts ?? []).enumerated().compactMap { index, part in
+            guard case .image(let mime, let name, let bytes) = part else { return nil }
+            return TranscriptAttachment(id: "\(message.id)-file-\(index)", mime: mime, name: name, byteCount: bytes, data: nil)
         }
     }
 
@@ -231,7 +240,7 @@ public struct ControllerConversation: Hashable, Sendable {
                 reasoningOrdinal += 1
             case .tool(let call):
                 result.append(TranscriptPart(id: "tool-\(call.id)", kind: .tool(activity(call))))
-            case .unknown:
+            case .image, .unknown:
                 break
             }
         }

@@ -8,6 +8,8 @@ public struct ModelOption: Hashable, Sendable, Identifiable {
     public var automationRef: AutomationModelRef
     public var name: String
     public var isDefault: Bool
+    /// True when the console marks the model as reading images, so the composer may send it attachments.
+    public var acceptsImages: Bool = false
 
     public var id: String { engineRef.string }
 }
@@ -25,17 +27,23 @@ public enum ModelCatalog {
     /// Console models first, in the console's order, marked with the organization's default. Models the engine
     /// already lists but the console no longer offers are left out; when the console cannot be reached, the
     /// engine's own `paraframes` models are offered instead.
+    ///
+    /// Whether a model reads images comes from the console (its "Accepts images" setting, sent as the model's
+    /// `modalities`). When the console's list is not available, the engine's own capabilities decide. A model nobody
+    /// describes is treated as text only, so an image is never sent where it would fail.
     public static func options(console providers: [ConsoleProvider], engine models: [EngineModel], defaultModelID: String?) -> [ModelOption] {
         let provider = providers.first(where: { $0.id == consoleProviderID }) ?? providers.first
         let pinned = (defaultModelID.map(normalizedModelID) ?? provider?.pinnedModelIds?.first)
         var options: [ModelOption] = []
         if let provider = provider, !provider.models.isEmpty {
             for model in provider.models {
-                options.append(option(id: model.id, name: model.name, consoleProvider: provider.id, isDefault: model.id == pinned))
+                options.append(option(id: model.id, name: model.name, consoleProvider: provider.id, isDefault: model.id == pinned,
+                                      acceptsImages: model.acceptsImages ?? false))
             }
         } else {
             for model in models where model.providerID == engineProviderID && model.enabled != false {
-                options.append(option(id: model.id, name: model.name, consoleProvider: consoleProviderID, isDefault: model.id == pinned))
+                options.append(option(id: model.id, name: model.name, consoleProvider: consoleProviderID, isDefault: model.id == pinned,
+                                      acceptsImages: model.acceptsImages ?? false))
             }
         }
         var seen = Set<String>()
@@ -93,10 +101,10 @@ public enum ModelCatalog {
         return first.uppercased() + key.dropFirst()
     }
 
-    static func option(id: String, name: String, consoleProvider: String, isDefault: Bool) -> ModelOption {
+    static func option(id: String, name: String, consoleProvider: String, isDefault: Bool, acceptsImages: Bool) -> ModelOption {
         ModelOption(engineRef: EngineModelRef(providerID: engineProviderID, id: id),
                     automationRef: AutomationModelRef(providerId: consoleProvider, modelId: id),
-                    name: name.isEmpty ? id : name, isDefault: isDefault)
+                    name: name.isEmpty ? id : name, isDefault: isDefault, acceptsImages: acceptsImages)
     }
 }
 

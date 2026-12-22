@@ -51,8 +51,46 @@ public struct ConsoleOrgs: Codable, Sendable {
 
 /// One model the console offers this member, from `GET /api/den/v1/llm-providers`.
 public struct ConsoleProviderModel: Codable, Hashable, Sendable {
+    /// The model's settings in the desktop's provider config: whether it takes attachments and what it reads.
+    public struct Config: Codable, Hashable, Sendable {
+        public struct Modalities: Codable, Hashable, Sendable {
+            public var input: [String]?
+        }
+
+        public var attachment: Bool?
+        public var modalities: Modalities?
+
+        public init(attachment: Bool? = nil, input: [String]? = nil) {
+            self.attachment = attachment
+            self.modalities = input.map { Modalities(input: $0) }
+        }
+    }
+
     public var id: String
     public var name: String
+    public var config: Config?
+
+    public init(id: String, name: String, config: Config? = nil) {
+        self.id = id
+        self.name = name
+        self.config = config
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, name, config }
+
+    /// A config this app cannot read leaves the model listed, as text only.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        config = try? container.decodeIfPresent(Config.self, forKey: .config)
+    }
+
+    /// True when the console says this model reads images; nil when an older console does not say.
+    public var acceptsImages: Bool? {
+        if let input = config?.modalities?.input { return input.contains { $0.hasPrefix("image") } }
+        return config?.attachment
+    }
 }
 
 public struct ConsoleProvider: Codable, Hashable, Sendable {

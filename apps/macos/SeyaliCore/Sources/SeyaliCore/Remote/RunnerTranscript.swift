@@ -188,11 +188,15 @@ public enum RunnerTranscript {
 
     static func transcriptMessage(_ message: EngineMessage) -> RunnerTranscriptMessage {
         switch message {
-        case .user(let id, let created, let text):
+        case .user(let id, let created, let text, let files):
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let images: [RunnerTranscriptPart] = files.prefix(partsLimit - 1).map { file in
+                .image(mime: String(file.mime.prefix(100)), name: file.name.map { String($0.prefix(200)) }, bytes: file.byteCount)
+            }
             return RunnerTranscriptMessage(id: String(id.prefix(240)), role: .user, createdAt: created > 0 ? millis(created) : nil,
                                            text: String(trimmed.prefix(textLimit)), truncated: trimmed.count > textLimit, toolCalls: [],
-                                           error: nil, parts: trimmed.isEmpty ? [] : [.text(String(trimmed.prefix(textLimit)))], completedAt: nil)
+                                           error: nil, parts: images + (trimmed.isEmpty ? [] : [.text(String(trimmed.prefix(textLimit)))]),
+                                           completedAt: nil)
         case .assistant(let reply):
             let text = replyText(reply)
             let tools: [EngineToolCall] = reply.content.compactMap { if case .tool(let call) = $0 { return call }; return nil }

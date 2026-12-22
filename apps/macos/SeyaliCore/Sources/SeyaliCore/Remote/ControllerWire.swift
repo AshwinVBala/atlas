@@ -490,10 +490,12 @@ public enum ControllerPart: Decodable, Hashable, Sendable {
     case text(String)
     case reasoning(String)
     case tool(ControllerToolCall)
+    /// An image attached to the person's message. Only its type, name and size travel; the bytes stay on the computer.
+    case image(mime: String, name: String?, bytes: Int?)
     case unknown
 
     private enum CodingKeys: String, CodingKey {
-        case type, text
+        case type, text, mime, name, bytes
     }
 
     public init(from decoder: Decoder) throws {
@@ -503,6 +505,10 @@ public enum ControllerPart: Decodable, Hashable, Sendable {
         case "text": self = .text(try container.decodeIfPresent(String.self, forKey: .text) ?? "")
         case "reasoning": self = .reasoning(try container.decodeIfPresent(String.self, forKey: .text) ?? "")
         case "tool": self = .tool(try ControllerToolCall(from: decoder))
+        case "image":
+            self = .image(mime: try container.decodeIfPresent(String.self, forKey: .mime) ?? "image",
+                          name: try container.decodeIfPresent(String.self, forKey: .name),
+                          bytes: try container.decodeIfPresent(Int.self, forKey: .bytes))
         default: self = .unknown
         }
     }

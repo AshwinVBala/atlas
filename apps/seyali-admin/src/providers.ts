@@ -31,6 +31,7 @@ export const ProviderSchema = z
     vertex: VertexSchema.nullable().default(null),
     prefix: z.string().trim().toLowerCase().regex(prefixPattern, "Use lowercase letters, digits, dots, dashes or underscores").nullable().default(null),
     models: z.array(z.string().trim().min(1).max(200)).max(500).default([]),
+    imageInput: z.record(z.string().trim().min(1).max(200), z.boolean()).default({}),
     enabled: z.boolean().default(true),
   })
   .superRefine((provider, context) => {
@@ -55,6 +56,32 @@ export interface CatalogEntry {
   id: string
   upstream: string
   provider: Provider
+  images: boolean
+  imagesSetByAdmin: boolean
+}
+
+const IMAGE_MODEL_PATTERN = /^(gpt-4o|gpt-4\.1|gpt-5|gpt-6)/
+
+export function imagesByDefault(upstream: string) {
+  return IMAGE_MODEL_PATTERN.test(upstream.toLowerCase().split("/").at(-1) ?? "")
+}
+
+export function acceptsImages(provider: Provider, upstream: string) {
+  return provider.imageInput[upstream] ?? imagesByDefault(upstream)
+}
+
+export function inputModalities(entry: CatalogEntry) {
+  return entry.images ? ["text", "image"] : ["text"]
+}
+
+function entryOf(provider: Provider, upstream: string): CatalogEntry {
+  return {
+    id: provider.prefix ? `${provider.prefix}/${upstream}` : upstream,
+    upstream,
+    provider,
+    images: acceptsImages(provider, upstream),
+    imagesSetByAdmin: provider.imageInput[upstream] !== undefined,
+  }
 }
 
 export class ProviderError extends Error {
@@ -123,6 +150,7 @@ function configOf(provider: Provider): ProviderConfig {
     vertex: provider.vertex,
     prefix: provider.prefix,
     models: provider.models,
+    imageInput: provider.imageInput,
     enabled: provider.enabled,
   }
 }
@@ -220,7 +248,7 @@ async function upstreamModels(provider: Provider, fetcher: typeof fetch): Promis
 
 export async function providerCatalog(provider: Provider, fetcher: typeof fetch): Promise<CatalogEntry[]> {
   const ids = await upstreamModels(provider, fetcher)
-  return ids.map((upstream) => ({ id: provider.prefix ? `${provider.prefix}/${upstream}` : upstream, upstream, provider }))
+  return ids.map((upstream) => entryOf(provider, upstream))
 }
 
 export async function catalog(db: Db, fetcher: typeof fetch): Promise<{ entries: CatalogEntry[]; failures: { provider: string; message: string }[] }> {
@@ -247,7 +275,7 @@ export async function route(db: Db, model: string, fetcher: typeof fetch): Promi
   if (entry) return entry
   for (const provider of listProviders(db).filter((item) => item.enabled && item.prefix && !item.models.length)) {
     const upstream = model.startsWith(`${provider.prefix}/`) ? model.slice(`${provider.prefix}/`.length) : ""
-    if (upstream) return { id: model, upstream, provider }
+    if (upstream) return { ...entryOf(provider, upstream), id: model }
   }
   throw new ProviderError(404, `No model provider offers ${model}`)
 }

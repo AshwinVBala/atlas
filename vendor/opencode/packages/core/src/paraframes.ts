@@ -120,6 +120,16 @@ export function policyDocument() {
 export interface DiscoveredModel {
   readonly id: string
   readonly name?: string
+  /** What the model reads, from the endpoint's `input_modalities` (e.g. `["text", "image"]`). Unset when not said. */
+  readonly input?: readonly string[]
+}
+
+const MODALITIES = new Set(["text", "image", "audio", "video", "pdf"])
+
+function inputModalities(item: object): readonly string[] | undefined {
+  if (!("input_modalities" in item) || !Array.isArray(item.input_modalities)) return undefined
+  const input = item.input_modalities.filter((value: unknown): value is string => typeof value === "string" && MODALITIES.has(value))
+  return input.includes("text") ? [...new Set(input)] : undefined
 }
 
 /**
@@ -147,7 +157,8 @@ export async function discoverModels(
     return data.flatMap((item: unknown) => {
       if (typeof item !== "object" || item === null || !("id" in item) || typeof item.id !== "string") return []
       const name = "name" in item && typeof item.name === "string" && item.name.trim() ? item.name : undefined
-      return [{ id: item.id, ...(name ? { name } : {}) }]
+      const input = inputModalities(item)
+      return [{ id: item.id, ...(name ? { name } : {}), ...(input ? { input } : {}) }]
     })
   } catch {
     return []
@@ -158,6 +169,8 @@ export async function discoverModels(
  * Config text for the default `paraframes` provider, read from `PARAFRAMES_MODEL_BASE_URL`,
  * `PARAFRAMES_MODEL_API_KEY` and the comma-separated `PARAFRAMES_MODELS`, or else the `discovered` models. It ranks
  * below every config file, so `~/.config/seyali/opencode.json` can add or rename models. Undefined without a base URL.
+ * A discovered model whose endpoint says what it reads gets those input capabilities, so the engine replaces an image
+ * with a note for a model that cannot see it instead of sending it.
  */
 export function providerDocument(
   env: NodeJS.ProcessEnv = process.env,
@@ -166,9 +179,12 @@ export function providerDocument(
 ) {
   const baseURL = env.PARAFRAMES_MODEL_BASE_URL?.trim()
   if (!baseURL) return undefined
-  const named = list(env.PARAFRAMES_MODELS).map((id) => ({ id, name: id }))
+  const named: readonly DiscoveredModel[] = list(env.PARAFRAMES_MODELS).map((id) => ({ id, name: id }))
   const models = Object.fromEntries(
-    (named.length ? named : discovered).map((model) => [model.id, { name: model.name ?? model.id }]),
+    (named.length ? named : discovered).map((model) => [
+      model.id,
+      { name: model.name ?? model.id, ...(model.input ? { capabilities: { input: model.input } } : {}) },
+    ]),
   )
   return JSON.stringify({
     ...(defaultModel ? { model: `${providerID}/${defaultModel}` } : {}),

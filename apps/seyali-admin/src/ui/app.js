@@ -674,8 +674,20 @@ async function providers(main) {
     ),
     failures.length ? el("p", { class: "muted" }, failures.map((f) => `${f.provider}: ${f.message}`).join(" · ")) : null,
     el("h2", {}, "Models the providers offer"),
-    el("p", { class: "muted" }, "Before access rules. Who may use each model is set in Agent & models."),
-    el("p", { class: "muted" }, models.length ? models.map((m) => m.id).join(", ") : "None yet. Add a provider below."),
+    el("p", { class: "muted" }, "Before access rules. Who may use each model is set in Agent & models. Accepts images decides whether Seyali Agent sends pictures people attach to that model; it starts on for OpenAI's gpt-4o, gpt-4.1, gpt-5 and gpt-6 models and off for the rest. Turn it on only for models that read images."),
+    models.length
+      ? el("table", {},
+          el("tr", {}, ["Model", "Provider", "Accepts images"].map((h) => el("th", {}, h))),
+          models.map((m) => el("tr", {},
+            el("td", {}, m.id),
+            el("td", {}, m.provider),
+            el("td", {}, el("label", { class: "row" },
+              el("input", { type: "checkbox", checked: m.images, disabled: !editable, onchange: (event) => setImageInput(list, m, event.target.checked) }),
+              m.imagesSetByAdmin ? "set by an owner" : el("span", { class: "muted" }, "default"),
+            )),
+          )),
+        )
+      : el("p", { class: "muted" }, "None yet. Add a provider below."),
   )
   if (!editable) return
   const kind = el("select", {}, el("option", { value: "openai" }, "OpenAI-compatible (vLLM, OpenAI, Gemini API, Together, Fireworks, Groq)"), el("option", { value: "vertex" }, "Google Vertex AI (service account)"))
@@ -707,6 +719,12 @@ async function providers(main) {
       models: lines(modelList.value),
     }), "Provider added") }, "Add provider"),
   )
+}
+
+function setImageInput(list, model, images) {
+  const provider = list.find((p) => p.id === model.providerId)
+  if (!provider) return
+  return act(() => api("PATCH", `/providers/${provider.id}`, { imageInput: { ...provider.imageInput, [model.upstream]: images } }), images ? `${model.id} accepts images` : `${model.id} no longer gets images`)
 }
 
 async function libraryPage(main) {

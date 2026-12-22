@@ -52,7 +52,7 @@ struct TurnView: View {
     var body: some View {
         switch turn.kind {
         case .user(let message):
-            UserBubble(text: message.text)
+            UserBubble(text: message.text, attachments: message.attachments)
         case .notice(let message):
             NoticeTurn(message: message)
         case .agent(let agent):
@@ -61,20 +61,145 @@ struct TurnView: View {
     }
 }
 
-/// The person's message, right-aligned in a muted bubble.
+/// The person's message, right-aligned in a muted bubble, with the images they attached above it.
 struct UserBubble: View {
     let text: String
+    var attachments: [TranscriptAttachment] = []
+    @State private var previewed: TranscriptAttachment?
 
     var body: some View {
         HStack {
             Spacer(minLength: 80)
-            Text(text)
-                .font(Typography.reading)
-                .foregroundStyle(Theme.foreground)
-                .textSelection(.enabled)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous).fill(Theme.muted))
+            VStack(alignment: .trailing, spacing: 6) {
+                if !attachments.isEmpty {
+                    AttachmentGallery(attachments: attachments) { previewed = $0 }
+                }
+                if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text(text)
+                        .font(Typography.reading)
+                        .foregroundStyle(Theme.foreground)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous).fill(Theme.muted))
+                }
+            }
+        }
+        .sheet(item: $previewed) { attachment in
+            ImagePreviewSheet(attachment: attachment)
+        }
+    }
+}
+
+/// The images of a message, four to a row; a click opens the larger view. A file without its bytes is a chip.
+struct AttachmentGallery: View {
+    static let side: CGFloat = 96
+    let attachments: [TranscriptAttachment]
+    let open: (TranscriptAttachment) -> Void
+
+    var body: some View {
+        let rows = stride(from: 0, to: attachments.count, by: 4).map { Array(attachments[$0..<min($0 + 4, attachments.count)]) }
+        VStack(alignment: .trailing, spacing: 6) {
+            ForEach(rows.indices, id: \.self) { index in
+                HStack(spacing: 6) {
+                    ForEach(rows[index]) { attachment in
+                        tile(attachment)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func tile(_ attachment: TranscriptAttachment) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+        if attachment.isImage, let data = attachment.data,
+           let picture = ThumbnailCache.shared.image(id: attachment.id, data: data, maxPixels: 256) {
+            Button { open(attachment) } label: {
+                Image(nsImage: picture)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: AttachmentGallery.side, height: AttachmentGallery.side)
+                    .clipShape(shape)
+                    .overlay(shape.strokeBorder(Theme.border, lineWidth: 1))
+                    .contentShape(shape)
+            }
+            .buttonStyle(.plain)
+            .help("Open \(attachment.label)")
+            .accessibilityLabel("Image \(attachment.label)")
+        } else {
+            AttachmentChip(attachment: attachment)
+        }
+    }
+}
+
+/// An attachment shown by name, for one whose picture is not on this Mac.
+struct AttachmentChip: View {
+    let attachment: TranscriptAttachment
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: attachment.isImage ? "photo" : "doc")
+            Text(attachment.label)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .font(Typography.small)
+        .foregroundStyle(Theme.mutedForeground)
+        .padding(.horizontal, 10)
+        .frame(height: 28)
+        .background(Capsule().fill(Theme.muted))
+    }
+}
+
+/// An attached image at a readable size, with Open in Preview.
+struct ImagePreviewSheet: View {
+    let attachment: TranscriptAttachment
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: Theme.Space.sm) {
+                Text(attachment.label)
+                    .font(Typography.bodySemibold)
+                    .foregroundStyle(Theme.foreground)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer()
+                Button("Open in Preview") { openInPreview() }
+                    .buttonStyle(SeyaliButtonStyle(kind: .secondary))
+                Button("Done") { dismiss() }
+                    .buttonStyle(SeyaliButtonStyle(kind: .primary))
+                    .keyboardShortcut(.cancelAction)
+            }
+            .padding(Theme.Space.md)
+            Hairline(color: Theme.hairline)
+            if let data = attachment.data, let image = NSImage(data: data) {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .padding(Theme.Space.md)
+            } else {
+                EmptyState(icon: "photo", title: "This image is not on this Mac", message: "Only its name was kept.")
+            }
+        }
+        .frame(minWidth: 480, idealWidth: 860, minHeight: 360, idealHeight: 640)
+        .background(Theme.surface)
+    }
+
+    /// Writes the image to a private temporary folder and opens it with the default app, usually Preview.
+    private func openInPreview() {
+        guard let data = attachment.data else { return }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Seyali Agent Images", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let ext = ImageAttachments.fileExtensions.first { ImageAttachments.mime(forExtension: $0) == attachment.mime } ?? "png"
+        let base = ((attachment.name ?? "image") as NSString).deletingPathExtension
+        let file = folder.appendingPathComponent("\(base)-\(attachment.id).\(ext)")
+        do {
+            try data.write(to: file, options: .atomic)
+            NSWorkspace.shared.open(file)
+        } catch {
+            NSSound.beep()
         }
     }
 }

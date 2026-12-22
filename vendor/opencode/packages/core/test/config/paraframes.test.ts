@@ -153,6 +153,33 @@ describe("Paraframes model discovery", () => {
     })
   })
 
+  test("keeps what each model reads, so images reach only models that see them", async () => {
+    const models = await Paraframes.discoverModels(
+      env,
+      answering(200, {
+        object: "list",
+        data: [
+          { id: "gpt-5", input_modalities: ["text", "image"] },
+          { id: "qwen3-coder", input_modalities: ["text"] },
+          { id: "odd", input_modalities: ["image", "smell"] },
+          { id: "older" },
+        ],
+      }),
+    )
+    expect(models).toEqual([
+      { id: "gpt-5", input: ["text", "image"] },
+      { id: "qwen3-coder", input: ["text"] },
+      { id: "odd" },
+      { id: "older" },
+    ])
+    const info = decode(JSON.parse(Paraframes.providerDocument(env, models) ?? "{}"))
+    const configured = info.providers?.paraframes?.models ?? {}
+    expect(configured["gpt-5"]?.capabilities?.input).toEqual(["text", "image"])
+    expect(configured["qwen3-coder"]?.capabilities?.input).toEqual(["text"])
+    expect(configured["odd"]?.capabilities).toBeUndefined()
+    expect(configured["older"]?.capabilities).toBeUndefined()
+  })
+
   test("lists nothing for a revoked key, a foreign host, or when the models are named", async () => {
     const never = (async () => {
       throw new Error("must not be called")
@@ -322,6 +349,23 @@ describe("Paraframes host allowlist in the policy plugin", () => {
       const paraframes = Provider.ID.make("paraframes")
       expect(yield* models.get(paraframes, Model.ID.make("coder"))).toBeDefined()
       expect(yield* models.get(paraframes, Model.ID.make("sneaky"))).toBeUndefined()
+    }),
+  )
+
+  it.effect("gives discovered models the input capabilities the console reports", () =>
+    Effect.gen(function* () {
+      const models = yield* Model.Service
+      const plugin = yield* Plugin.Service
+      const host = yield* PluginHost.make(plugin, "test")
+      const text = Paraframes.providerDocument({ PARAFRAMES_MODEL_BASE_URL: "https://ai.example.com/v1" }, [
+        { id: "gpt-5", input: ["text", "image"] },
+        { id: "qwen3-coder", input: ["text"] },
+      ])
+      const entries = [baseline(), new Document({ type: "document", info: decode(JSON.parse(text ?? "{}")) })]
+      yield* ConfigProviderPlugin.Plugin.effect(host).pipe(Effect.provide(Config.testLayer(entries)))
+      const paraframes = Provider.ID.make("paraframes")
+      expect((yield* models.get(paraframes, Model.ID.make("gpt-5")))?.capabilities.input).toEqual(["text", "image"])
+      expect((yield* models.get(paraframes, Model.ID.make("qwen3-coder")))?.capabilities.input).toEqual(["text"])
     }),
   )
 

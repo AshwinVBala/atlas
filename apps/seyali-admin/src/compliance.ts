@@ -6,6 +6,7 @@ import type { Member } from "./identity.ts"
 import { effectiveRetention } from "./policy.ts"
 import { readSettings } from "./settings.ts"
 import { many, parseJson } from "./json.ts"
+import { withoutMedia } from "./media-placeholders.ts"
 import { LegalHoldRow, TranscriptRow } from "./rows.ts"
 
 const DAY = 86_400_000
@@ -15,10 +16,11 @@ export function storeTranscript(db: Db, input: { usageId: string; member: Member
   if (retention.zeroDataRetention) return false
   const ts = now()
   const id = newId("trn")
+  const request = withoutMedia(input.request)
   db.prepare(
     "INSERT INTO transcripts (id, usage_id, ts, member_id, model, request, response, delete_after) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-  ).run(id, input.usageId, ts, input.member.id, input.model, JSON.stringify(input.request), input.response, ts + retention.transcriptDays * DAY)
-  enqueue(db, "transcript", { id, ts, member: input.member.email, model: input.model, request: input.request, response: input.response })
+  ).run(id, input.usageId, ts, input.member.id, input.model, JSON.stringify(request), input.response, ts + retention.transcriptDays * DAY)
+  enqueue(db, "transcript", { id, ts, member: input.member.email, model: input.model, request, response: input.response })
   return true
 }
 

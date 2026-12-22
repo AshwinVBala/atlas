@@ -82,13 +82,37 @@ public struct EngineSession: Codable, Hashable, Sendable, Identifiable {
 
 /// `Model.Info`, reduced to what the picker needs.
 public struct EngineModel: Codable, Hashable, Sendable, Identifiable {
+    /// What the model reads and writes, e.g. `input: ["text", "image"]`.
+    public struct Capabilities: Codable, Hashable, Sendable {
+        public var input: [String]?
+
+        public init(input: [String]?) {
+            self.input = input
+        }
+    }
+
     public var id: String
     public var providerID: String
     public var name: String
     public var enabled: Bool?
     public var status: String?
+    public var capabilities: Capabilities?
+
+    public init(id: String, providerID: String, name: String, enabled: Bool? = nil, status: String? = nil, capabilities: Capabilities? = nil) {
+        self.id = id
+        self.providerID = providerID
+        self.name = name
+        self.enabled = enabled
+        self.status = status
+        self.capabilities = capabilities
+    }
 
     public var ref: EngineModelRef { EngineModelRef(providerID: providerID, id: id) }
+
+    /// True when the engine sends images to this model; nil when it does not say.
+    public var acceptsImages: Bool? {
+        capabilities?.input.map { inputs in inputs.contains { $0.hasPrefix("image") } }
+    }
 }
 
 /// `Permission.Request`: the agent asks before doing something the rules mark `ask`.
@@ -142,7 +166,7 @@ public struct EngineError: Codable, Hashable, Sendable {
 
 /// One item of `GET /api/session/:id/message`. Kinds the app does not draw decode as `.other`.
 public enum EngineMessage: Decodable, Hashable, Sendable, Identifiable {
-    case user(id: String, created: Double, text: String)
+    case user(id: String, created: Double, text: String, files: [TranscriptAttachment])
     case assistant(EngineAssistantMessage)
     case notice(id: String, created: Double, text: String)
     case shell(id: String, created: Double, command: String, output: String?)
@@ -151,14 +175,14 @@ public enum EngineMessage: Decodable, Hashable, Sendable, Identifiable {
 
     public var id: String {
         switch self {
-        case .user(let id, _, _), .notice(let id, _, _), .shell(let id, _, _, _), .idle(let id, _, _, _), .other(let id, _, _):
+        case .user(let id, _, _, _), .notice(let id, _, _), .shell(let id, _, _, _), .idle(let id, _, _, _), .other(let id, _, _):
             return id
         case .assistant(let message):
             return message.id
         }
     }
 
-    private enum Keys: String, CodingKey { case id, type, time, text, description, command, output, outcome, error, summary, status }
+    private enum Keys: String, CodingKey { case id, type, time, text, description, command, output, outcome, error, summary, status, files }
     private struct Time: Decodable { var created: Double }
 
     public init(from decoder: Decoder) throws {
@@ -168,7 +192,9 @@ public enum EngineMessage: Decodable, Hashable, Sendable, Identifiable {
         let created = (try? container.decode(Time.self, forKey: .time))?.created ?? 0
         switch type {
         case "user":
-            self = .user(id: id, created: created, text: (try? container.decode(String.self, forKey: .text)) ?? "")
+            let files = (try? container.decode([EngineFile].self, forKey: .files)) ?? []
+            self = .user(id: id, created: created, text: (try? container.decode(String.self, forKey: .text)) ?? "",
+                         files: EngineFile.attachments(files, messageID: id))
         case "assistant":
             self = .assistant(try EngineAssistantMessage(from: decoder))
         case "synthetic", "system":

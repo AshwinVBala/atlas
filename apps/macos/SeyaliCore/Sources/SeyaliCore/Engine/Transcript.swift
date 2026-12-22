@@ -71,6 +71,8 @@ public struct TranscriptMessage: Identifiable, Hashable, Sendable {
     public var completed: Double? = nil
     /// The model that wrote an assistant message.
     public var model: EngineModelRef? = nil
+    /// Images and files the person attached to their message.
+    public var attachments: [TranscriptAttachment] = []
 
     public var text: String {
         parts.compactMap { part -> String? in
@@ -106,9 +108,9 @@ public struct Transcript: Hashable, Sendable {
         failure = nil
         for message in engineMessages {
             switch message {
-            case .user(let id, let created, let text):
+            case .user(let id, let created, let text, let files):
                 messages.append(TranscriptMessage(id: id, role: .user, parts: [TranscriptPart(id: "text", kind: .text(text))], error: nil, streaming: false,
-                                                  created: created > 0 ? created : nil))
+                                                  created: created > 0 ? created : nil, attachments: files))
             case .assistant(let assistant):
                 var parts: [TranscriptPart] = []
                 var textOrdinal = 0
@@ -178,9 +180,15 @@ public struct Transcript: Hashable, Sendable {
         case "session.inbox.enqueued":
             guard let id = event.data["inboxID"]?.stringValue, event.data["item"]?["type"]?.stringValue == "user",
                   !messages.contains(where: { $0.id == id }) else { return false }
-            let text = event.data["item"]?["payload"]?["text"]?.stringValue ?? ""
+            let payload = event.data["item"]?["payload"]
+            let text = payload?["text"]?.stringValue ?? ""
+            let files = (payload?["files"]?.arrayValue ?? []).compactMap { file -> EngineFile? in
+                guard let mime = file["mime"]?.stringValue else { return nil }
+                return EngineFile(data: file["data"]?.stringValue, mime: mime, name: file["name"]?.stringValue,
+                                  uri: file["uri"]?.stringValue, bytes: file["bytes"]?.intValue)
+            }
             messages.append(TranscriptMessage(id: id, role: .user, parts: [TranscriptPart(id: "text", kind: .text(text))], error: nil, streaming: false,
-                                              created: event.created))
+                                              created: event.created, attachments: EngineFile.attachments(files, messageID: id)))
             return true
         case "session.inbox.cancelled":
             guard let id = event.data["inboxID"]?.stringValue, let index = messages.firstIndex(where: { $0.id == id }) else { return false }

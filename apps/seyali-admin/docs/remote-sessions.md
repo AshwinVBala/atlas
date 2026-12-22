@@ -826,7 +826,7 @@ Text only. Never turn it into links, and never run anything from it.
 }
 ```
 
-Limits: 100 messages a page, 20 000 characters of `text` a message, 2000 characters per tool field, 200 parts a message. `parts` (in order) is optional; older computers send only `text` and `toolCalls`. `historyScope` is `full` or `context` (only the current context is available). `pendingItems` lists up to 5 open requests, `pending` first.
+Limits: 100 messages a page, 20 000 characters of `text` a message, 2000 characters per tool field, 200 parts a message. `parts` (in order) is optional; older computers send only `text` and `toolCalls`. A user message's `parts` may start with `{ "type": "image", "mime": "image/png", "name": "shot.png", "bytes": 245760 }` for each image attached on the computer; the image itself never leaves the computer, and phones that do not know the type skip it. `historyScope` is `full` or `context` (only the current context is available). `pendingItems` lists up to 5 open requests, `pending` first.
 
 ## Push notifications
 

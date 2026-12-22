@@ -2,17 +2,26 @@ import AppKit
 import SwiftUI
 import SeyaliCore
 
-/// The Windows app's composer: a rounded card with the text, a folder button, the model pill and one round send or
-/// stop button (T5). Return sends, Option-Return starts a new line.
+/// The Windows app's composer: a rounded card with attached images, the text, the `+` menu, the model pill and one
+/// round send or stop button (T5). Return sends, Shift-Return or Option-Return starts a new line. Images come from
+/// the `+` menu, a drop on the card, or ⌘V.
 struct ComposerCard: View {
     @Environment(AppModel.self) private var model
     let minLines: Int
     @FocusState private var focused: Bool
+    @State private var dropTargeted = false
+    @State private var pasteMonitor: Any?
 
     var body: some View {
         @Bindable var chat = model.chat
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.composer, style: .continuous)
+        let hasImages = !chat.attachments.isEmpty || chat.preparingImages > 0
         VStack(alignment: .leading, spacing: 0) {
+            if hasImages {
+                AttachmentStrip(images: chat.attachments, preparing: chat.preparingImages) { id in chat.removeAttachment(id) }
+                    .padding(.horizontal, Theme.Space.lg)
+                    .padding(.top, Theme.Space.md)
+            }
             TextField("", text: $chat.draft, prompt: Text("Describe your task..."), axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(Typography.reading)
@@ -26,8 +35,18 @@ struct ComposerCard: View {
                     return .handled
                 }
                 .padding(.horizontal, Theme.Space.lg)
-                .padding(.top, 14)
+                .padding(.top, hasImages ? 10 : 14)
                 .padding(.bottom, Theme.Space.sm)
+            if let problem = chat.attachmentProblem {
+                ComposerNoteLine(text: problem, tone: .error) { chat.attachmentProblem = nil }
+                    .padding(.horizontal, Theme.Space.lg)
+                    .padding(.bottom, Theme.Space.sm)
+            }
+            if let note = chat.imageNote {
+                ComposerNoteLine(text: note, tone: .warning, dismiss: nil)
+                    .padding(.horizontal, Theme.Space.lg)
+                    .padding(.bottom, Theme.Space.sm)
+            }
             HStack(spacing: Theme.Space.xs) {
                 ComposerFolderButton()
                 ModelPill()
@@ -38,11 +57,38 @@ struct ComposerCard: View {
             .padding(.bottom, 10)
         }
         .background(shape.fill(Theme.surface))
-        .overlay(shape.strokeBorder(focused ? Theme.border : Theme.hairline, lineWidth: 1))
-        .onAppear { focused = true }
+        .overlay(shape.strokeBorder(dropTargeted ? Theme.ring : focused ? Theme.border : Theme.hairline, lineWidth: dropTargeted ? 2 : 1))
+        .onDrop(of: [.fileURL, .image], isTargeted: $dropTargeted) { providers in
+            model.chat.attach(providers: providers)
+        }
+        .onAppear {
+            focused = true
+            installPasteMonitor()
+        }
+        .onDisappear { removePasteMonitor() }
+        .onChange(of: focused) { _, now in
+            model.chat.composerFocused = now
+        }
         .onChange(of: model.chat.focusRequest) { _, _ in
             focused = true
         }
+    }
+
+    /// ⌘V with a copied image attaches it; anything else pastes into the text as usual.
+    private func installPasteMonitor() {
+        guard pasteMonitor == nil else { return }
+        let chat = model.chat
+        pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let command = event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
+            guard command, event.charactersIgnoringModifiers == "v" else { return event }
+            let attached = MainActor.assumeIsolated { chat.composerFocused && chat.pasteImages(from: .general) }
+            return attached ? nil : event
+        }
+    }
+
+    private func removePasteMonitor() {
+        if let monitor = pasteMonitor { NSEvent.removeMonitor(monitor) }
+        pasteMonitor = nil
     }
 
     private func submit() {
@@ -52,12 +98,14 @@ struct ComposerCard: View {
     }
 }
 
-/// The `+` button: the folder the agent works in. Attachments are not supported in this app.
+/// The `+` button: images to attach, and the folder the agent works in.
 struct ComposerFolderButton: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         Menu {
+            Button("Attach Images…") { model.chat.chooseImages() }
+            Divider()
             Button("Add Folder…") { model.chat.addWorkspace() }
             let others: [String] = model.chat.workspaces.filter { $0 != model.chat.folder && !model.chat.isMissing($0) }
             if !others.isEmpty {
@@ -77,8 +125,103 @@ struct ComposerFolderButton: View {
     }
 
     private var helpText: String {
-        guard let folder = model.chat.folder else { return "Choose the folder the agent works in" }
-        return "Working in " + (folder as NSString).abbreviatingWithTildeInPath
+        guard let folder = model.chat.folder else { return "Attach images, or choose the folder the agent works in" }
+        return "Attach images. Working in " + (folder as NSString).abbreviatingWithTildeInPath
+    }
+}
+
+/// The images attached to the draft, each with × to remove it, and a spinner per image still being prepared.
+struct AttachmentStrip: View {
+    let images: [ComposerImage]
+    let preparing: Int
+    let remove: (String) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: Theme.Space.sm) {
+                ForEach(images) { image in
+                    AttachmentThumbnail(image: image) { remove(image.id) }
+                }
+                ForEach(0..<preparing, id: \.self) { _ in
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(width: AttachmentThumbnail.side, height: AttachmentThumbnail.side)
+                        .background(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(Theme.muted))
+                }
+            }
+            .padding(.top, 6)
+            .padding(.trailing, 6)
+        }
+    }
+}
+
+struct AttachmentThumbnail: View {
+    static let side: CGFloat = 56
+    let image: ComposerImage
+    let remove: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
+        ZStack(alignment: .topTrailing) {
+            Group {
+                if let picture = ThumbnailCache.shared.image(id: image.id, data: image.data, maxPixels: 160) {
+                    Image(nsImage: picture)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Image(systemName: "photo")
+                        .foregroundStyle(Theme.faint)
+                }
+            }
+            .frame(width: AttachmentThumbnail.side, height: AttachmentThumbnail.side)
+            .background(shape.fill(Theme.muted))
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(Theme.border, lineWidth: 1))
+            Button(action: remove) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(Theme.primaryForeground)
+                    .frame(width: 18, height: 18)
+                    .background(Circle().fill(Theme.primary))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .offset(x: 6, y: -6)
+            .opacity(hovering ? 1 : 0.85)
+            .help("Remove \(image.name)")
+            .accessibilityLabel("Remove \(image.name)")
+        }
+        .onHover { inside in hovering = inside }
+        .help("\(image.name), \(image.width) × \(image.height), \(ImageAttachments.byteLabel(image.data.count))")
+    }
+}
+
+/// One line under the composer's text: why an image was left out (dismissible), or why send is off.
+struct ComposerNoteLine: View {
+    enum Tone { case warning, error }
+    let text: String
+    let tone: Tone
+    let dismiss: (() -> Void)?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: tone == .error ? "exclamationmark.circle" : "eye.slash")
+            Text(text)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: Theme.Space.sm)
+            if let dismiss = dismiss {
+                Button(action: dismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .semibold))
+                }
+                .buttonStyle(.plain)
+                .help("Dismiss")
+                .accessibilityLabel("Dismiss")
+            }
+        }
+        .font(Typography.small)
+        .foregroundStyle(tone == .error ? Theme.destructiveText : Theme.warning)
     }
 }
 
@@ -90,7 +233,7 @@ struct SendButton: View {
 
     var body: some View {
         let chat = model.chat
-        let stopping = chat.isRunning && chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let stopping = chat.isRunning && chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && chat.attachments.isEmpty
         let enabled = stopping || chat.canSend
         Button {
             if stopping {
@@ -124,6 +267,8 @@ struct SendButton: View {
         if stopping { return "Stop (⌘.)" }
         if model.chat.isRunning { return "Queue for when the agent finishes this step (⏎)" }
         if model.chat.selectedModel == nil { return "Choose a model first" }
+        if let note = model.chat.imageNote { return note }
+        if model.chat.preparingImages > 0 { return "Preparing images" }
         return "Send (⏎)"
     }
 }

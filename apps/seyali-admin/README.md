@@ -107,6 +107,20 @@ the Chat Completions request as sent.
 
 Upgrading from a console with a single model endpoint turns it into the first provider, key included.
 
+**Images.** The table of models on **Model providers** has an **Accepts images** switch for each model. It starts on
+for OpenAI's `gpt-4o`, `gpt-4.1`, `gpt-5` and `gpt-6` families (matched on the name after any prefix) and off for every
+other model, `qwen3-coder` included; an owner can turn it on or off per model, and the choice is kept with the provider
+under its own model name (`imageInput`). Guard's `/v1/models` reports it as `input_modalities` (`["text", "image"]` or
+`["text"]`), and the desktop provider list (`/api/den/v1/llm-providers`) as each model's `attachment` and
+`modalities.input`, so Seyali Agent sends pictures only to models that read them. Image parts (`image_url`) pass to
+OpenAI-compatible providers unchanged and become `input_image` for OpenAI's Responses API. DLP gets the text parts as
+prompts and the images as files. A request body over 32 MB is refused with 413 `too_large`, whether or not it declares
+its length.
+
+Stored transcripts and transcripts sent to the SIEM never hold image, file or audio bytes: each inline part is
+replaced with a text part such as `[image: image/png, 240 KB]` (`[image: linked]` for an image given by URL). Usage
+records hold token counts only.
+
 ### Budgets
 
 | Scope | Counts |

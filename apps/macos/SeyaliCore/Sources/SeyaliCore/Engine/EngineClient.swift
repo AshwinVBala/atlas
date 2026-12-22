@@ -70,8 +70,14 @@ public struct EngineClient: Sendable {
     }
 
     /// Queues a user message and starts the agent. Returns once it is queued; progress arrives on the event stream.
-    public func prompt(sessionID: String, text: String) async throws {
-        _ = try await transport.checked(try request("POST", "/api/session/\(segment(sessionID))/prompt", body: ["text": JSONValue.string(text)]))
+    /// `files` are inline `data:` URLs (images); the engine re-checks their type and size.
+    public func prompt(sessionID: String, text: String, files: [EnginePromptFile] = []) async throws {
+        struct Body: Encodable {
+            var text: String
+            var files: [EnginePromptFile]?
+        }
+        let body = Body(text: text, files: files.isEmpty ? nil : files)
+        _ = try await transport.checked(try request("POST", "/api/session/\(segment(sessionID))/prompt", body: body))
     }
 
     /// Changes the model from the session's next model call on.

@@ -475,14 +475,18 @@ public enum RunnerTranscriptPart: Codable, Hashable, Sendable {
     case text(String)
     case reasoning(String)
     case tool(RunnerToolCall, title: String?)
+    /// An image the person attached: its type, name and size only. The bytes stay on the computer.
+    case image(mime: String, name: String?, bytes: Int?)
 
-    private enum Keys: String, CodingKey { case type, text, title }
+    private enum Keys: String, CodingKey { case type, text, title, mime, name, bytes }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: Keys.self)
         switch try container.decode(String.self, forKey: .type) {
         case "text": self = .text(try container.decode(String.self, forKey: .text))
         case "reasoning": self = .reasoning(try container.decode(String.self, forKey: .text))
+        case "image": self = .image(mime: try container.decode(String.self, forKey: .mime), name: try container.decodeIfPresent(String.self, forKey: .name),
+                                    bytes: try container.decodeIfPresent(Int.self, forKey: .bytes))
         default: self = .tool(try RunnerToolCall(from: decoder), title: try container.decodeIfPresent(String.self, forKey: .title))
         }
     }
@@ -500,6 +504,11 @@ public enum RunnerTranscriptPart: Codable, Hashable, Sendable {
             try container.encode("tool", forKey: .type)
             try container.encodeIfPresent(title, forKey: .title)
             try call.encode(to: encoder)
+        case .image(let mime, let name, let bytes):
+            try container.encode("image", forKey: .type)
+            try container.encode(mime, forKey: .mime)
+            try container.encodeIfPresent(name, forKey: .name)
+            try container.encodeIfPresent(bytes, forKey: .bytes)
         }
     }
 }

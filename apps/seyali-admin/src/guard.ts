@@ -9,13 +9,14 @@ import { effectiveModelAccess, resolveEffort } from "./policy.ts"
 import { budgetStates, describeBudget, recordUsage, type UsageRecord } from "./spend.ts"
 import { storeTranscript } from "./compliance.ts"
 import { ipAllowed, readSettings, type Settings } from "./settings.ts"
-import { catalog, listProviders, ProviderError, providerHeaders, route, upstreamRequest, type UpstreamRequest } from "./providers.ts"
+import { catalog, inputModalities, listProviders, ProviderError, providerHeaders, route, upstreamRequest, type UpstreamRequest } from "./providers.ts"
 import { chatErrorBody, chatStreamFromResponses, fromResponsesResponse, ResponsesTranslationError } from "./openai-responses.ts"
 import { isRecord, parseJson, record, records, text, type Json } from "./json.ts"
 import { clientIp, type NodeBindings } from "./http.ts"
+import { formatBytes } from "./media-placeholders.ts"
 
 const MAX_BODY_BYTES = 32 * 1024 * 1024
-
+const TOO_LARGE = `The request is larger than the ${formatBytes(MAX_BODY_BYTES)} Seyali Guard accepts. Send fewer or smaller images or files, or start a new session.`
 
 export interface GuardOptions {
   fetcher?: typeof fetch
@@ -49,7 +50,7 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
     const access = effectiveModelAccess(db, auth.member)
     const data = entries
       .filter((entry) => access.allowed(entry.id).ok)
-      .map((entry) => ({ id: entry.id, object: "model", owned_by: entry.provider.name }))
+      .map((entry) => ({ id: entry.id, object: "model", owned_by: entry.provider.name, input_modalities: inputModalities(entry) }))
     return c.json({ object: "list", data })
   })
 
@@ -57,10 +58,12 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
     const auth = c.get("auth")
     const settings = c.get("settings")
     const length = Number(c.req.header("content-length") ?? 0)
-    if (length > MAX_BODY_BYTES) return error(c, 413, "too_large", "The request is too large")
+    if (length > MAX_BODY_BYTES) return error(c, 413, "too_large", TOO_LARGE)
+    const raw = await readLimited(c.req.raw.body, MAX_BODY_BYTES)
+    if (raw === undefined) return error(c, 413, "too_large", TOO_LARGE)
     let body: Json
     try {
-      const parsed: unknown = await c.req.json()
+      const parsed: unknown = parseJson(raw)
       if (!isRecord(parsed)) return error(c, 400, "invalid_json", "The request body must be a JSON object")
       body = parsed
     } catch {
@@ -191,6 +194,24 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
 type GuardEnv = { Bindings: NodeBindings; Variables: { auth: Authenticated; settings: Settings } }
 
 const PERIOD = { day: "daily", week: "weekly", month: "monthly" } as const
+
+async function readLimited(stream: ReadableStream<Uint8Array> | null, limit: number) {
+  if (!stream) return ""
+  const reader = stream.getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.byteLength
+    if (size > limit) {
+      await reader.cancel()
+      return undefined
+    }
+    chunks.push(value)
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks))
+}
 
 function bearer(c: Context) {
   const header = c.req.header("authorization")

@@ -11,7 +11,7 @@ struct TurnView: View {
     var body: some View {
         switch turn.kind {
         case .user(let message):
-            UserBubble(text: message.text)
+            UserBubble(text: message.text, attachments: message.attachments)
         case .notice(let message):
             Text(verbatim: message.text)
                 .font(Typography.body)
@@ -22,21 +22,50 @@ struct TurnView: View {
     }
 }
 
-/// The person's message, right-aligned in a muted bubble.
+/// The person's message, right-aligned in a muted bubble. Images attached on the Mac show as chips with their names:
+/// their pictures stay on the Mac.
 struct UserBubble: View {
     let text: String
+    var attachments: [TranscriptAttachment] = []
 
     var body: some View {
         HStack {
             Spacer(minLength: 48)
-            Text(verbatim: text)
-                .font(Typography.reading)
-                .foregroundStyle(Theme.foreground)
-                .textSelection(.enabled)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous).fill(Theme.muted))
+            VStack(alignment: .trailing, spacing: 6) {
+                ForEach(attachments) { attachment in
+                    AttachmentChip(attachment: attachment)
+                }
+                if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text(verbatim: text)
+                        .font(Typography.reading)
+                        .foregroundStyle(Theme.foreground)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous).fill(Theme.muted))
+                }
+            }
         }
+    }
+}
+
+/// An image or file on the person's message, by name.
+struct AttachmentChip: View {
+    let attachment: TranscriptAttachment
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: attachment.isImage ? "photo" : "doc")
+            Text(verbatim: attachment.label)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .font(Typography.small)
+        .foregroundStyle(Theme.mutedForeground)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Capsule().fill(Theme.muted))
+        .accessibilityLabel(attachment.isImage ? "Image \(attachment.label)" : "File \(attachment.label)")
     }
 }
 

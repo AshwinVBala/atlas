@@ -5,6 +5,7 @@ import FoundationNetworking
 #endif
 import Observation
 import SeyaliCore
+import UniformTypeIdentifiers
 
 /// The workspaces (folders) in the sidebar with their sessions, the open transcript, the composer and pending
 /// permission requests.
@@ -26,6 +27,14 @@ final class ChatModel {
     /// The composer's model: the person's pick, else the open session's, their last pick, or the organization default.
     private(set) var modelChoice = ModelChoice()
     var draft: String = ""
+    /// Images attached to the draft, ready to send.
+    private(set) var attachments: [ComposerImage] = []
+    /// Images still being read or made smaller.
+    private(set) var preparingImages = 0
+    /// Why an image was not attached, until the person dismisses it or attaches again.
+    var attachmentProblem: String?
+    /// True while the composer's text has the keyboard, so ⌘V can attach a copied image.
+    var composerFocused = false
     private(set) var sending = false
     var notice: String?
     /// Bumped to put the cursor in the composer, e.g. after a suggestion fills it.
@@ -107,6 +116,8 @@ final class ChatModel {
         engineModels = []
         modelChoice = ModelChoice()
         draft = ""
+        attachments = []
+        attachmentProblem = nil
         notice = nil
         userID = nil
     }
@@ -467,6 +478,8 @@ final class ChatModel {
         selectedSessionID = nil
         transcript = nil
         draft = ""
+        attachments = []
+        attachmentProblem = nil
         modelChoice.release()
         refreshModelChoice()
         focusRequest += 1
@@ -531,8 +544,115 @@ final class ChatModel {
     // MARK: Composer
 
     var canSend: Bool {
-        !sending && engine.client != nil && selectedModel != nil
-            && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !sending && engine.client != nil && selectedModel != nil && preparingImages == 0 && imageNote == nil
+            && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)
+    }
+
+    /// Why the attached images cannot be sent as things stand: the model cannot see them, or they are too large
+    /// together. Send stays off until the person removes images or picks another model; images are never dropped.
+    var imageNote: String? {
+        ImageAttachments.modelNote(selected: selectedModel, options: modelOptions, hasImages: !attachments.isEmpty)
+            ?? ImageAttachments.totalNote(attachments.map(\.data.count))
+    }
+
+    // MARK: Images
+
+    /// "Attach Images…" in the composer's `+` menu.
+    func chooseImages() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = ImageAttachments.fileExtensions.compactMap { UTType(filenameExtension: $0) }
+        panel.prompt = "Attach"
+        panel.message = "Choose images for the agent to look at."
+        guard panel.runModal() == .OK else { return }
+        attach(urls: panel.urls)
+        focusRequest += 1
+    }
+
+    func attach(urls: [URL]) {
+        prepare(urls.map { url -> ImageJob in { try ImagePreparation.prepare(fileAt: url) } })
+    }
+
+    func attach(data: Data, name: String) {
+        prepare([{ try ImagePreparation.prepare(data: data, name: name) }])
+    }
+
+    func removeAttachment(_ id: String) {
+        attachments.removeAll { $0.id == id }
+        attachmentProblem = nil
+    }
+
+    /// ⌘V in the composer: attaches copied image files, or a copied picture when there is no text to paste.
+    /// Returns false to let the text field paste as usual.
+    func pasteImages(from pasteboard: NSPasteboard) -> Bool {
+        let urls = (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? [])
+            .filter { ImageAttachments.mime(forExtension: $0.pathExtension) != nil }
+        if !urls.isEmpty {
+            attach(urls: urls)
+            return true
+        }
+        guard pasteboard.string(forType: .string) == nil else { return false }
+        let types: [(NSPasteboard.PasteboardType, String)] = [(.png, "png"), (NSPasteboard.PasteboardType(UTType.jpeg.identifier), "jpg"),
+                                                             (NSPasteboard.PasteboardType(UTType.heic.identifier), "heic"), (.tiff, "tiff")]
+        for (type, ext) in types {
+            if let data = pasteboard.data(forType: type) {
+                attach(data: data, name: "Pasted image.\(ext)")
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Files or pictures dropped on the composer. False when none of them is a file or an image.
+    func attach(providers: [NSItemProvider]) -> Bool {
+        let files = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+        let pictures = providers.filter { !$0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) && $0.hasItemConformingToTypeIdentifier(UTType.image.identifier) }
+        guard !files.isEmpty || !pictures.isEmpty else { return false }
+        Task {
+            var urls: [URL] = []
+            for provider in files {
+                if let url = await ChatModel.fileURL(from: provider) { urls.append(url) }
+            }
+            attach(urls: urls)
+            for provider in pictures {
+                if let data = await ChatModel.imageData(from: provider) { attach(data: data, name: provider.suggestedName ?? "Dropped image") }
+            }
+        }
+        return true
+    }
+
+    private nonisolated static func fileURL(from provider: NSItemProvider) async -> URL? {
+        await withCheckedContinuation { continuation in
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in continuation.resume(returning: url) }
+        }
+    }
+
+    private nonisolated static func imageData(from provider: NSItemProvider) async -> Data? {
+        await withCheckedContinuation { continuation in
+            _ = provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in continuation.resume(returning: data) }
+        }
+    }
+
+    /// Reads and shrinks images off the main thread, keeping at most `ImageAttachments.maxCount` in the draft.
+    typealias ImageJob = @Sendable () throws -> ComposerImage
+
+    private func prepare(_ jobs: [ImageJob]) {
+        guard !jobs.isEmpty else { return }
+        let admitted = ImageAttachments.admit(existing: attachments.count + preparingImages, adding: jobs.count)
+        attachmentProblem = admitted.message
+        for job in jobs.prefix(admitted.accepted) {
+            preparingImages += 1
+            Task {
+                let result = await Task.detached(priority: .userInitiated) { Result { try job() } }.value
+                preparingImages -= 1
+                switch result {
+                case .success(let image): attachments.append(image)
+                case .failure(let error): attachmentProblem = error.localizedDescription
+                }
+            }
+        }
     }
 
     /// Sends the draft. Without a folder yet, asks for one first and sends once it is chosen.
@@ -549,13 +669,14 @@ final class ChatModel {
         guard canSend, let client = engine.client, let folder = folder,
               let option = modelOptions.first(where: { $0.id == selectedModelID }) else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let images = attachments
         sending = true
         defer { sending = false }
         do {
             var sessionID = selectedSessionID
             if sessionID == nil {
-                let title = String(text.split(separator: "\n").first ?? "").prefix(80)
-                let created = try await client.createSession(directory: folder, title: String(title), model: option.engineRef)
+                let title = String(String(text.split(separator: "\n").first ?? "").prefix(80))
+                let created = try await client.createSession(directory: folder, title: title.isEmpty ? nil : title, model: option.engineRef)
                 sessionsByWorkspace[folder, default: []].insert(created, at: 0)
                 transcript = Transcript(sessionID: created.id)
                 sessionID = created.id
@@ -565,7 +686,15 @@ final class ChatModel {
             }
             guard let id = sessionID else { return }
             draft = ""
-            try await client.prompt(sessionID: id, text: text)
+            attachments = []
+            attachmentProblem = nil
+            do {
+                try await client.prompt(sessionID: id, text: text, files: images.map(\.promptFile))
+            } catch {
+                if draft.isEmpty { draft = text }
+                if attachments.isEmpty { attachments = images }
+                throw error
+            }
         } catch {
             notice = "The message was not sent: \(error.localizedDescription)"
         }

@@ -136,7 +136,7 @@ public struct RunnerEngineAdapter: RunnerAdapter, Sendable {
     public func send(_ receipt: RunnerReceipt, prompt: String, messageId: String, model: RunnerModel?) async throws -> RunnerSendResult {
         do {
             let recent = try await engine.messages(sessionID: receipt.sessionId, limit: 50)
-            if recent.contains(where: { if case .user(let id, _, _) = $0 { return id == messageId }; return false }) {
+            if recent.contains(where: { if case .user(let id, _, _, _) = $0 { return id == messageId }; return false }) {
                 return RunnerSendResult(messageId: messageId, alreadyPresent: true)
             }
             if let model = model {
