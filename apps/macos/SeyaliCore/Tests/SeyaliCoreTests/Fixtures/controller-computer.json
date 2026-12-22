@@ -1,0 +1,71 @@
+{
+  "computer": {
+    "computerId": "mac-3f2a9c1e-5b7d-4e0a-9c11-2b8e6f40d7a1",
+    "label": "Dev's MacBook Pro",
+    "platform": "darwin",
+    "appVersion": "1.0.0",
+    "online": true,
+    "lastSeenAt": "2026-12-22T20:23:19.339Z",
+    "supportsAccess": true,
+    "canAnswer": true,
+    "access": "all",
+    "chosen": true,
+    "effectiveAccess": "all",
+    "sessionsUpdatedAt": "2026-12-22T20:23:19.260Z",
+    "workspaces": [
+      {
+        "workspaceId": "ws_docs",
+        "name": "Launch docs",
+        "active": true
+      },
+      {
+        "workspaceId": "ws_site",
+        "name": "Website",
+        "active": false
+      }
+    ]
+  },
+  "workspaces": [
+    {
+      "workspaceId": "ws_docs",
+      "name": "Launch docs",
+      "active": true,
+      "engine": "v2",
+      "defaultModel": {
+        "providerId": "lpr_seyali",
+        "modelId": "qwen-coder"
+      },
+      "models": [
+        {
+          "providerId": "lpr_seyali",
+          "modelId": "qwen-coder",
+          "name": "Qwen Coder"
+        },
+        {
+          "providerId": "lpr_seyali",
+          "modelId": "gpt-5",
+          "name": "GPT-5"
+        }
+      ]
+    },
+    {
+      "workspaceId": "ws_site",
+      "name": "Website",
+      "active": false,
+      "engine": "v2",
+      "defaultModel": null,
+      "models": [
+        {
+          "providerId": "lpr_seyali",
+          "modelId": "qwen-coder",
+          "name": "Qwen Coder"
+        },
+        {
+          "providerId": "lpr_seyali",
+          "modelId": "gpt-5",
+          "name": "GPT-5"
+        }
+      ]
+    }
+  ]
+}

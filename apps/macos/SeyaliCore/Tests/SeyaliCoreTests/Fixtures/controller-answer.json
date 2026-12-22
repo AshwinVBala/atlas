@@ -1,0 +1,9 @@
+{
+  "state": "answered",
+  "requestId": "rsr_b98863125d4019ecf9637355a08cf11b",
+  "commandId": "rsc_0967aa16d5be79a57e9a65ff816ef609",
+  "sessionRef": "srf_YRCLdpWzM0HGU79pIyitOymG8PtxMYhl",
+  "action": "answer",
+  "answeredRequestId": "per_1",
+  "alreadyAnswered": false
+}

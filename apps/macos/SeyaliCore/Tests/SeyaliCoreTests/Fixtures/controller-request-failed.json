@@ -1,0 +1,10 @@
+{
+  "state": "failed",
+  "requestId": "rsr_87605d2a4ce68adbcd343874ea946e1f",
+  "commandId": "rsc_0967aa16d5be79a57e9a65ff816ef609",
+  "sessionRef": "srf_YRCLdpWzM0HGU79pIyitOymG8PtxMYhl",
+  "action": "send",
+  "error": "ambiguous_send",
+  "message": "The computer couldn't confirm the message was sent. Check the session before sending it again.",
+  "retryable": false
+}

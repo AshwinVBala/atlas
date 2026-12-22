@@ -1,0 +1,125 @@
+{
+  "state": "done",
+  "requestId": "rsr_7eb4a4a1d9df92a6a5248000bd65bd93",
+  "commandId": "rsc_0967aa16d5be79a57e9a65ff816ef609",
+  "sessionRef": "srf_YRCLdpWzM0HGU79pIyitOymG8PtxMYhl",
+  "action": "read",
+  "historyScope": "full",
+  "title": "Draft the launch email",
+  "status": "waiting",
+  "waitingFor": "permission",
+  "lastError": null,
+  "messageCount": 3,
+  "from": "end",
+  "messages": [
+    {
+      "id": "msg_user1",
+      "role": "user",
+      "createdAt": 1797969540000,
+      "text": "Draft the launch email\nKeep it short",
+      "truncated": false,
+      "toolCalls": [],
+      "error": null,
+      "parts": [
+        {
+          "type": "text",
+          "text": "Draft the launch email\nKeep it short"
+        }
+      ]
+    },
+    {
+      "id": "msg_reply1",
+      "role": "assistant",
+      "createdAt": 1797969541000,
+      "text": "I read the notes. Here is a **draft**:\n\n- Ships on the ninth\n- Free for teams",
+      "truncated": false,
+      "toolCalls": [
+        {
+          "id": "call_1",
+          "name": "read",
+          "status": "completed",
+          "input": "{\"filePath\":\"/Users/dev/launch/notes.md\"}",
+          "output": "Launch notes",
+          "error": null,
+          "truncated": false
+        }
+      ],
+      "error": null,
+      "parts": [
+        {
+          "type": "reasoning",
+          "text": "The notes are in notes.md.",
+          "durationMs": 1200
+        },
+        {
+          "type": "tool",
+          "id": "call_1",
+          "name": "read",
+          "status": "completed",
+          "title": "notes.md",
+          "input": "{\"filePath\":\"/Users/dev/launch/notes.md\"}",
+          "output": "Launch notes",
+          "error": null,
+          "truncated": false,
+          "startedAt": 1797969542000,
+          "endedAt": 1797969542500
+        },
+        {
+          "type": "text",
+          "text": "I read the notes. Here is a **draft**:\n\n- Ships on the ninth\n- Free for teams"
+        }
+      ],
+      "completedAt": 1797969549000
+    },
+    {
+      "id": "msg_reply2",
+      "role": "assistant",
+      "createdAt": 1797969550000,
+      "text": "",
+      "truncated": false,
+      "toolCalls": [
+        {
+          "id": "call_2",
+          "name": "bash",
+          "status": "running",
+          "input": "npm test",
+          "output": null,
+          "error": null,
+          "truncated": false
+        }
+      ],
+      "error": null,
+      "parts": [
+        {
+          "type": "tool",
+          "id": "call_2",
+          "name": "bash",
+          "status": "running",
+          "input": "npm test",
+          "output": null,
+          "error": null,
+          "truncated": false,
+          "startedAt": 1797969550500
+        }
+      ],
+      "completedAt": null
+    }
+  ],
+  "nextCursor": "c_3",
+  "pending": {
+    "kind": "permission",
+    "requestId": "per_1",
+    "title": "Run a command",
+    "detail": "In Launch docs",
+    "command": "npm test"
+  },
+  "pendingItems": [
+    {
+      "kind": "permission",
+      "requestId": "per_1",
+      "title": "Run a command",
+      "detail": "In Launch docs",
+      "command": "npm test"
+    }
+  ]
+}

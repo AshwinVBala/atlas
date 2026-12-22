@@ -1,0 +1,12 @@
+{
+  "device": {
+    "id": "dev_AKvYFeJj1HDnZCTz",
+    "platform": "ios",
+    "environment": "production",
+    "name": "Dev's iPhone",
+    "enabled": false,
+    "tokenSuffix": "cdcdcdcd",
+    "createdAt": 1797970699508,
+    "updatedAt": 1797970699510
+  }
+}

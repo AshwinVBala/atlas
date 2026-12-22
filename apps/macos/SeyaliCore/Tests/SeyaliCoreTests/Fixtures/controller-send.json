@@ -1,0 +1,9 @@
+{
+  "state": "sent",
+  "requestId": "rsr_a65a9c60556236d69db61f8be593010a",
+  "commandId": "rsc_0967aa16d5be79a57e9a65ff816ef609",
+  "sessionRef": "srf_YRCLdpWzM0HGU79pIyitOymG8PtxMYhl",
+  "action": "send",
+  "messageId": "msg_k3j2h1",
+  "alreadyPresent": false
+}

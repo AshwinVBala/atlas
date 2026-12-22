@@ -1,0 +1,12 @@
+{
+  "target": "desktop",
+  "commandId": "rsc_0967aa16d5be79a57e9a65ff816ef609",
+  "kind": "create",
+  "state": "queued",
+  "computerId": "mac-3f2a9c1e-5b7d-4e0a-9c11-2b8e6f40d7a1",
+  "workspaceId": "ws_docs",
+  "sessionId": null,
+  "sessionRef": null,
+  "expiresAt": "2026-12-22T20:33:19.295Z",
+  "error": null
+}

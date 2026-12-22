@@ -1,0 +1,5 @@
+{
+  "error": "desktop_offline",
+  "message": "This computer is offline. Open Seyali Agent on it, or try again when it's back.",
+  "retryable": true
+}

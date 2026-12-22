@@ -1,0 +1,9 @@
+# Filled at build time by Scripts/app-icon.sh from branding/paraframes-logo.png or the placeholder.
+SeyaliMobile/Assets.xcassets/AppIcon.appiconset/*.png
+SeyaliMobile/Assets.xcassets/AppIcon.appiconset/.source
+SeyaliMobile/Assets.xcassets/Logo.imageset/*.png
+# Xcode state
+xcuserdata/
+*.xcuserstate
+DerivedData/
+build/

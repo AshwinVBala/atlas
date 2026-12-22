@@ -1,0 +1,9 @@
+{
+  "state": "stopped",
+  "requestId": "rsr_3320af744ad9bb4cc279cb1c0a8ae2c7",
+  "commandId": "rsc_0967aa16d5be79a57e9a65ff816ef609",
+  "sessionRef": "srf_YRCLdpWzM0HGU79pIyitOymG8PtxMYhl",
+  "action": "stop",
+  "stopped": true,
+  "reason": null
+}

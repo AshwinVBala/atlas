@@ -1,0 +1,5 @@
+{
+  "error": "always_not_supported",
+  "message": "From a phone you can allow a request once or reject it. Allowing it always is only offered on the computer.",
+  "retryable": false
+}

@@ -1,0 +1,24 @@
+{
+  "devices": [
+    {
+      "id": "dev_qdjlTCss0D0Oi57B",
+      "platform": "ios",
+      "environment": "sandbox",
+      "name": "Dev's iPhone",
+      "enabled": true,
+      "tokenSuffix": "abababab",
+      "createdAt": 1797970699261,
+      "updatedAt": 1797970699261
+    },
+    {
+      "id": "dev_AKvYFeJj1HDnZCTz",
+      "platform": "ios",
+      "environment": "production",
+      "name": "Dev's iPhone",
+      "enabled": false,
+      "tokenSuffix": "cdcdcdcd",
+      "createdAt": 1797970699508,
+      "updatedAt": 1797970699510
+    }
+  ]
+}

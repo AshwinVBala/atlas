@@ -1,0 +1,205 @@
+{
+  "ceiling": "all",
+  "optIn": false,
+  "computers": [
+    {
+      "computerId": "mac-3f2a9c1e-5b7d-4e0a-9c11-2b8e6f40d7a1",
+      "label": "Dev's MacBook Pro",
+      "platform": "darwin",
+      "appVersion": "1.0.0",
+      "online": true,
+      "lastSeenAt": "2026-12-22T20:23:19.339Z",
+      "supportsAccess": true,
+      "canAnswer": true,
+      "access": "all",
+      "chosen": true,
+      "effectiveAccess": "all",
+      "sessionsUpdatedAt": "2026-12-22T20:23:19.260Z",
+      "workspaces": [
+        {
+          "workspaceId": "ws_docs",
+          "name": "Launch docs",
+          "active": true
+        },
+        {
+          "workspaceId": "ws_site",
+          "name": "Website",
+          "active": false
+        }
+      ]
+    },
+    {
+      "computerId": "win-0b6d2a51-7c4e-4f3a-8a12-5e9d0c3b7f68",
+      "label": "Dev's PC",
+      "platform": "win32",
+      "appVersion": "1.0.0",
+      "online": false,
+      "lastSeenAt": "2026-12-22T20:18:19.252Z",
+      "supportsAccess": true,
+      "canAnswer": true,
+      "access": "created",
+      "chosen": true,
+      "effectiveAccess": "created",
+      "sessionsUpdatedAt": "2026-12-22T20:18:19.253Z",
+      "workspaces": [
+        {
+          "workspaceId": "ws_books",
+          "name": "Books",
+          "active": true
+        }
+      ]
+    }
+  ],
+  "sessions": [
+    {
+      "key": "srf_89Eg8Ti69riZiXt63Zxp89Yx0N5Qy8Nu",
+      "sessionRef": "srf_89Eg8Ti69riZiXt63Zxp89Yx0N5Qy8Nu",
+      "computerId": "mac-3f2a9c1e-5b7d-4e0a-9c11-2b8e6f40d7a1",
+      "computerLabel": "Dev's MacBook Pro",
+      "workspaceId": "ws_docs",
+      "workspaceName": "Launch docs",
+      "sessionId": "ses_log",
+      "title": "Summarize the changelog",
+      "origin": "remote",
+      "reach": "reachable",
+      "commandId": "rsc_70d6e9f77ca6e73901ea90c63c8ef0cb",
+      "state": "error",
+      "waitingFor": null,
+      "pending": null,
+      "pendingDetail": null,
+      "latestStep": null,
+      "preview": null,
+      "error": {
+        "code": "execution_failed",
+        "message": "The model provider is unavailable."
+      },
+      "updatedAt": "2026-12-22T20:23:19.340Z"
+    },
+    {
+      "key": "command:rsc_231a0e9d9fbf65d80b6ad1a0476a660b",
+      "sessionRef": null,
+      "computerId": "mac-3f2a9c1e-5b7d-4e0a-9c11-2b8e6f40d7a1",
+      "computerLabel": "Dev's MacBook Pro",
+      "workspaceId": "ws_site",
+      "workspaceName": "Website",
+      "sessionId": null,
+      "title": "Broken links",
+      "origin": "remote",
+      "reach": "connecting",
+      "commandId": "rsc_231a0e9d9fbf65d80b6ad1a0476a660b",
+      "state": "starting",
+      "waitingFor": null,
+      "pending": null,
+      "pendingDetail": null,
+      "latestStep": null,
+      "preview": null,
+      "error": null,
+      "updatedAt": "2026-12-22T20:23:19.331Z"
+    },
+    {
+      "key": "srf_DqY1JMKXnJpIauSi9G3atna16ha5sD19",
+      "sessionRef": "srf_DqY1JMKXnJpIauSi9G3atna16ha5sD19",
+      "computerId": "mac-3f2a9c1e-5b7d-4e0a-9c11-2b8e6f40d7a1",
+      "computerLabel": "Dev's MacBook Pro",
+      "workspaceId": "ws_site",
+      "workspaceName": "Website",
+      "sessionId": "ses_tone",
+      "title": "Pick a tone for the homepage",
+      "origin": "remote",
+      "reach": "reachable",
+      "commandId": "rsc_e8d65724511880788aa0ab7a1499c832",
+      "state": "waiting",
+      "waitingFor": "question",
+      "pending": {
+        "kind": "question",
+        "requestId": "q_1",
+        "question": "Which tone should the homepage use?",
+        "options": [
+          "Formal",
+          "Friendly"
+        ],
+        "multiple": false,
+        "custom": true,
+        "questionCount": 1
+      },
+      "pendingDetail": {
+        "kind": "question",
+        "requestId": "q_1",
+        "questions": [
+          {
+            "header": "Tone",
+            "question": "Which tone should the homepage use?",
+            "options": [
+              {
+                "label": "Formal",
+                "description": "Plain and exact"
+              },
+              {
+                "label": "Friendly",
+                "description": ""
+              }
+            ],
+            "multiple": false,
+            "custom": true
+          }
+        ]
+      },
+      "latestStep": "Ask a question",
+      "preview": null,
+      "error": null,
+      "updatedAt": "2026-12-22T20:23:19.329Z"
+    },
+    {
+      "key": "srf_YRCLdpWzM0HGU79pIyitOymG8PtxMYhl",
+      "sessionRef": "srf_YRCLdpWzM0HGU79pIyitOymG8PtxMYhl",
+      "computerId": "mac-3f2a9c1e-5b7d-4e0a-9c11-2b8e6f40d7a1",
+      "computerLabel": "Dev's MacBook Pro",
+      "workspaceId": "ws_docs",
+      "workspaceName": "Launch docs",
+      "sessionId": "ses_launch",
+      "title": "Draft the launch email",
+      "origin": "remote",
+      "reach": "reachable",
+      "commandId": "rsc_0967aa16d5be79a57e9a65ff816ef609",
+      "state": "waiting",
+      "waitingFor": "permission",
+      "pending": {
+        "kind": "permission",
+        "requestId": "per_1",
+        "title": "Run a command"
+      },
+      "pendingDetail": {
+        "kind": "permission",
+        "requestId": "per_1",
+        "title": "Run a command",
+        "detail": "In Launch docs",
+        "command": "npm test"
+      },
+      "latestStep": "Run a command",
+      "preview": null,
+      "error": null,
+      "updatedAt": "2026-12-22T20:23:19.320Z"
+    },
+    {
+      "key": "srf_A9KeR1P74ppMQjgyWrqVNBjCnJsIb4tl",
+      "sessionRef": "srf_A9KeR1P74ppMQjgyWrqVNBjCnJsIb4tl",
+      "computerId": "mac-3f2a9c1e-5b7d-4e0a-9c11-2b8e6f40d7a1",
+      "computerLabel": "Dev's MacBook Pro",
+      "workspaceId": "ws_docs",
+      "workspaceName": "Launch docs",
+      "sessionId": "ses_local1",
+      "title": "Quarterly numbers",
+      "origin": "local",
+      "reach": "attachable",
+      "commandId": null,
+      "state": "idle",
+      "waitingFor": null,
+      "pending": null,
+      "pendingDetail": null,
+      "latestStep": null,
+      "preview": null,
+      "error": null,
+      "updatedAt": "2026-12-22T20:22:19.258Z"
+    }
+  ]
+}

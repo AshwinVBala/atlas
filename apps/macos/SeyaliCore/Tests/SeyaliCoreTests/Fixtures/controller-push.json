@@ -1,0 +1,74 @@
+[
+  {
+    "host": "api.sandbox.push.apple.com",
+    "topic": "org.paraframes.seyali-agent.ios",
+    "collapseId": "srf_YRCLdpWzM0HGU79pIyitOymG8PtxMYhl",
+    "payload": {
+      "aps": {
+        "alert": {
+          "title": "Seyali Agent",
+          "body": "A session needs your approval"
+        },
+        "sound": "default",
+        "thread-id": "srf_YRCLdpWzM0HGU79pIyitOymG8PtxMYhl"
+      },
+      "sessionRef": "srf_YRCLdpWzM0HGU79pIyitOymG8PtxMYhl",
+      "computerId": "mac-3f2a9c1e-5b7d-4e0a-9c11-2b8e6f40d7a1",
+      "kind": "permission"
+    }
+  },
+  {
+    "host": "api.sandbox.push.apple.com",
+    "topic": "org.paraframes.seyali-agent.ios",
+    "collapseId": "srf_DqY1JMKXnJpIauSi9G3atna16ha5sD19",
+    "payload": {
+      "aps": {
+        "alert": {
+          "title": "Seyali Agent",
+          "body": "A session has a question for you"
+        },
+        "sound": "default",
+        "thread-id": "srf_DqY1JMKXnJpIauSi9G3atna16ha5sD19"
+      },
+      "sessionRef": "srf_DqY1JMKXnJpIauSi9G3atna16ha5sD19",
+      "computerId": "mac-3f2a9c1e-5b7d-4e0a-9c11-2b8e6f40d7a1",
+      "kind": "question"
+    }
+  },
+  {
+    "host": "api.sandbox.push.apple.com",
+    "topic": "org.paraframes.seyali-agent.ios",
+    "collapseId": "srf_89Eg8Ti69riZiXt63Zxp89Yx0N5Qy8Nu",
+    "payload": {
+      "aps": {
+        "alert": {
+          "title": "Seyali Agent",
+          "body": "A session failed"
+        },
+        "sound": "default",
+        "thread-id": "srf_89Eg8Ti69riZiXt63Zxp89Yx0N5Qy8Nu"
+      },
+      "sessionRef": "srf_89Eg8Ti69riZiXt63Zxp89Yx0N5Qy8Nu",
+      "computerId": "mac-3f2a9c1e-5b7d-4e0a-9c11-2b8e6f40d7a1",
+      "kind": "failed"
+    }
+  },
+  {
+    "host": "api.sandbox.push.apple.com",
+    "topic": "org.paraframes.seyali-agent.ios",
+    "collapseId": "srf_YRCLdpWzM0HGU79pIyitOymG8PtxMYhl",
+    "payload": {
+      "aps": {
+        "alert": {
+          "title": "Seyali Agent",
+          "body": "A session finished"
+        },
+        "sound": "default",
+        "thread-id": "srf_YRCLdpWzM0HGU79pIyitOymG8PtxMYhl"
+      },
+      "sessionRef": "srf_YRCLdpWzM0HGU79pIyitOymG8PtxMYhl",
+      "computerId": "mac-3f2a9c1e-5b7d-4e0a-9c11-2b8e6f40d7a1",
+      "kind": "finished"
+    }
+  }
+]

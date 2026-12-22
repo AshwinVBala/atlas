@@ -135,6 +135,32 @@ test("the native Mac app gets its own callback scheme, kept through single sign-
   assert.match(link(await (await get("/desktop/sign-in", { cookie })).text()), /^openwork:\/\/den-auth\?/)
 })
 
+test("the iPhone app signs in through its own callback scheme and gets a personal key that reaches its sessions", async () => {
+  const { t, get, cookie, den, exchange } = desktopReady()
+  const returnTo = "/desktop/sign-in?desktopScheme=seyali-mobile"
+  const anonymous = await get(returnTo)
+  assert.equal(anonymous.headers.get("location"), `/auth/login?return_to=${encodeURIComponent(returnTo)}`, "the scheme survives the sign-in redirect")
+
+  const page = await (await get(returnTo, { cookie })).text()
+  const link = page.match(/href="([a-z-]+:\/\/den-auth\?[^"]+)"/)?.[1]?.replace(/&amp;/g, "&") ?? ""
+  assert.match(link, /^seyali-mobile:\/\/den-auth\?/)
+  const handoff = new URL(link)
+  assert.equal(handoff.searchParams.get("denBaseUrl"), PUBLIC_URL)
+  const grant = handoff.searchParams.get("grant") ?? ""
+  assert.ok(page.includes(grant), "the page shows the code to paste when the app cannot be opened")
+
+  const exchanged = await exchange(grant)
+  assert.equal(exchanged.status, 200)
+  const { token } = z.object({ token: z.string() }).parse(await exchanged.json())
+  assert.match(token, /^sey_/)
+  const sessions = await den("/v1/sessions", token)
+  assert.equal(sessions.status, 200)
+  assert.deepEqual(z.object({ computers: z.array(z.unknown()), sessions: z.array(z.unknown()) }).parse(await sessions.json()), { computers: [], sessions: [] })
+  const device = await den("/v1/push/devices", token, { method: "POST", body: { token: "ab".repeat(32), environment: "sandbox", name: "iPhone" } })
+  assert.equal(device.status, 201)
+  assert.equal(t.db.prepare("SELECT count(*) AS n FROM push_devices").get()?.n, 1)
+})
+
 test("the desktop app receives one organization provider, pointed at Guard, with only the models the person may use", async () => {
   const { t, den, exchange, grant } = desktopReady()
   await t.admin("PUT", "/policies/models", { premium: ["gpt-*"], defaultModel: "qwen-coder" })

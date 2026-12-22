@@ -1,0 +1,12 @@
+{
+  "target": "desktop",
+  "commandId": "rsc_63f4e5f3fc80fc41f654f33bcdfa2f8c",
+  "kind": "attach",
+  "state": "queued",
+  "computerId": "mac-3f2a9c1e-5b7d-4e0a-9c11-2b8e6f40d7a1",
+  "workspaceId": "ws_docs",
+  "sessionId": "ses_local1",
+  "sessionRef": "srf_A9KeR1P74ppMQjgyWrqVNBjCnJsIb4tl",
+  "expiresAt": "2026-12-22T20:33:19.505Z",
+  "error": null
+}

@@ -1,0 +1,163 @@
+# Seyali for iPhone
+
+A native SwiftUI companion app for Seyali Agent. It shows the agent sessions running on your computers and lets you
+steer them from your phone: follow a transcript live, send a follow-up, stop a turn, allow or deny what the agent
+asks for, answer its questions, and start a new task on a computer. Everything goes through the Seyali Admin Console;
+the phone never talks to a computer directly.
+
+The wire contract is [`apps/seyali-admin/docs/remote-sessions.md`](../seyali-admin/docs/remote-sessions.md) ("Phone
+API"). The networking, models and update rules live in SeyaliCore (`apps/macos/SeyaliCore/Sources/SeyaliCore/Remote/Controller*.swift`),
+shared with the Mac app and tested on Linux.
+
+| Item | Value |
+|---|---|
+| Bundle ID | `org.paraframes.seyali-agent.ios` |
+| Display name | Seyali |
+| Minimum iOS | 17.0, iPhone only |
+| Language | Swift 5 mode, no third-party dependencies |
+| Sign-in callback scheme | `seyali-mobile` |
+
+## Requirements
+
+- Xcode 16 on an Apple silicon Mac.
+- An Apple Developer team that can sign apps with the Push Notifications capability.
+- The company Tailscale network on the iPhone. The console is only reachable inside it; without Tailscale the app
+  shows "The console can't be reached".
+- A computer running Seyali Agent (the Mac app or the desktop app) signed in with the same account, with phone access
+  turned on in its settings. The organization's ceiling for phone access is in the console under Security › Mobile app.
+
+## Build and run on a device
+
+1. Open `apps/ios/SeyaliMobile.xcodeproj`. Xcode resolves the local package `../macos/SeyaliCore`.
+2. Select the `SeyaliMobile` target, then Signing & Capabilities. Pick your team. Signing is automatic; the project
+   ships with `DEVELOPMENT_TEAM` empty on purpose.
+3. Make sure the Push Notifications capability is listed. The entitlements file (`Support/SeyaliMobile.entitlements`)
+   already has `aps-environment` set to `development`; Xcode registers the capability for the App ID.
+4. Choose your iPhone as the run destination and run the `SeyaliMobile` scheme.
+5. On the phone, connect Tailscale, open Seyali, check the console address and tap Sign in. Sign-in finishes in a
+   browser sheet and comes back through `seyali-mobile://den-auth`. If the browser cannot hand the code back, tap
+   "Have a sign-in code?" and paste the code the console's page shows.
+
+The Simulator runs the app but cannot receive push notifications from APNs, and only reaches the console when the Mac
+is on Tailscale.
+
+The app icon is filled at build time by the "Fill App Icon" build phase (`Scripts/app-icon.sh`) from
+`branding/paraframes-logo.png` at the repository root, a 1024x1024 PNG that is kept out of git. Without it the build
+uses `Support/placeholder-icon.png` and prints a warning. The script removes transparency from the app icon, because
+the App Store refuses icons with an alpha channel, so give it a logo with an opaque background. The generated PNGs are
+ignored by git.
+
+If the project needs regenerating, `project.yml` describes the same project for XcodeGen:
+`brew install xcodegen && cd apps/ios && xcodegen generate`.
+
+## Signing in and the console address
+
+The phone signs in as the member, through the console's desktop sign-in:
+`/desktop/sign-in?desktopScheme=seyali-mobile` opens in `ASWebAuthenticationSession`, the console redirects to
+`seyali-mobile://den-auth?grant=...&denBaseUrl=...`, and the app exchanges the grant for its own personal key with
+`POST /api/den/v1/auth/desktop-handoff/exchange`. A link whose `denBaseUrl` is another console is refused. The key is
+kept in the iOS Keychain with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, so it never leaves the phone.
+
+Sign out in Settings removes this iPhone's push registration and revokes the key (`POST /api/den/api/auth/sign-out`).
+Sessions keep running on the computers.
+
+The console address defaults to `https://seyali-admin.internal.paraframes.org`. IT can set it with managed app
+configuration from the MDM: the key `ConsoleURL` (a string) in the app's managed configuration, which the app reads
+from `UserDefaults` under `com.apple.configuration.managed`. A managed address cannot be changed in the app.
+
+## Live updates
+
+- The home screen loads `GET /v1/sessions`, then keeps one event stream open (`GET /v1/remote-sessions/stream`).
+  `snapshot` replaces the list, `computer` and `session` replace one row, and a failed `command` marks a starting task
+  as failed. Pull to refresh loads the list again.
+- An open session reads the console's cached tail (`GET /v1/remote-sessions/tail/{sessionRef}`) to draw at once, asks
+  the computer for the newest page (`POST /v1/remote-sessions/read`), then follows a stream filtered to that session,
+  whose `session` events carry the transcript tail as the computer reports it.
+- A stream that ends or fails reconnects after 1, 2, 4, 8, 16, then 30 seconds; the wait starts over once a
+  connection delivered an event. A stream with no byte for 60 seconds counts as dead (the console sends a keepalive
+  every 25 seconds). A `401` stops for good and returns to the sign-in screen.
+- Streams run only while the app is in the foreground. Going to the background closes them; coming back reconnects
+  and reloads the list.
+
+## Push notifications
+
+The console sends a notification when a session the phone started or attached needs an approval, asks a question,
+finishes or fails. The payload has no task content: a fixed alert ("A session needs your approval"), `thread-id` set
+to the session's `sessionRef`, and `{sessionRef, computerId, kind}`. Tapping one opens that session and loads it from
+the console. The app badge is the number of sessions waiting on you (approvals and questions).
+
+### Console setup
+
+In the console, Security › Mobile app, an admin enters the Apple Team ID, the Key ID and the `.p8` APNs
+authentication key (Apple Developer, Certificates, Identifiers & Profiles, Keys, with Apple Push Notifications
+service enabled; one key works for both environments), the bundle ID `org.paraframes.seyali-agent.ios`, and the
+default environment. Send test checks the setup.
+
+### Which APNs environment the phone registers with
+
+A device token belongs to one APNs environment, and the console must send to the matching one. The app registers
+its token with `POST /v1/push/devices` and an explicit `environment`:
+
+- The build setting `SEYALI_APNS_ENVIRONMENT` is `sandbox` for Debug and `production` for Release. It reaches the app
+  as the `SeyaliAPNsEnvironment` Info.plist key.
+- A build signed with a development provisioning profile always gets sandbox tokens, even a Release build run from
+  Xcode. So when the app has an `embedded.mobileprovision`, its `aps-environment` entitlement decides: `development`
+  means sandbox, `production` means production.
+- App Store and TestFlight builds have no embedded profile and use the build setting: production.
+
+The entitlements file says `development`; exporting for App Store Connect or TestFlight signs the app with
+`production`. The token is registered again on every launch and every return to the foreground, so the console
+always has the current one.
+
+### Muting this iPhone
+
+Settings › Notifications on this iPhone mutes the device on the console (`PATCH /v1/push/devices/{id}` with
+`enabled: false`) without removing it. If iOS has notifications turned off for the app, Settings says so and links
+to iOS Settings.
+
+## TestFlight
+
+1. Set the team, then raise `CURRENT_PROJECT_VERSION` (and `MARKETING_VERSION` for a new version).
+2. Product › Archive with the `SeyaliMobile` scheme (Release).
+3. In the Organizer, Distribute App, App Store Connect. Xcode signs with a distribution profile and
+   `aps-environment` set to `production`.
+4. In App Store Connect, add testers. `ITSAppUsesNonExemptEncryption` is `false` (the app only uses HTTPS), so no
+   export compliance question is asked.
+5. Make sure the console's Security › Mobile app has the bundle ID above. TestFlight builds register production
+   tokens.
+
+## Code
+
+| Path | What it is |
+|---|---|
+| `SeyaliMobile/App` | App entry, app delegate (APNs token, notification taps), `AppModel` (sign-in, list, live stream, navigation) |
+| `SeyaliMobile/Features/SignIn` | The sign-in screen |
+| `SeyaliMobile/Features/Home` | Computers and their sessions |
+| `SeyaliMobile/Features/Session` | Transcript, approval and question cards, composer, Stop, attach |
+| `SeyaliMobile/Features/Chat` | Transcript rendering, adapted from the Mac app (Markdown, steps folded into "Worked for") |
+| `SeyaliMobile/Features/NewTask` | Starting a task on a computer |
+| `SeyaliMobile/Features/Settings` | Account, console, notifications, sign-out |
+| `SeyaliMobile/Design` | The Mac app's design tokens and components for iPhone, light and dark |
+| `SeyaliMobile/Services` | Keychain, preferences and managed configuration, push |
+| `Scripts/record-fixtures.mts` | Records the SeyaliCore test fixtures (`controller-*`) from the real console |
+| `Scripts/live-console.mts` | Serves a real console on `127.0.0.1` with a simulated computer, for the live test |
+
+To check the shared code: `cd apps/macos/SeyaliCore && swift test`. To record the fixtures again after the console
+changes: `node apps/ios/Scripts/record-fixtures.mts` with Node 24, from the repository root.
+
+The live test drives the phone's client against a real console over HTTP: listing, the event streams, starting a
+task, approving, reading, sending, stopping, attaching, push devices and sign-out. Start
+`node apps/ios/Scripts/live-console.mts`, export the two variables it prints, then run
+`swift test --filter ControllerLiveConsoleTests` in `apps/macos/SeyaliCore`. Without the variables the test is
+skipped.
+
+## Not implemented
+
+- Moving a session to the cloud when the computer sleeps, and back. Sessions run only on the member's computers.
+- Renaming or archiving sessions, and choosing a model for a follow-up. The console has no route for them.
+- Allowing a permission "always". The protocol refuses it from a phone.
+- Attachments and images in prompts.
+- iPad and Mac Catalyst layouts. The app is iPhone only.
+- Notification actions (Allow from the notification). A content-free notification has nothing to show, so the app
+  opens the session instead.
+- Widgets, Live Activities and background refresh.

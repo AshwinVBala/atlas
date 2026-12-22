@@ -43,7 +43,7 @@ const GRANT_LIFETIME_MS = 5 * 60_000
 const ORG_FEATURES = { artifactShareLinks: true, artifactStorage: true, artifactWindows: true, automationSimpleReview: true }
 const NO_ACTIVATION_CHECKLIST = { steps: [], dismissed: true }
 const DAY = 86_400_000
-const DESKTOP_SCHEMES = ["openwork", "openwork-dev", "seyali-agent"] as const
+const DESKTOP_SCHEMES = ["openwork", "openwork-dev", "seyali-agent", "seyali-mobile"] as const
 
 function desktopScheme(value: string | undefined) {
   return DESKTOP_SCHEMES.find((scheme) => scheme === value) ?? "openwork"
