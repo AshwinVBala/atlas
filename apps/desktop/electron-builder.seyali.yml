@@ -1,6 +1,7 @@
-# Seyali Agent by ParaFrames: an enterprise build with the ParaFrames brand.
-# Build it with `make desktop` from the repository root (see SETUP_SEYALI_AGENT.md), which compiles the `seyali`
-# engine, bundles it as the app's engine, and copies the ParaFrames logo into branding/.
+# Seyali Agent by ParaFrames: an enterprise build with the ParaFrames brand, for Windows only.
+# The Mac app is the native SwiftUI app in apps/macos; it does not use this config.
+# Build it with `make desktop` on Windows from the repository root (see SETUP_SEYALI_AGENT.md), which compiles the
+# Windows `seyali` engine, bundles it as the app's engine, and copies the ParaFrames logo into branding/.
 extends: ./electron-builder.base.yml
 appId: org.paraframes.seyali-agent
 productName: Seyali Agent
@@ -12,31 +13,20 @@ extraMetadata:
   openworkBrand:
     appName: Seyali Agent
     appIdentifier: org.paraframes.seyali-agent
+    # The app registers seyali-agent:// and openwork:// for the signed-in Windows user when it starts
+    # (app.setAsDefaultProtocolClient in electron/main.mjs). Den's sign-in hands off to openwork://den-auth, and the
+    # app rewrites seyali-agent:// links to it internally. NSIS installers do not register URL schemes themselves.
     protocolScheme: seyali-agent
     cliCommand: seyali
     # Replaces "Den" and "OpenWork Cloud" in the app: the organization server is ParaFrames' own console.
     controlPlaneName: Seyali Admin Console
-    # The sidebar logo; `files` below packages it at the same path.
+    # The sidebar, window and taskbar logo; `files` below packages it at the same path.
     logo: branding/seyali/icon.png
 files:
   - branding/seyali/icon.png
-protocols:
-  - name: Seyali Agent
-    schemes:
-      - seyali-agent
-      # Den's sign-in hands off to openwork://den-auth; the app rewrites seyali-agent:// links to it internally.
-      - openwork
 # ParaFrames IT distributes updates; the app never reads a public release feed.
 publish: null
-mac:
-  icon: branding/seyali/icon.png
-  extendInfo:
-    NSMicrophoneUsageDescription: Seyali Agent uses the microphone when you allow a page to access audio input.
-    NSAppleEventsUsageDescription: Seyali Agent controls this app with a script when you approve a computer use task.
-    NSSpeechRecognitionUsageDescription: Seyali Agent turns your speech into text on this Mac when you dictate a message.
 win:
+  # electron-builder converts this PNG to the .exe and installer icon (.ico); it must be at least 256x256.
   icon: branding/seyali/icon.png
-linux:
-  icon: branding/seyali/icon.png
-  executableName: seyali-agent
 artifactName: seyali-agent-${os}-${arch}-${version}.${ext}

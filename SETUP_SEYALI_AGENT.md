@@ -5,9 +5,9 @@ Seyali Agent is ParaFrames' replacement for Claude Code and Codex. It ships as t
 | Program | Who uses it | Built from |
 |---|---|---|
 | **`seyali`**, a terminal agent (`seyali`, `seyali run "…"`, `seyali models`) | developers | `vendor/opencode` (OpenCode v2.4.6, MIT, vendored) |
-| **Seyali Agent**, a desktop app (`.dmg`, `.exe`, `.AppImage`) | developers and interns | `apps/desktop`, `apps/app`, `apps/server` (OpenWork, MIT) |
+| **Seyali Agent** for Windows, a desktop app (`.exe` installer) | developers and interns | `apps/desktop`, `apps/app`, `apps/server` (OpenWork, MIT) |
 
-The desktop app runs the same `seyali` binary as its engine, and it can install `seyali` on the user's PATH.
+The Windows app runs the same `seyali` binary as its engine, and it can install `seyali` on the user's PATH. Seyali Agent for Mac is a separate native SwiftUI app in `apps/macos`; its own docs cover building and shipping it.
 
 ```
  laptop                                           ParaFrames network
@@ -65,9 +65,8 @@ Read this before telling anyone "nothing can leave".
 | Bun | 1.4.4 (`vendor/opencode/package.json` → `packageManager`) | builds `seyali` |
 | Node.js | 24.x (`.nvmrc`) | builds the desktop app |
 | pnpm | 11.x | desktop app dependencies |
-| macOS + Xcode CLT | for the `.dmg` | signing and notarization |
-| Windows 10/11 + Git Bash | for the `.exe` | NSIS installer, `make` |
-| Linux x64 | for the `.AppImage` | |
+| Windows 10/11 x64, Git for Windows (Git Bash) and GNU make | for the Windows `.exe` | builds the NSIS installers; `make cli` and `make cli-all` also run on macOS and Linux |
+| PowerShell 7 (`pwsh`) and Azure Artifact Signing | for a signed `.exe` | see **Signing** below |
 
 The build downloads packages from npm and GitHub (release assets for Bun, ripgrep and the pinned OpenCode v1 archive, plus one dependency, `ghostty-web`, fetched straight from GitHub). Run it on a CI runner with that access, not on developer laptops.
 
@@ -105,28 +104,53 @@ dist/seyali/cli/linux-x64/seyali --version    # seyali v0.1.0
 
 `x64` builds need AVX2, which almost every machine from 2015 on has. For older CPUs, build the `-baseline` variant (`TARGET=linux-x64-baseline`).
 
-### The Seyali Agent desktop installer
+### The Seyali Agent installer for Windows
 
-Run on each OS for its installer:
+The Electron app in `apps/desktop` is the Windows build of Seyali Agent. The Mac app is the native app in `apps/macos`, built with Xcode.
+
+Run on a Windows 10/11 x64 machine, in Git Bash:
 
 ```bash
-make desktop      # → apps/desktop/dist-electron/seyali-agent-<os>-<arch>-<version>.{dmg,exe,AppImage}
+make desktop                  # → apps/desktop/dist-electron/seyali-agent-win-x64-<version>.exe and seyali-agent-win-arm64-<version>.exe
+make desktop WIN_ARCHS=x64    # the x64 installer only
 ```
 
 `make desktop` does the following:
-1. `pnpm install`.
-2. Copies the logo to `apps/desktop/branding/seyali/icon.png`. The installer, the window, dock and taskbar icons, notifications and every logo in the app use it.
-3. Builds `seyali` for this OS and installs it as the app's engine (`apps/desktop/scripts/prepare-sidecar.mjs` with `SEYALI_ENGINE_BINARY`) instead of downloading upstream OpenCode v2.
-4. Packages with `apps/desktop/electron-builder.seyali.yml`:
-   - app name **Seyali Agent**
-   - bundle ID `org.paraframes.seyali-agent`
-   - URL scheme `seyali-agent://` (`openwork://` is also registered, because Den's sign-in hands off on it)
-   - Linux executable `seyali-agent`
-   - no public update feed
+1. Stops unless it runs on Windows (see **Why Windows** below), then runs `pnpm install`.
+2. Checks the logo (a square PNG of at least 256×256 and at most 512 KB) and copies it to `apps/desktop/branding/seyali/icon.png`. electron-builder converts it to the `.ico` of the app and the installer. The window and taskbar icons, notifications and every logo in the app use it too.
+3. For each CPU in `WIN_ARCHS` (default `x64 arm64`):
+   - builds `seyali.exe` for that CPU (`make cli TARGET=windows-x64` or `windows-arm64`) and installs it as the app's engine (`apps/desktop/scripts/prepare-sidecar.mjs` with `SEYALI_ENGINE_BINARY`) instead of downloading upstream OpenCode v2
+   - runs `pnpm run package:electron:seyali --x64` (or `--arm64`), which packages with `apps/desktop/electron-builder.seyali.yml` and `--win`
+   - refuses the installer if its engine is not this build's `seyali`: the checksum and version in the packaged `versions.json` must match, and on a matching CPU `seyali.exe --version` must report `SEYALI_VERSION`
+4. The installer it produces:
+   - app name **Seyali Agent**, app ID `org.paraframes.seyali-agent`
+   - NSIS, installed per user in `%LOCALAPPDATA%\Programs\Seyali Agent`, no administrator rights needed
+   - URL schemes `seyali-agent://` and `openwork://` (Den's sign-in hands off on it), which the app registers for the user when it starts; the NSIS installer does not register URL schemes
+   - no public update feed: the app runs in managed updates mode
 
-**Signing.** Unsigned installers trigger Gatekeeper and SmartScreen warnings. Set electron-builder's standard variables before `make desktop`:
-- macOS: `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`
-- Windows: `CSC_LINK`, `CSC_KEY_PASSWORD`, or your signing service
+**Why Windows.** pnpm installs the app's native modules (SQLite, the terminal, the sandbox) for the operating system that runs `pnpm install` (`supportedArchitectures` in `pnpm-workspace.yaml`), and electron-builder runs the NSIS installer it has built to write the uninstaller, which needs Wine on macOS and Linux. A Windows installer packaged on a Mac or a Linux machine would carry that system's native modules and fail on Windows, so `make desktop` stops there. In CI, use a Windows runner, as upstream OpenWork does. One x64 machine packages both CPUs.
+
+**Signing.** Unsigned installers trigger SmartScreen warnings. The build signs the app's `.exe`, `.dll` and `.node` files, the uninstaller and the installer through `apps/desktop/scripts/windows-sign.cjs`, which calls `scripts/release/windows-signatures.ps1` with Azure Artifact Signing (formerly Trusted Signing). electron-builder's `CSC_LINK` and `WIN_CSC_LINK` are not read. On the build machine:
+1. Install the signing module in PowerShell 7: `Install-Module ArtifactSigning -RequiredVersion 0.1.8`.
+2. Sign in to Azure (`az login`, or `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and a secret or federated token) as an identity with the certificate profile signer role on your Artifact Signing account.
+3. Set these, then run `make desktop`:
+
+```bash
+export SIGN_WINDOWS=true
+export AZURE_ARTIFACT_SIGNING_ENDPOINT=https://<region>.codesigning.azure.net
+export AZURE_ARTIFACT_SIGNING_ACCOUNT=<account>
+export AZURE_ARTIFACT_SIGNING_CERTIFICATE_PROFILE=<certificate profile>
+export WINDOWS_PRESERVED_SIGNATURES="$TEMP/seyali-preserved-signatures.jsonl"   # lists files that keep their vendor's signature
+```
+
+Check the result in PowerShell:
+
+```powershell
+Get-AuthenticodeSignature apps\desktop\dist-electron\seyali-agent-win-x64-0.1.0.exe
+pwsh -File scripts/release/windows-signatures.ps1 -Mode Verify -Path apps/desktop/dist-electron/win-unpacked -Installer apps/desktop/dist-electron/seyali-agent-win-x64-0.1.0.exe
+```
+
+To sign with a certificate of your own (a `.pfx` or a hardware token) instead, change `windows-sign.cjs`; without `SIGN_WINDOWS=true` the installers are unsigned.
 
 ### Tests
 
@@ -141,12 +165,21 @@ This runs the engine's config and policy tests (including `core/test/config/para
 ## 4. Distribute
 
 1. Put the signed installers and `dist/seyali/cli/*` (with `SHA256SUMS`) on an internal share or MDM.
-2. **Desktop users:**
-   - Install Seyali Agent and sign in with their company account (`@paraframes.org`, `@intern.paraframes.org` or `@guest.paraframes.org`).
-   - Developers: **Seyali Agent → Install "seyali" Command in PATH** (macOS app menu; **File** menu on Windows and Linux) links the app's engine as `seyali`:
-     - macOS: `/usr/local/bin/seyali`, after an administrator prompt
-     - Linux: `~/.local/bin/seyali`
-     - Windows: `%LOCALAPPDATA%\Programs\Seyali Agent\bin\seyali.cmd`, added to the user's PATH
+2. **Windows desktop users:**
+   - Install Seyali Agent. The installer needs no administrator rights and installs for the signed-in user. With Intune or another MDM, deploy it as a Win32 app that installs in the user's context, silently: `seyali-agent-win-x64-<version>.exe /S`.
+   - Point the first launch at your Den: write `%LOCALAPPDATA%\openwork\desktop-bootstrap.json` for each user (the folder is `openwork` in every build; `%XDG_CONFIG_HOME%\openwork\` wins when that variable is set, and `OPENWORK_DESKTOP_BOOTSTRAP_PATH` selects another file). The file belongs to the user and only fills in the server address; it is not a policy.
+
+     ```json
+     {
+       "baseUrl": "https://den.internal.paraframes.org",
+       "requireSignin": true,
+       "writtenAt": "2027-01-01T00:00:00.000Z"
+     }
+     ```
+
+   - People sign in with their company account (`@paraframes.org`, `@intern.paraframes.org` or `@guest.paraframes.org`).
+   - Developers: **File → Install "seyali" Command in PATH** links the app's engine as `%LOCALAPPDATA%\Programs\Seyali Agent\bin\seyali.cmd` and adds it to the user's PATH.
+   - Mac users install the native app from `apps/macos`.
 3. **Terminal-only developers:** copy `seyali` onto their PATH, or install it with your MDM.
 4. **Push a system policy with MDM** (recommended). It ranks above the baseline, so this is also where IT relaxes or tightens rules:
 

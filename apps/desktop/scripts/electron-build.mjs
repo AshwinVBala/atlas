@@ -15,6 +15,14 @@ const packagedRuntimeRoot = resolve(desktopRoot, ".electron-runtime", "node_modu
 const sentryBuildConfigPath = resolve(desktopRoot, ".electron-runtime", "openwork-sentry.json");
 
 const pnpmCmd = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+// A branded build (`--brand-config electron-builder.<brand>.yml`) bakes that brand into the renderer.
+// It is an argument, not an environment prefix, so the package script also runs under Windows cmd.exe.
+const brandConfigIndex = process.argv.indexOf("--brand-config");
+const brandConfig = brandConfigIndex >= 0 ? process.argv[brandConfigIndex + 1] : undefined;
+if (brandConfigIndex >= 0 && !brandConfig) {
+  process.stderr.write("--brand-config needs the path of an electron-builder config.\n");
+  process.exit(1);
+}
 const nodeCmd = process.execPath;
 
 function needsShell(command) {
@@ -82,6 +90,7 @@ run(pnpmCmd, ["--filter", "@openwork/headless-threads", "build"], repoRoot);
 // inside the packaged .app bundle.
 run(pnpmCmd, ["--filter", "@openwork/app", "build"], repoRoot, {
   OPENWORK_ELECTRON_BUILD: "1",
+  ...(brandConfig ? { OPENWORK_DESKTOP_BRAND_CONFIG: resolve(desktopRoot, brandConfig) } : {}),
 });
 // Relocate repository constants for every compiled server module, including v2.
 const serverDistDir = resolve(repoRoot, "apps", "server", "dist");

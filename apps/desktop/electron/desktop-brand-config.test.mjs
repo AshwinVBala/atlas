@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { parse } from "yaml";
 import { brandAppIconPath, brandDocumentHtml, brandLogoDataUrl, readBuilderConfigDistribution, rendererDistributionInfo } from "./desktop-brand-config.mjs";
 
 const desktopRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -15,6 +16,19 @@ test("the Seyali builder config resolves to the branded enterprise distribution"
   assert.equal(distribution.appName, "Seyali Agent");
   assert.equal(distribution.controlPlaneName, "Seyali Admin Console");
   assert.equal(distribution.logo, "branding/seyali/icon.png");
+});
+
+test("the Seyali build packages only Windows, with the brand logo as its icon", () => {
+  const config = parse(readFileSync(path.join(desktopRoot, "electron-builder.seyali.yml"), "utf8"));
+  const logo = config.extraMetadata.openworkBrand.logo;
+  // The Mac app is the native app in apps/macos; this Electron build is the Windows app.
+  for (const key of ["mac", "dmg", "mas", "linux", "appImage", "deb", "rpm", "snap"]) assert.equal(key in config, false, key);
+  assert.equal(config.win.icon, logo);
+  assert.ok(config.files.includes(logo));
+  const scripts = JSON.parse(readFileSync(path.join(desktopRoot, "package.json"), "utf8")).scripts;
+  assert.match(scripts["package:electron:seyali"], /--config electron-builder\.seyali\.yml --win$/);
+  // cmd.exe runs package scripts on Windows and cannot read a POSIX `NAME=value command` prefix.
+  assert.match(scripts["package:electron:seyali"], /^pnpm run build:electron --brand-config electron-builder\.seyali\.yml && /);
 });
 
 test("the stock builder config stays unbranded OpenWork", () => {
