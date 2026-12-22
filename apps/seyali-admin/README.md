@@ -11,6 +11,7 @@ SQLite database; it does not use or change anything under `ee/`.
 | Sign-in | `/auth/login`, `/auth/callback`, `/auth/logout` | Browsers (OpenID Connect) |
 | Provisioning | `/scim/v2/*` | The identity provider (SCIM token) |
 | Console UI | `/` | Admins and members |
+| Artifact links | `/artifacts/<app id>` | Members' browsers (console session) |
 
 ## Run
 
@@ -238,6 +239,43 @@ the result. Requests and results pass through Slack, which is outside your infra
 - Runs go through the cloud worker, so they get the member's models, budgets, DLP and agent rules. Without a
   running worker the bot says so instead of starting anything.
 - Every delivery is acknowledged; an event Slack delivers twice is handled once. Starts and refusals are audited.
+
+## Artifacts
+
+Artifacts are interactive views an agent builds in chat. The agent calls `prepare_app` for a starter, then
+`create_app` with one React module (TSX that `export default`s a component), optional CSS, and a plain text
+fallback. Later it uses `read_app` and `update_app`, which needs the current revision id so two edits cannot
+overwrite each other. Every revision is kept.
+
+- **Build.** The console bundles the module with React and the MCP Apps bridge into one HTML page with esbuild:
+  inline script and styles, no external files, and a policy that blocks network requests. The module may import
+  only `react`, `react-dom` and `@modelcontextprotocol/ext-apps`. A page over 1.5 MiB, or a build over 30 seconds,
+  is refused. Build errors go back to the agent with file positions so it can fix them. The component receives
+  `callTool(name, args)` and `storage` (`read`, `insert`, `update`, `remove`, `available`).
+- **Serving.** Each artifact is its own MCP server at `/mcp/agent/connections/<app id>`, listed for the desktop in
+  `openwork://connect/mcp-servers/index.json` and `/api/den/v1/mcp-apps`. Its `open_app` tool points at the page
+  (`text/html;profile=mcp-app`). The desktop connects to it directly; the engine never sees it, so the agent
+  rules need no change.
+- **Sharing.** Each artifact lives in its own private library plugin. Its owner shares it from the desktop app with
+  people, groups, or everyone. The organization link (`/artifacts/<app id>`) opens it in a browser for signed-in
+  members who already have access; others are refused, and visitors who are not signed in go to sign-in first.
+  There are no public links or sites.
+- **Saved data.** An artifact can declare up to 8 collections of typed fields. Rows are read and written through
+  the artifact's `storage_read` and `storage_write` tools, or by the agent with `read_app_data` and
+  `write_app_data`. The console checks every value against its field, and enforces each collection's `personal`
+  scope and `creator` edit rule. Limits: 16 KB per row, 10,000 rows and 20 MiB per artifact. Rows follow the
+  owner's retention: under zero data retention nothing is read or saved, and the retention run removes rows
+  older than the owner's transcript period unless a legal hold covers the owner.
+- **Connector tools.** An artifact can declare tools bound to a connector tool as `connector:<connector id>/<tool
+  name>`. The console reads the tool's schema when the artifact is built, and each call runs as the person using
+  the artifact, with their access and key, through the same domain checks as other connector calls. Tools that can
+  change data ask for approval in the desktop app. Workflow and API tools are refused.
+- **Admin.** Library managers see every artifact on the **Artifacts** page, with its owner, audience, revisions
+  and saved rows, and can delete one. Deleting removes its revisions and saved data at once.
+
+In the browser, the page answers the artifact's tool calls through the console with the visitor's session and asks
+before any tool that can change data. It does not support opening links, downloads, display modes, or messages to
+the chat.
 
 ## Compliance
 

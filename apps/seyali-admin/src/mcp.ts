@@ -6,12 +6,42 @@ import { audit } from "./events.ts"
 import type { NodeBindings } from "./http.ts"
 import { authenticate, type Member } from "./identity.ts"
 import { isRecord, record, text, type Json } from "./json.ts"
-import { assertInternalHost, ConnectorError, credentialFor, serverIndex, usableConnection } from "./connectors.ts"
+import { assertInternalHost, canUse, ConnectorError, credentialFor, listConnections, serverIndex, usableConnection } from "./connectors.ts"
 import { createPlugin, findSkill, LibraryError, skillIndex, skillsFor, updateObject } from "./library.ts"
 import { readSettings } from "./settings.ts"
+import { CompileError } from "./artifact-compiler.ts"
+import {
+  createMcpAppInputSchema,
+  mcpAppIdSchema,
+  mcpAppStorageReadInputSchema,
+  mcpAppStorageWriteInputSchema,
+  prepareMcpAppInputSchema,
+  readMcpAppInputSchema,
+  updateMcpAppInputSchema,
+} from "@openwork/types/mcp-app"
+import {
+  ArtifactError,
+  artifactsFor,
+  createArtifact,
+  currentRevision,
+  launchOf,
+  mustOpen,
+  prepareArtifact,
+  readArtifact,
+  readStorage,
+  summaryOf,
+  updateArtifact,
+  writeStorage,
+  type Artifact,
+  type Revision,
+} from "./artifacts.ts"
+import { handleAppServer, jsonSchema, RpcError, structured } from "./artifact-server.ts"
+import { publicUrl } from "./den.ts"
 
 const PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26"]
 const SERVER_INFO = { name: "seyali-library", version: "1.0.0" }
+const AUTHORING = { public: true, site: true, publicName: true, pluginId: true } as const
+const AppData = z.object({ appId: mcpAppIdSchema })
 
 type McpEnv = { Bindings: NodeBindings; Variables: { member: Member } }
 
@@ -56,15 +86,40 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "prepare_app",
+    description:
+      "Start an artifact: an interactive view built with React that opens in the chat and on the person's dashboard. Pass a title and, if it needs them, connector tools (capability connector:<connector id>/<tool name>; search_capabilities lists connectors) and storage collections for saved rows. Returns a starter reactSource and cssSource to edit, then call create_app.",
+    inputSchema: jsonSchema(prepareMcpAppInputSchema),
+  },
+  {
+    name: "create_app",
+    description:
+      "Build and save an artifact. reactSource is one TSX module that export defaults a React component; it may import only react, react-dom and @modelcontextprotocol/ext-apps, and it runs offline in a sandbox. The component receives callTool(name, args) and storage (read, insert, update, remove). Only its owner sees it until they share it. Compile errors come back so you can fix them.",
+    inputSchema: jsonSchema(createMcpAppInputSchema.omit(AUTHORING)),
+  },
+  {
+    name: "update_app",
+    description:
+      "Replace an artifact's code with a new revision. Pass the full reactSource and the revision id read_app returned as expectedRevisionId. Omit tools or storage to keep them; storage null removes the declaration but keeps saved rows.",
+    inputSchema: jsonSchema(updateMcpAppInputSchema.omit({ public: true, site: true, publicName: true })),
+  },
+  {
+    name: "read_app",
+    description: "Read an artifact's current revision, its source code and its storage declaration.",
+    inputSchema: jsonSchema(readMcpAppInputSchema),
+  },
+  {
+    name: "read_app_data",
+    description: "List saved rows of an artifact's collection without opening it.",
+    inputSchema: jsonSchema(mcpAppStorageReadInputSchema.extend(AppData.shape)),
+  },
+  {
+    name: "write_app_data",
+    description: "Add, change or remove one saved row of an artifact's collection.",
+    inputSchema: jsonSchema(mcpAppStorageWriteInputSchema.extend(AppData.shape)),
+  },
 ]
-
-class RpcError extends Error {
-  readonly code: number
-  constructor(code: number, message: string) {
-    super(message)
-    this.code = code
-  }
-}
 
 function textResult(value: string, isError = false) {
   return { content: [{ type: "text", text: value }], ...(isError ? { isError: true } : {}) }
@@ -75,14 +130,57 @@ function libraryUrl(db: Db) {
   return origin ? `${origin}/#library` : null
 }
 
-function callTool(db: Db, member: Member, name: string, args: Json) {
+function connectorsFor(db: Db, member: Member) {
+  return listConnections(db)
+    .filter((connection) => canUse(db, member, connection) && credentialFor(db, connection, member) !== undefined)
+    .map((connection) => ({ capability: `connector:${connection.id}`, name: connection.name, description: connection.description, kind: "connector" }))
+}
+
+function appResult(artifact: Artifact, revision: Revision, verb: string) {
+  const app = summaryOf(artifact, revision)
+  const launch = launchOf(artifact, revision)
+  return {
+    content: [{ type: "text", text: `${verb} "${app.title}" (app ${app.appId}, revision ${app.revisionId}). It opens in the chat; only its owner sees it until it is shared.` }],
+    structuredContent: { app, launch },
+    _meta: { "openwork/mcpApp": launch },
+  }
+}
+
+function withoutApp(args: Json) {
+  return Object.fromEntries(Object.entries(args).filter(([key]) => key !== "appId"))
+}
+
+async function callTool(db: Db, member: Member, name: string, args: Json, fetcher: typeof fetch) {
+  if (name === "prepare_app") return structured(await prepareArtifact(db, member, args, fetcher))
+  if (name === "create_app") {
+    const { artifact, revision } = await createArtifact(db, member, args, fetcher)
+    audit(db, { actor: member.email, action: "artifact.created", target: revision.title, detail: { appId: artifact.id, revisionId: revision.id } })
+    return appResult(artifact, revision, "Built")
+  }
+  if (name === "update_app") {
+    const { artifact, revision } = await updateArtifact(db, member, args, fetcher)
+    audit(db, { actor: member.email, action: "artifact.updated", target: revision.title, detail: { appId: artifact.id, revisionId: revision.id } })
+    return appResult(artifact, revision, "Updated")
+  }
+  if (name === "read_app") return structured(readArtifact(db, member, args))
+  if (name === "read_app_data") return structured(readStorage(db, member, mustOpen(db, member, AppData.parse({ appId: args.appId }).appId), withoutApp(args)))
+  if (name === "write_app_data") {
+    const artifact = mustOpen(db, member, AppData.parse({ appId: args.appId }).appId)
+    const written = writeStorage(db, member, artifact, withoutApp(args))
+    return structured(written)
+  }
+  return callLibraryTool(db, member, name, args)
+}
+
+function callLibraryTool(db: Db, member: Member, name: string, args: Json) {
   if (name === "list_skills") {
     return textResult(JSON.stringify(skillsFor(db, member).map((skill) => ({ capability: skill.capability, name: skill.name, title: skill.title, description: skill.description }))))
   }
   if (name === "search_capabilities") {
     const query = (text(args.query) ?? "").toLowerCase()
     const found = skillsFor(db, member).filter((skill) => [skill.name, skill.title, skill.description].some((value) => value.toLowerCase().includes(query)))
-    return textResult(JSON.stringify(found.map((skill) => ({ capability: skill.capability, name: skill.name, description: skill.description }))))
+    const connectors = connectorsFor(db, member).filter((connector) => [connector.name, connector.description].some((value) => value.toLowerCase().includes(query)))
+    return textResult(JSON.stringify([...found.map((skill) => ({ capability: skill.capability, name: skill.name, description: skill.description })), ...connectors]))
   }
   if (name === "get_skill" || name === "execute_capability") {
     const skill = findSkill(db, member, text(args.name) ?? "")
@@ -113,18 +211,24 @@ function callTool(db: Db, member: Member, name: string, args: Json) {
   throw new RpcError(-32602, `Unknown tool ${name}`)
 }
 
-function readResource(db: Db, member: Member, uri: string) {
+function serverCatalog(db: Db, member: Member, origin: string) {
+  const index = serverIndex(db, member, origin)
+  const apps = artifactsFor(db, member).map((artifact) => {
+    const revision = currentRevision(db, artifact)
+    return { connectionId: artifact.id, name: revision.title, description: revision.description?.slice(0, 1_024) ?? null, url: `${origin}/mcp/agent/connections/${artifact.id}` }
+  })
+  return { ...index, servers: [...index.servers, ...apps].slice(0, 100) }
+}
+
+function readResource(db: Db, member: Member, uri: string, origin: string) {
   if (uri === "skill://index.json") return [{ uri, mimeType: "application/json", text: JSON.stringify(skillIndex(db, member)) }]
-  if (uri === "openwork://connect/mcp-servers/index.json") {
-    const origin = readSettings(db).sso.publicUrl?.replace(/\/+$/, "") ?? ""
-    return [{ uri, mimeType: "application/json", text: JSON.stringify(serverIndex(db, member, origin)) }]
-  }
+  if (uri === "openwork://connect/mcp-servers/index.json") return [{ uri, mimeType: "application/json", text: JSON.stringify(serverCatalog(db, member, origin)) }]
   const skill = uri.startsWith("skill://") ? findSkill(db, member, uri) : undefined
   if (skill) return [{ uri, mimeType: "text/markdown", text: skill.text }]
   throw new RpcError(-32002, `Resource not found: ${uri}`)
 }
 
-function handle(db: Db, member: Member, method: string, params: Json): unknown {
+async function handle(db: Db, member: Member, method: string, params: Json, origin: string, fetcher: typeof fetch): Promise<unknown> {
   switch (method) {
     case "initialize": {
       const requested = text(params.protocolVersion) ?? ""
@@ -146,14 +250,15 @@ function handle(db: Db, member: Member, method: string, params: Json): unknown {
     case "resources/templates/list":
       return { resourceTemplates: [] }
     case "resources/read":
-      return { contents: readResource(db, member, text(params.uri) ?? "") }
+      return { contents: readResource(db, member, text(params.uri) ?? "", origin) }
     case "tools/list":
       return { tools: TOOLS }
     case "tools/call":
       try {
-        return callTool(db, member, text(params.name) ?? "", record(params.arguments))
+        return await callTool(db, member, text(params.name) ?? "", record(params.arguments), fetcher)
       } catch (failure) {
-        if (failure instanceof LibraryError || failure instanceof z.ZodError) return textResult(failure.message, true)
+        if (failure instanceof LibraryError || failure instanceof ArtifactError || failure instanceof CompileError) return textResult(failure.message, true)
+        if (failure instanceof z.ZodError) return textResult(z.prettifyError(failure), true)
         throw failure
       }
     default:
@@ -180,7 +285,7 @@ export function mcpRoutes(db: Db, fetcher: typeof fetch = fetch) {
     await next()
   })
 
-  app.post("/agent", async (c) => {
+  const rpc = async (c: Context<McpEnv>, work: (method: string, params: Json) => Promise<unknown>) => {
     let message: unknown
     try {
       message = await c.req.json()
@@ -191,12 +296,18 @@ export function mcpRoutes(db: Db, fetcher: typeof fetch = fetch) {
       return c.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } }, 400)
     if (message.id === undefined) return c.body(null, 202)
     try {
-      return reply(c, message.id, { result: handle(db, c.get("member"), message.method, record(message.params)) })
+      return reply(c, message.id, { result: await work(message.method, record(message.params)) })
     } catch (failure) {
       if (failure instanceof RpcError) return reply(c, message.id, { error: { code: failure.code, message: failure.message } })
+      if (failure instanceof ArtifactError && failure.status === 404) return c.json({ jsonrpc: "2.0", id: message.id ?? null, error: { code: -32002, message: failure.message } }, 404)
       throw failure
     }
-  })
+  }
+  const origin = (c: Context<McpEnv>) => publicUrl(readSettings(db)) ?? new URL(c.req.url).origin
+
+  app.post("/agent", (c) => rpc(c, (method, params) => handle(db, c.get("member"), method, params, origin(c), fetcher)))
+  app.post("/agent/connections/:id", (c) => rpc(c, (method, params) => handleAppServer(db, c.get("member"), c.req.param("id"), method, params, fetcher)))
+  app.on(["GET", "DELETE"], "/agent/connections/:id", (c) => c.body(null, 405))
 
   app.on(["GET", "DELETE"], "/agent", (c) => c.body(null, 405))
 

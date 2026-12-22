@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises"
 import { Hono } from "hono"
 import { adminRoutes } from "./admin-api.ts"
+import { artifactWebRoutes } from "./artifact-web.ts"
 import type { Db } from "./db.ts"
 import { denCompatibleRoutes, desktopWebRoutes } from "./desktop-api.ts"
 import { guardRoutes, type GuardOptions } from "./guard.ts"
@@ -22,8 +23,8 @@ export function createApp(db: Db, options: GuardOptions = {}) {
     await next()
     c.header("x-content-type-options", "nosniff")
     c.header("referrer-policy", "same-origin")
-    c.header("x-frame-options", "DENY")
-    if (c.res.headers.get("content-type")?.startsWith("text/html"))
+    if (!c.res.headers.has("x-frame-options")) c.header("x-frame-options", "DENY")
+    if (c.res.headers.get("content-type")?.startsWith("text/html") && !c.res.headers.has("content-security-policy"))
       c.header("content-security-policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
   })
   app.get("/", async (c) => {
@@ -39,6 +40,7 @@ export function createApp(db: Db, options: GuardOptions = {}) {
     return c.body(await readFile(file.path, "utf8"), 200, { "content-type": file.type, "cache-control": "no-cache" })
   })
   app.route("/", desktopWebRoutes(db))
+  app.route("/", artifactWebRoutes(db, options.fetcher))
   app.route("/api/den", denCompatibleRoutes(db, options.fetcher))
   app.route("/mcp", mcpRoutes(db, options.fetcher))
   app.route("/v1", guardRoutes(db, options))
@@ -53,5 +55,6 @@ const UI = { index: new URL("./ui/index.html", import.meta.url) }
 const UI_FILES: Record<string, { path: URL; type: string }> = {
   "app.js": { path: new URL("./ui/app.js", import.meta.url), type: "text/javascript; charset=utf-8" },
   "app.css": { path: new URL("./ui/app.css", import.meta.url), type: "text/css; charset=utf-8" },
+  "artifact-host.js": { path: new URL("./ui/artifact-host.js", import.meta.url), type: "text/javascript; charset=utf-8" },
 }
 

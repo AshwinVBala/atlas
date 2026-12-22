@@ -8,6 +8,7 @@ import { canManageConnectors, canUse, clearMemberSecret, connectionJson, Connect
 import { memberEnginePolicy } from "./engine-policy.ts"
 import { audit } from "./events.ts"
 import { AutomationRequestError, canShareOrgWide, cloudWorkerAvailable } from "./automations.ts"
+import { ArtifactError, artifactListJson, deleteArtifact, getArtifact, mustOpen } from "./artifacts.ts"
 import { registerAutomationRoutes, registerAutomationRunnerRoutes } from "./automation-api.ts"
 import { DEN_API_PATH, ORG_ID, PROVIDER_ID, publicUrl, type DenEnv } from "./den.ts"
 import { clientIp, type NodeBindings } from "./http.ts"
@@ -36,6 +37,7 @@ import { readSettings, type Settings } from "./settings.ts"
 import { SESSION_COOKIE } from "./sso.ts"
 
 const GRANT_LIFETIME_MS = 5 * 60_000
+const ORG_FEATURES = { artifactShareLinks: true, artifactStorage: true, artifactWindows: true }
 const DAY = 86_400_000
 
 const GrantRow = z.object({ member_id: z.string(), created_at: z.number(), expires_at: z.number(), used_at: z.number().nullable() })
@@ -111,6 +113,7 @@ export function denCompatibleRoutes(db: Db, fetcher: typeof fetch = fetch) {
     if (failure instanceof LibraryError) return c.json({ error: "library_error", message: failure.message }, failure.status)
     if (failure instanceof ConnectorError) return c.json({ error: "connector_error", message: failure.message }, failure.status)
     if (failure instanceof AutomationRequestError) return c.json({ error: failure.code, message: failure.message }, failure.status)
+    if (failure instanceof ArtifactError) return c.json({ error: failure.code, message: failure.message }, failure.status)
     if (failure instanceof z.ZodError) return c.json({ error: "invalid_request", message: failure.issues.map((issue) => issue.message).join("; ") }, 400)
     throw failure
   })
@@ -155,7 +158,7 @@ export function denCompatibleRoutes(db: Db, fetcher: typeof fetch = fetch) {
   app.post("/v1/me/active-organization", (c) => c.json({ organizationId: ORG_ID }))
   app.get("/v1/me/desktop-config", (c) => c.json(desktopConfig(db, c.get("auth").member)))
   app.get("/v1/org", (c) => c.json(orgDirectory(db, c.get("auth").member)))
-  app.get("/v1/features", (c) => c.json({ features: {} }))
+  app.get("/v1/features", (c) => c.json({ features: ORG_FEATURES }))
   app.post("/v1/diagnostics/desktop-startup", (c) => c.body(null, 204))
 
   app.get("/v1/resources", (c) => {
@@ -239,6 +242,24 @@ export function denCompatibleRoutes(db: Db, fetcher: typeof fetch = fetch) {
       return c.json({ item: pluginJson(db, plugin) })
     })
   }
+  app.get("/v1/mcp-apps", (c) => c.json({ apps: artifactListJson(db, c.get("auth").member) }))
+  app.get("/v1/mcp-apps/:id/share-link", (c) => {
+    const artifact = mustOpen(db, c.get("auth").member, c.req.param("id"))
+    const origin = publicUrl(readSettings(db)) ?? new URL(c.req.url).origin
+    return c.json({ url: `${origin}/artifacts/${artifact.id}` })
+  })
+  app.on(["GET", "PUT"], "/v1/mcp-apps/:id/public-sharing", (c) => {
+    mustOpen(db, c.get("auth").member, c.req.param("id"))
+    return c.json({ error: "public_sharing_unavailable", message: "Seyali does not publish artifacts outside your organization. Share them with people or groups, or copy the organization link." }, 403)
+  })
+  app.get("/v1/apps", (c) => c.json({ enabled: false, sharingEnabled: false, items: [] }))
+  app.post("/v1/config-objects/:id/delete", (c) => {
+    const { member } = c.get("auth")
+    if (!getArtifact(db, c.req.param("id"))) return c.json({ error: "not_found", message: "Only artifacts can be deleted this way" }, 404)
+    const artifact = deleteArtifact(db, member, c.req.param("id"))
+    audit(db, { actor: member.email, action: "artifact.deleted", target: artifact.title, detail: { appId: artifact.id, via: "desktop" } })
+    return c.json({ deleted: true })
+  })
   app.get("/v1/config-objects/:id/versions/latest", (c) => {
     const { member } = c.get("auth")
     const object = objectFor(db, member, c.req.param("id"))
@@ -363,7 +384,7 @@ function orgDirectory(db: Db, member: Member) {
   const owner = listMembers(db).find((person) => person.role === "owner")
   return {
     ...organization(settings),
-    features: {},
+    features: ORG_FEATURES,
     organization: { ...organization(settings), ...(owner ? { owner: { memberId: owner.id, name: owner.name || owner.email } } : {}) },
     currentMember: {
       id: member.id,

@@ -15,8 +15,12 @@
   },
   "dependencies": {
     "@hono/node-server": "2.1.6",
+    "@modelcontextprotocol/ext-apps": "^1.7.5",
     "@openwork/types": "workspace:*",
+    "esbuild": "0.25.12",
     "hono": "4.13.16",
+    "react": "catalog:",
+    "react-dom": "catalog:",
     "zod": "^4.6.6"
   },
   "devDependencies": {

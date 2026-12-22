@@ -97,7 +97,7 @@ test("the library MCP server serves the skill index, skill bodies and tools to e
   assert.equal(`sha256:${createHash("sha256").update(markdown, "utf8").digest("hex")}`, skill?.digest, "the digest matches the body")
 
   const tools = ((await mcp(minted.token, "tools/list")).body?.result?.tools as { name: string }[]).map((tool) => tool.name)
-  assert.deepEqual(tools, ["list_skills", "search_capabilities", "get_skill", "execute_capability", "create_skill", "update_skill"])
+  assert.deepEqual(tools, ["list_skills", "search_capabilities", "get_skill", "execute_capability", "create_skill", "update_skill", "prepare_app", "create_app", "update_app", "read_app", "read_app_data", "write_app_data"])
   const got = await mcp(minted.token, "tools/call", { name: "get_skill", arguments: { name: skill?.capability } })
   assert.equal((got.body?.result?.content as { text: string }[])[0]?.text, markdown)
 })

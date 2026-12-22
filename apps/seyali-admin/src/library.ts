@@ -98,10 +98,14 @@ function grantsOf(db: Db, pluginId: string) {
   return many(GrantRow, db.prepare("SELECT * FROM plugin_access WHERE plugin_id = ? ORDER BY created_at").all(pluginId))
 }
 
-export function canSee(db: Db, member: Member, plugin: Plugin) {
-  if (plugin.owner_member_id === member.id || plugin.org_wide || canManageLibrary(db, member)) return true
+export function sharedWith(db: Db, member: Member, plugin: Plugin) {
+  if (plugin.owner_member_id === member.id || plugin.org_wide) return true
   const groups = new Set(memberGroupIds(db, member.id))
   return grantsOf(db, plugin.id).some((grant) => grant.org_wide || grant.member_id === member.id || (grant.group_id !== null && groups.has(grant.group_id)))
+}
+
+export function canSee(db: Db, member: Member, plugin: Plugin) {
+  return sharedWith(db, member, plugin) || canManageLibrary(db, member)
 }
 
 export function canEdit(db: Db, member: Member, plugin: Plugin) {
@@ -144,6 +148,20 @@ function addVersion(db: Db, objectId: string, text: string, memberId: string) {
   const id = newId("cfv")
   db.prepare("INSERT INTO config_versions (id, config_object_id, raw_source_text, created_by, created_at) VALUES (?, ?, ?, ?, ?)").run(id, objectId, text, memberId, now())
   return id
+}
+
+export function insertPlugin(db: Db, input: { id: string; name: string; description: string; ownerId: string }) {
+  db.prepare("INSERT INTO plugins (id, name, description, owner_member_id, org_wide, status, created_at, updated_at) VALUES (?, ?, ?, ?, 0, 'active', ?, ?)").run(
+    input.id,
+    input.name,
+    input.description,
+    input.ownerId,
+    now(),
+    now(),
+  )
+  const plugin = getPlugin(db, input.id)
+  if (!plugin) throw new LibraryError(404, "The plugin was not saved")
+  return plugin
 }
 
 export function createPlugin(db: Db, member: Member, input: unknown) {

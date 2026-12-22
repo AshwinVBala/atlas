@@ -356,6 +356,51 @@ const migrations: readonly string[] = [
   );
   CREATE INDEX automation_runners_member ON automation_runners (member_id, last_seen_at);
   `,
+  `
+  CREATE TABLE artifacts (
+    id TEXT PRIMARY KEY,
+    plugin_id TEXT NOT NULL UNIQUE REFERENCES plugins(id) ON DELETE CASCADE,
+    owner_member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    description TEXT,
+    current_revision_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE artifact_revisions (
+    id TEXT PRIMARY KEY,
+    artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    description TEXT,
+    react_source TEXT NOT NULL,
+    css_source TEXT NOT NULL,
+    text_fallback TEXT NOT NULL,
+    tools TEXT NOT NULL,
+    storage TEXT,
+    html TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    source_digest TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX artifact_revisions_artifact ON artifact_revisions (artifact_id, created_at);
+
+  CREATE TABLE artifact_rows (
+    id TEXT PRIMARY KEY,
+    artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+    collection TEXT NOT NULL,
+    data TEXT NOT NULL,
+    bytes INTEGER NOT NULL,
+    created_by TEXT NOT NULL,
+    updated_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    delete_after INTEGER NOT NULL
+  );
+  CREATE INDEX artifact_rows_collection ON artifact_rows (artifact_id, collection, created_at);
+  CREATE INDEX artifact_rows_expiry ON artifact_rows (delete_after);
+  `,
 ]
 
 export function openDb(path: string): Db {

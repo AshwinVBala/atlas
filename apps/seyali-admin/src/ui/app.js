@@ -98,6 +98,7 @@ const PAGES = [
   { id: "data", label: "Data & compliance", permission: "audit.read", render: data },
   { id: "providers", label: "Model providers", permission: "models.manage", render: providers },
   { id: "library", label: "Library", permission: "library.manage", render: libraryPage },
+  { id: "artifacts", label: "Artifacts", permission: "library.manage", render: artifactsPage },
   { id: "connectors", label: "Connectors", permission: "connectors.manage", render: connectorsPage },
   { id: "automations", label: "Automations", permission: "automations.read", render: automationsPage },
   { id: "keys", label: "My CLI keys", permission: null, render: myKeys },
@@ -628,6 +629,28 @@ async function libraryPage(main) {
       orgWide: everyone.checked,
       components: [{ type: "skill", input: { rawSourceText: body.value, metadata: { name: name.value.trim(), description: description.value.trim() } } }],
     }), "Skill added") }, "Add skill"),
+  )
+}
+
+async function artifactsPage(main) {
+  const [{ artifacts }, { groups: allGroups }] = await Promise.all([api("GET", "/artifacts"), api("GET", "/groups")])
+  const sharedWith = (a) => a.access.map((grant) => grant.orgWide ? "everyone" : grant.teamId ? `group ${allGroups.find((g) => g.id === grant.teamId)?.name ?? ""}` : "a person").join(", ") || "only the owner"
+  add(main,
+    el("p", { class: "muted" }, "Interactive views that agents build in chat. Each one is private to its owner until they share it with people, groups or everyone from Seyali Agent. Deleting one removes its saved data too."),
+    artifacts.length ? el("table", {},
+      el("tr", {}, ["Artifact", "Owner", "Shared with", "Revisions", "Saved rows", "Updated", ""].map((h) => el("th", {}, h))),
+      artifacts.map((a) => el("tr", {},
+        el("td", {}, el("a", { href: a.url, target: "_blank", rel: "noopener" }, a.title), a.description ? el("div", { class: "muted" }, a.description) : null),
+        el("td", {}, a.owner),
+        el("td", {}, sharedWith(a)),
+        el("td", { class: "num" }, a.revisions),
+        el("td", { class: "num" }, a.rows),
+        el("td", {}, new Date(a.updatedAt).toLocaleString()),
+        el("td", { class: "row" },
+          el("button", { class: "danger", onclick: () => confirm(`Delete ${a.title} and its saved data?`) && act(() => api("DELETE", `/artifacts/${a.id}`), "Artifact deleted") }, "Delete"),
+        ),
+      )),
+    ) : el("p", {}, "No artifacts yet. Members build them by asking their agent for an interactive view."),
   )
 }
 

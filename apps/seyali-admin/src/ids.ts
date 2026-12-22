@@ -28,3 +28,16 @@ export function safeEqual(a: string, b: string) {
   const right = Buffer.from(b)
   return left.length === right.length && timingSafeEqual(left, right)
 }
+
+const CROCKFORD = "0123456789abcdefghjkmnpqrstvwxyz"
+
+export function sortableId(prefix: string, at = now()) {
+  let time = ""
+  let rest = at
+  for (let index = 0; index < 10; index++) {
+    time = `${CROCKFORD[rest % 32]}${time}`
+    rest = Math.floor(rest / 32)
+  }
+  const random = [...randomBytes(16)].map((byte) => CROCKFORD[byte % 32]).join("")
+  return `${prefix}_${time}${random}`
+}

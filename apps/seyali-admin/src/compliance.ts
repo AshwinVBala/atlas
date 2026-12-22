@@ -62,7 +62,7 @@ export function listLegalHolds(db: Db) {
 export function applyRetention(db: Db, at = now()) {
   const settings = readSettings(db)
   const holds = listLegalHolds(db).filter((hold) => hold.released_at === null)
-  if (holds.some((hold) => hold.member_id === null)) return { transcripts: 0, usage: 0, audit: 0, automationTexts: 0, held: true }
+  if (holds.some((hold) => hold.member_id === null)) return { transcripts: 0, usage: 0, audit: 0, automationTexts: 0, artifactRows: 0, held: true }
   const held = holds.flatMap((hold) => (hold.member_id ? [hold.member_id] : []))
   const placeholders = held.map(() => "?").join(", ")
   const notHeld = held.length ? `AND member_id NOT IN (${placeholders})` : ""
@@ -79,6 +79,13 @@ export function applyRetention(db: Db, at = now()) {
     const automationTexts =
       Number(db.prepare(`DELETE FROM automation_run_events WHERE type != 'usage' AND run_id IN (${ownedRuns} ${expired})`).run(...held, ...cutoff).changes) +
       Number(db.prepare(`UPDATE automation_runs SET result_summary = NULL WHERE result_summary IS NOT NULL AND id IN (${ownedRuns} ${expired})`).run(...held, ...cutoff).changes)
-    return { transcripts, usage, audit, automationTexts, held: false }
+    const heldOwners = held.length ? `AND artifact_id NOT IN (SELECT id FROM artifacts WHERE owner_member_id IN (${placeholders}))` : ""
+    const artifactRows = Number(
+      (settings.zeroDataRetention
+        ? db.prepare(`DELETE FROM artifact_rows WHERE 1 = 1 ${heldOwners}`).run(...held)
+        : db.prepare(`DELETE FROM artifact_rows WHERE delete_after <= ? ${heldOwners}`).run(at, ...held)
+      ).changes,
+    )
+    return { transcripts, usage, audit, automationTexts, artifactRows, held: false }
   })
 }
