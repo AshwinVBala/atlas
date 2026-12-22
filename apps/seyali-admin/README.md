@@ -243,7 +243,10 @@ to ask is refused there.
 
 Run results and event text follow the owner's retention: under zero data retention they are not stored (token
 counts still are), and the retention run clears them once the transcript period has passed, except for members
-under a legal hold.
+under a legal hold. So that people under zero data retention still see what their Automations did, the console
+holds a run's result and event text in memory only: the owner's receipt shows them until ten minutes after they
+first open it, or 24 hours if they never do, and a restart of the console forgets them. Admins never see them, and
+the receipt's `retention` field says whether the result was kept and until when it can be seen.
 
 ## Remote sessions and the iPhone app
 

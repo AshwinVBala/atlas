@@ -65,6 +65,18 @@ final class ConsoleTests: XCTestCase {
         XCTAssertEqual(try decoder.decode(AutomationDetail.self, from: try Fixture.data("console-automation-deactivated.json")).automation.state, "inactive")
     }
 
+
+    func testAReceiptSaysWhenItsResultIsNotStored() throws {
+        let json = """
+        {"kept": false, "availableUntil": "2026-12-22T21:12:00.000Z"}
+        """
+        let retention = try JSONDecoder().decode(AutomationRunRetention.self, from: Data(json.utf8))
+        XCTAssertFalse(retention.kept)
+        XCTAssertEqual(retention.availableUntilDate?.timeIntervalSince1970, 1_797_973_920)
+        let receipt = try JSONDecoder().decode(AutomationRunReceipt.self, from: try Fixture.data("console-automation-receipt.json"))
+        XCTAssertNil(receipt.retention, "a console from before this change still decodes")
+    }
+
     func testSchedulesRoundTripInTheConsolesShape() throws {
         let weekly = AutomationSchedule.weekly(timezone: "Europe/Berlin", daysOfWeek: [1, 3], hour: 9, minute: 5)
         let encoded = try JSONValue.parse(try jsonBody(weekly))

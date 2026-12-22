@@ -15,7 +15,7 @@ import {
   automationSharingSchema,
   sharedAutomationListSchema,
 } from "@openwork/types/automations"
-import { claimDesktopRun, getRun, heartbeat, markCloudWorkerSeen, runnerLease, tickAutomations, verifyRunnerToken } from "../src/automations.ts"
+import { AutomationRow, claimDesktopRun, forgetUnkeptResults, getRun, heartbeat, markCloudWorkerSeen, receiptJson, RunRow, runnerLease, tickAutomations, verifyRunnerToken } from "../src/automations.ts"
 import { issueKey } from "../src/identity.ts"
 import { nextDueAt } from "../src/schedule.ts"
 import { automationSetup, PUBLIC_URL } from "./helpers.ts"
@@ -377,7 +377,27 @@ test("zero data retention keeps no Automation text, and the retention job clears
 
   await t.admin("PATCH", "/settings", { zeroDataRetention: true })
   const zero = await runOnce()
-  assert.equal(zero.run.resultSummary, null)
-  assert.deepEqual(zero.events.find((item) => item.type === "assistant")?.payload, {})
+  const stored = t.db.prepare("SELECT result_summary FROM automation_runs WHERE id = ?").get(zero.run.id) as { result_summary: string | null }
+  assert.equal(stored.result_summary, null, "nothing is written to the database")
+  const payloads = (t.db.prepare("SELECT payload FROM automation_run_events WHERE run_id = ?").all(zero.run.id) as { payload: string }[]).map((row) => row.payload)
+  assert.ok(!payloads.some((payload) => payload.includes("Secret")))
+  assert.equal(zero.run.resultSummary, "Secret findings", "the owner sees the result held in memory")
+  assert.deepEqual(zero.events.find((item) => item.type === "assistant")?.payload, { text: "Secret findings" })
   assert.equal(zero.run.usage.inputTokens, 5)
+  const shown = (await t.den(`/v1/automation-runs/${zero.run.id}`, dev.key)).body as { retention: { kept: boolean; availableUntil: string } }
+  assert.equal(shown.retention.kept, false)
+  const until = Date.parse(shown.retention.availableUntil)
+  assert.ok(until > Date.now() && until <= Date.now() + 10 * 60_000 + 1_000, "after the first look it stays for ten minutes")
+
+  const row = t.db.prepare("SELECT * FROM automation_runs WHERE id = ?").get(zero.run.id)
+  const owner = t.db.prepare("SELECT * FROM automations WHERE id = ?").get(zero.automation.id)
+  const later = receiptJson(t.db, RunRow.parse(row), AutomationRow.parse(owner), until + 1)
+  assert.equal(later.run.resultSummary, null, "then it is gone")
+  assert.deepEqual(later.events.find((item) => item.type === "assistant")?.payload, {})
+
+  const another = await runOnce()
+  assert.equal(another.run.resultSummary, "Secret findings")
+  forgetUnkeptResults()
+  const restarted = automationRunReceiptSchema.parse((await t.den(`/v1/automation-runs/${another.run.id}`, dev.key)).body)
+  assert.equal(restarted.run.resultSummary, null, "a console restart forgets it")
 })

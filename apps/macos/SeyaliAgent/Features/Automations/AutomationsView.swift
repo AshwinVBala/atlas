@@ -402,6 +402,15 @@ struct ReceiptView: View {
             if let summary = receipt.run.resultSummary, !summary.isEmpty {
                 MarkdownText(text: summary)
             }
+            if hasText, let retention = receipt.retention, !retention.kept {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "eye.slash")
+                    Text(unkeptNote(retention))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(Typography.small)
+                .foregroundStyle(Theme.mutedForeground)
+            }
             if let usage = receipt.run.usage, usage.inputTokens != nil || usage.outputTokens != nil {
                 Text(ReceiptView.tokens(usage))
                     .font(Typography.small)
@@ -422,13 +431,18 @@ struct ReceiptView: View {
             }
             if !hasText && receipt.run.error == nil {
                 Text(receipt.run.isFinished
-                     ? "No text was kept for this run. Under zero data retention the console keeps only token counts."
+                     ? "No text is left for this run. Under zero data retention the console never stores results: it holds them in memory until you first open them, then for ten minutes."
                      : "The run has not reported anything yet.")
                     .font(Typography.body)
                     .foregroundStyle(Theme.mutedForeground)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func unkeptNote(_ retention: AutomationRunRetention) -> String {
+        guard let until = retention.availableUntilDate else { return "Not stored, under zero data retention." }
+        return "Not stored, under zero data retention. You can see it until \(until.formatted(date: .omitted, time: .shortened))."
     }
 
     private var hasText: Bool {

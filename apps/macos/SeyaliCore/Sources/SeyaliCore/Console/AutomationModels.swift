@@ -208,6 +208,22 @@ public struct AutomationRunReceipt: Codable, Sendable {
     public var automation: Automation
     public var revision: AutomationRevision
     public var events: [AutomationRunEvent]
+    /// Absent from older consoles, which kept every result.
+    public var retention: AutomationRunRetention?
+}
+
+/// Under zero data retention the console never stores a run's text. It holds the result in memory until its owner
+/// first opens it, then for ten more minutes (24 hours at most), and a console restart forgets it.
+public struct AutomationRunRetention: Codable, Sendable, Hashable {
+    public var kept: Bool
+    public var availableUntil: String?
+
+    public var availableUntilDate: Date? {
+        guard let text = availableUntil else { return nil }
+        let precise = ISO8601DateFormatter()
+        precise.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return precise.date(from: text) ?? ISO8601DateFormatter().date(from: text)
+    }
 }
 
 /// Body of `POST /api/den/v1/cloud-automations`.

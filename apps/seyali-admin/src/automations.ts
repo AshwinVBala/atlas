@@ -73,7 +73,7 @@ const State = z.enum(["active", "inactive", "needs_attention", "archived"])
 const Target = z.enum(["desktop", "cloud"])
 const RunStatus = z.enum(["queued", "claimed", "running", "succeeded", "failed", "cancelled", "skipped"])
 
-const AutomationRow = z.object({
+export const AutomationRow = z.object({
   id: z.string(),
   owner_member_id: z.string(),
   name: z.string(),
@@ -109,7 +109,7 @@ const RevisionRow = z.object({
 })
 export type RevisionRow = z.infer<typeof RevisionRow>
 
-const RunRow = z.object({
+export const RunRow = z.object({
   id: z.string(),
   automation_id: z.string(),
   revision_id: z.string(),
@@ -335,9 +335,55 @@ export function detailJson(db: Db, automation: AutomationRow) {
   return { automation: automationJson(automation), revision: revisionJson(mustRevision(db, automation.current_revision_id)), latestRun: run ? runJson(run) : null }
 }
 
-export function receiptJson(db: Db, run: RunRow, automation: AutomationRow) {
+const UNKEPT_FOR_MS = 24 * 60 * 60_000
+const UNKEPT_AFTER_VIEW_MS = 10 * 60_000
+const UNKEPT_EVENTS_MAX = 500
+const UNKEPT_PAYLOAD_MAX = 50_000
+
+type Unkept = { summary: string | null; payloads: Map<string, Record<string, unknown>>; viewedAt: number | null; expiresAt: number }
+
+const unkept = new Map<string, Unkept>()
+
+function unkeptFor(runId: string, at: number) {
+  const held = unkept.get(runId)
+  if (held && held.expiresAt > at) return held
+  const fresh: Unkept = { summary: null, payloads: new Map(), viewedAt: null, expiresAt: at + UNKEPT_FOR_MS }
+  unkept.set(runId, fresh)
+  return fresh
+}
+
+function sweepUnkept(at: number) {
+  for (const [runId, held] of unkept) if (held.expiresAt <= at) unkept.delete(runId)
+}
+
+export function forgetUnkeptResults() {
+  unkept.clear()
+}
+
+export function receiptJson(db: Db, run: RunRow, automation: AutomationRow, at = now()) {
+  sweepUnkept(at)
   const events = many(EventRow, db.prepare("SELECT * FROM automation_run_events WHERE run_id = ? ORDER BY attempt, sequence").all(run.id))
-  return { run: runJson(run), automation: automationJson(automation), revision: revisionJson(mustRevision(db, run.revision_id)), events: events.map(eventJson) }
+  const held = unkept.get(run.id)
+  if (held && run.finished_at !== null && held.viewedAt === null) {
+    held.viewedAt = at
+    held.expiresAt = Math.min(held.expiresAt, at + UNKEPT_AFTER_VIEW_MS)
+  }
+  const runView = runJson(run)
+  const keepsNoData = ownerKeepsNoData(db, run)
+  return {
+    run: held?.summary ? { ...runView, resultSummary: held.summary } : runView,
+    automation: automationJson(automation),
+    revision: revisionJson(mustRevision(db, run.revision_id)),
+    events: events.map((row) => {
+      const event = eventJson(row)
+      const payload = held?.payloads.get(`${row.attempt}:${row.sequence}`)
+      return payload ? { ...event, payload } : event
+    }),
+    retention: {
+      kept: !keepsNoData,
+      availableUntil: keepsNoData && held ? new Date(held.expiresAt).toISOString() : null,
+    },
+  }
 }
 
 export function listOwnAutomations(db: Db, member: Member, offset: number, limit: number) {
@@ -593,13 +639,15 @@ function ownerKeepsNoData(db: Db, run: RunRow) {
 }
 
 function finish(db: Db, run: RunRow, result: { status: (typeof TERMINAL)[number]; error: AutomationError | null; resultSummary?: string | null; usage?: AutomationDesktopRunnerResult["usage"]; sessionId?: string | null; workspaceId?: string | null }, at: number) {
+  const keepsNoData = ownerKeepsNoData(db, run)
+  if (keepsNoData && result.resultSummary) unkeptFor(run.id, at).summary = result.resultSummary.slice(0, 20_000)
   db.prepare(
     `UPDATE automation_runs SET status = ?, error = ?, result_summary = ?, input_tokens = ?, output_tokens = ?, cost_micros = ?, session_id = coalesce(?, session_id),
        workspace_id = coalesce(?, workspace_id), lease_owner = NULL, lease_expires_at = NULL, finished_at = ?, updated_at = ? WHERE id = ?`,
   ).run(
     result.status,
     result.error ? JSON.stringify(result.error) : null,
-    ownerKeepsNoData(db, run) ? null : result.resultSummary?.slice(0, 20_000) ?? null,
+    keepsNoData ? null : result.resultSummary?.slice(0, 20_000) ?? null,
     result.usage?.inputTokens ?? null,
     result.usage?.outputTokens ?? null,
     result.usage?.costMicros ?? null,
@@ -621,6 +669,7 @@ export function cancelRun(db: Db, run: RunRow, at = now()) {
 }
 
 export function tickAutomations(db: Db, at = now()) {
+  sweepUnkept(at)
   const counts = { queued: 0, requeued: 0, leaseLost: 0, skipped: 0 }
   transaction(db, () => {
     const expired = many(RunRow, db.prepare("SELECT * FROM automation_runs WHERE status IN ('claimed', 'running') AND lease_expires_at < ?").all(at))
@@ -917,13 +966,19 @@ export function recordEvent(
   at = now(),
 ) {
   const run = heldRun(db, runId, lease, event.attempt, at)
+  const unkeptText = event.type !== "usage" && ownerKeepsNoData(db, run)
+  if (unkeptText) {
+    const held = unkeptFor(run.id, at)
+    if (held.payloads.size < UNKEPT_EVENTS_MAX && JSON.stringify(event.payload).length <= UNKEPT_PAYLOAD_MAX)
+      held.payloads.set(`${event.attempt}:${event.sequence}`, event.payload)
+  }
   db.prepare("INSERT OR IGNORE INTO automation_run_events (id, run_id, attempt, sequence, type, payload, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
     newId("aev"),
     run.id,
     event.attempt,
     event.sequence,
     event.type,
-    JSON.stringify(event.type !== "usage" && ownerKeepsNoData(db, run) ? {} : event.payload),
+    JSON.stringify(unkeptText ? {} : event.payload),
     event.createdAt,
   )
   if (run.status === "claimed") db.prepare("UPDATE automation_runs SET status = 'running', updated_at = ? WHERE id = ?").run(at, run.id)
