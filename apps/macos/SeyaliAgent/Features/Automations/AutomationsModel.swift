@@ -49,8 +49,29 @@ final class AutomationsModel {
             let loaded = try await console.runs(automationId: id)
             guard selectedID == id else { return }
             runs = loaded
+            if let shown = receipt, let current = loaded.first(where: { $0.id == shown.run.id }), current.status != shown.run.status {
+                await loadReceipt(console: console)
+            }
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+
+    /// A run the worker or a computer has not finished yet.
+    var hasUnfinishedRun: Bool {
+        runs.contains { run in ["queued", "claimed", "running"].contains(run.status) }
+    }
+
+    /// While the open Automation has an unfinished run, reloads its runs every few seconds, and the open run's
+    /// receipt, so Queued turns into Running and then the result without reopening the page.
+    func followUnfinishedRuns(console: ConsoleClient?) async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(3))
+            if Task.isCancelled { return }
+            guard selectedID != nil, hasUnfinishedRun else { continue }
+            await loadRuns(console: console)
+            if selectedRunID != nil { await loadReceipt(console: console) }
+            if !hasUnfinishedRun { await refresh(console: console) }
         }
     }
 

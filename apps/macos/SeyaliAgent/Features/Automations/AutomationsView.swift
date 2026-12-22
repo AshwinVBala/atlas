@@ -21,6 +21,7 @@ struct AutomationsView: View {
         }
         .background(Theme.surface)
         .task { await model.automations.refresh(console: model.console) }
+        .task(id: model.automations.selectedID) { await model.automations.followUnfinishedRuns(console: model.console) }
         .onChange(of: model.automations.selectedID) { _, _ in
             automationChanged()
         }
@@ -327,7 +328,11 @@ struct AutomationRuns: View {
                     ForEach(Array(automations.runs.enumerated()), id: \.element.id) { index, run in
                         if index > 0 { Hairline(color: Theme.hairline) }
                         RunRow(run: run, selected: automations.selectedRunID == run.id) {
-                            automations.selectedRunID = run.id
+                            if automations.selectedRunID == run.id {
+                                Task { await automations.loadReceipt(console: model.console) }
+                            } else {
+                                automations.selectedRunID = run.id
+                            }
                         }
                     }
                 }
@@ -415,13 +420,20 @@ struct ReceiptView: View {
                     }
                 }
             }
-            if receipt.events.isEmpty && receipt.run.resultSummary == nil && receipt.run.error == nil {
-                Text(receipt.run.isFinished ? "This run left no details." : "The run has not reported anything yet.")
+            if !hasText && receipt.run.error == nil {
+                Text(receipt.run.isFinished
+                     ? "No text was kept for this run. Under zero data retention the console keeps only token counts."
+                     : "The run has not reported anything yet.")
                     .font(Typography.body)
                     .foregroundStyle(Theme.mutedForeground)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var hasText: Bool {
+        if let summary = receipt.run.resultSummary, !summary.isEmpty { return true }
+        return receipt.events.contains { event in !(event.text ?? "").isEmpty }
     }
 
     static func tokens(_ usage: AutomationRunUsage) -> String {
