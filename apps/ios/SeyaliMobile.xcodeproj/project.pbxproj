@@ -11,12 +11,12 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		A8C7EF77A8E8E8762FA39F2C /* Seyali.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Seyali.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		74D0C057E186A5CE556D990F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		71BCB883A91909E38D55DF5B /* SeyaliMobile.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SeyaliMobile.entitlements; sourceTree = "<group>"; };
-		CA3F8ECAF0F916272DC855C1 /* placeholder-icon.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "placeholder-icon.png"; sourceTree = "<group>"; };
+		74D0C057E186A5CE556D990F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		80C1AF52CBDD3631402E9928 /* app-icon.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "app-icon.sh"; sourceTree = "<group>"; };
 		89DF0EA59A24472EEE00E38F /* record-fixtures.mts */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "record-fixtures.mts"; sourceTree = "<group>"; };
+		A8C7EF77A8E8E8762FA39F2C /* Seyali.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Seyali.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		CA3F8ECAF0F916272DC855C1 /* placeholder-icon.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "placeholder-icon.png"; sourceTree = "<group>"; };
 		D3729BD0A742F7735D7708E7 /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
 		F54EC23FCC3991B1C732D01D /* project.yml */ = {isa = PBXFileReference; lastKnownFileType = text.yaml; path = project.yml; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -41,6 +41,14 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		2C20125F90CF2079CA973042 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A8C7EF77A8E8E8762FA39F2C /* Seyali.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
 		4A203CDA0157899FBC498EBD = {
 			isa = PBXGroup;
 			children = (
@@ -51,14 +59,6 @@
 				AE8E836491D1F0A8A936885F /* Scripts */,
 				2C20125F90CF2079CA973042 /* Products */,
 			);
-			sourceTree = "<group>";
-		};
-		2C20125F90CF2079CA973042 /* Products */ = {
-			isa = PBXGroup;
-			children = (
-				A8C7EF77A8E8E8762FA39F2C /* Seyali.app */,
-			);
-			name = Products;
 			sourceTree = "<group>";
 		};
 		A79594D5A175B0A2A97C7BF9 /* Support */ = {
@@ -309,41 +309,6 @@
 			};
 			name = Release;
 		};
-		E0C13ACB40792A6A387FD23C /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				CODE_SIGN_ENTITLEMENTS = Support/SeyaliMobile.entitlements;
-				CODE_SIGN_IDENTITY = "Apple Development";
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = "";
-				ENABLE_PREVIEWS = YES;
-				ENABLE_USER_SCRIPT_SANDBOXING = NO;
-				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = Support/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-				);
-				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = "org.paraframes.seyali-agent.ios";
-				PRODUCT_MODULE_NAME = SeyaliMobile;
-				PRODUCT_NAME = Seyali;
-				SDKROOT = iphoneos;
-				SEYALI_APNS_ENVIRONMENT = sandbox;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
-				SUPPORTS_MACCATALYST = NO;
-				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
-			};
-			name = Debug;
-		};
 		2D8A9FC3406ECCA3FAC62ACA /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -353,7 +318,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = Y2752F2UKR;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -378,6 +343,41 @@
 				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Release;
+		};
+		E0C13ACB40792A6A387FD23C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Support/SeyaliMobile.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = Y2752F2UKR;
+				ENABLE_PREVIEWS = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Support/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "org.paraframes.seyali-agent.ios";
+				PRODUCT_MODULE_NAME = SeyaliMobile;
+				PRODUCT_NAME = Seyali;
+				SDKROOT = iphoneos;
+				SEYALI_APNS_ENVIRONMENT = sandbox;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
 		};
 /* End XCBuildConfiguration section */
 
