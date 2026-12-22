@@ -90,7 +90,9 @@ Guard mints Vertex AI access tokens from the key and reuses each one until short
 A provider lists its models, or Guard asks its `/models` endpoint and keeps the answer for a minute. An optional
 prefix keeps names apart: with prefix `openai`, the provider's `gpt-5` is offered as `openai/gpt-5` and forwarded as
 `gpt-5`. `/v1/models` merges every enabled provider's list, filtered by model access, and a request goes to the
-first provider in the list that offers the model. A provider that cannot be reached does not hide the others.
+first provider in the list that offers the model. A provider that cannot be reached does not hide the others. OpenAI's
+API rejects `max_tokens` on newer models, so Guard sends a request's output limit to `api.openai.com` as
+`max_completion_tokens`; other providers receive the request as sent.
 
 Upgrading from a console with a single model endpoint turns it into the first provider, key included.
 

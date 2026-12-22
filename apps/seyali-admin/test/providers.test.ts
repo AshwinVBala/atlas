@@ -126,3 +126,26 @@ test("an existing single model endpoint becomes the first provider on upgrade, k
   const settings = db.prepare("SELECT value FROM settings WHERE key = 'org'").get() as { value: string }
   assert.equal(JSON.parse(settings.value).upstream, undefined)
 })
+
+test("OpenAI's API gets the output limit as max_completion_tokens, other providers keep max_tokens", async () => {
+  const t = setup()
+  const real = "https://api.openai.com/v1"
+  t.network.handlers.push((url) =>
+    url === `${real}/chat/completions` ? Response.json({ choices: [{ index: 0, message: { role: "assistant", content: "ok" } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }) : undefined,
+  )
+  await t.admin("POST", "/providers", { name: "OpenAI", kind: "openai", baseURL: real, apiKey: "sk-openai", prefix: "openai", models: ["gpt-6.2-sol"] })
+  const dev = t.member("dev@paraframes.org")
+
+  assert.equal((await t.guard(dev.key, "/chat/completions", { model: "openai/gpt-6.2-sol", max_tokens: 1600, messages: [{ role: "user", content: "hi" }] })).status, 200)
+  const sent = t.network.calls.findLast((item) => item.url === `${real}/chat/completions`)?.body as Record<string, unknown>
+  assert.equal(sent.max_completion_tokens, 1600)
+  assert.equal("max_tokens" in sent, false)
+
+  await t.guard(dev.key, "/chat/completions", { model: "openai/gpt-6.2-sol", max_tokens: 50, max_completion_tokens: 900, messages: [] })
+  const both = t.network.calls.findLast((item) => item.url === `${real}/chat/completions`)?.body as Record<string, unknown>
+  assert.deepEqual([both.max_completion_tokens, "max_tokens" in both], [900, false], "an explicit max_completion_tokens wins")
+
+  await t.guard(dev.key, "/chat/completions", { model: "qwen-coder", max_tokens: 1600, messages: [{ role: "user", content: "hi" }] })
+  const local = t.network.calls.findLast((item) => item.url.endsWith("/chat/completions") && item.url !== `${real}/chat/completions`)?.body as Record<string, unknown>
+  assert.deepEqual([local.max_tokens, "max_completion_tokens" in local], [1600, false])
+})

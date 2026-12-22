@@ -147,6 +147,23 @@ export function providerBase(provider: Provider) {
   return (provider.baseURL ?? "").replace(/\/+$/, "")
 }
 
+const MAX_COMPLETION_TOKENS_HOSTS = new Set(["api.openai.com"])
+
+function wantsMaxCompletionTokens(provider: Provider) {
+  if (provider.kind !== "openai" || !provider.baseURL) return false
+  try {
+    return MAX_COMPLETION_TOKENS_HOSTS.has(new URL(provider.baseURL).hostname)
+  } catch {
+    return false
+  }
+}
+
+export function upstreamBody(provider: Provider, body: Record<string, unknown>, model: string): Record<string, unknown> {
+  const { max_tokens: limit, ...rest } = body
+  if (limit === undefined || !wantsMaxCompletionTokens(provider)) return { ...body, model }
+  return { ...rest, model, max_completion_tokens: rest.max_completion_tokens ?? limit }
+}
+
 const tokens = new Map<string, { token: string; expiresAt: number }>()
 
 async function vertexToken(provider: Provider, fetcher: typeof fetch) {

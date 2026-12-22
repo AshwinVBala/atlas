@@ -9,7 +9,7 @@ import { effectiveModelAccess, resolveEffort } from "./policy.ts"
 import { budgetStates, describeBudget, recordUsage, type UsageRecord } from "./spend.ts"
 import { storeTranscript } from "./compliance.ts"
 import { ipAllowed, readSettings, type Settings } from "./settings.ts"
-import { catalog, listProviders, ProviderError, providerBase, providerHeaders, route } from "./providers.ts"
+import { catalog, listProviders, ProviderError, providerBase, providerHeaders, route, upstreamBody } from "./providers.ts"
 import { isRecord, parseJson, record, records, text, type Json } from "./json.ts"
 import { clientIp, type NodeBindings } from "./http.ts"
 
@@ -122,7 +122,7 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
       upstream = await fetcher(`${providerBase(target.provider)}/chat/completions`, {
         method: "POST",
         headers: { ...(await providerHeaders(target.provider, fetcher)), "content-type": "application/json" },
-        body: JSON.stringify({ ...body, model: target.upstream }),
+        body: JSON.stringify(upstreamBody(target.provider, body, target.upstream)),
       })
     } catch (failure) {
       recordRefusal(db, auth, model, c, 502, "upstream_error")
