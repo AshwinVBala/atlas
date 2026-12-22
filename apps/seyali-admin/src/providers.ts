@@ -4,6 +4,7 @@ import type { Db } from "./db.ts"
 import { newId } from "./ids.ts"
 import { many, one, parseJson, record, records, text } from "./json.ts"
 import { ProviderRow } from "./rows.ts"
+import { toResponsesRequest } from "./openai-responses.ts"
 
 const now = () => Date.now()
 const DISCOVERY_TTL_MS = 60_000
@@ -147,21 +148,22 @@ export function providerBase(provider: Provider) {
   return (provider.baseURL ?? "").replace(/\/+$/, "")
 }
 
-const MAX_COMPLETION_TOKENS_HOSTS = new Set(["api.openai.com"])
+const RESPONSES_HOSTS = new Set(["api.openai.com"])
 
-function wantsMaxCompletionTokens(provider: Provider) {
+export function usesOpenAIResponses(provider: Provider) {
   if (provider.kind !== "openai" || !provider.baseURL) return false
   try {
-    return MAX_COMPLETION_TOKENS_HOSTS.has(new URL(provider.baseURL).hostname)
+    return RESPONSES_HOSTS.has(new URL(provider.baseURL).hostname)
   } catch {
     return false
   }
 }
 
-export function upstreamBody(provider: Provider, body: Record<string, unknown>, model: string): Record<string, unknown> {
-  const { max_tokens: limit, ...rest } = body
-  if (limit === undefined || !wantsMaxCompletionTokens(provider)) return { ...body, model }
-  return { ...rest, model, max_completion_tokens: rest.max_completion_tokens ?? limit }
+export type UpstreamRequest = { api: "responses" | "chat"; url: string; body: Record<string, unknown> }
+
+export function upstreamRequest(provider: Provider, body: Record<string, unknown>, model: string): UpstreamRequest {
+  if (usesOpenAIResponses(provider)) return { api: "responses", url: `${providerBase(provider)}/responses`, body: toResponsesRequest(body, model) }
+  return { api: "chat", url: `${providerBase(provider)}/chat/completions`, body: { ...body, model } }
 }
 
 const tokens = new Map<string, { token: string; expiresAt: number }>()

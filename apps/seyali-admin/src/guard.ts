@@ -9,7 +9,8 @@ import { effectiveModelAccess, resolveEffort } from "./policy.ts"
 import { budgetStates, describeBudget, recordUsage, type UsageRecord } from "./spend.ts"
 import { storeTranscript } from "./compliance.ts"
 import { ipAllowed, readSettings, type Settings } from "./settings.ts"
-import { catalog, listProviders, ProviderError, providerBase, providerHeaders, route, upstreamBody } from "./providers.ts"
+import { catalog, listProviders, ProviderError, providerHeaders, route, upstreamRequest, type UpstreamRequest } from "./providers.ts"
+import { chatErrorBody, chatStreamFromResponses, fromResponsesResponse, ResponsesTranslationError } from "./openai-responses.ts"
 import { isRecord, parseJson, record, records, text, type Json } from "./json.ts"
 import { clientIp, type NodeBindings } from "./http.ts"
 
@@ -117,12 +118,20 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
     }
     const stream = body.stream === true
     if (stream) body.stream_options = { ...record(body.stream_options), include_usage: true }
+    let request: UpstreamRequest
+    try {
+      request = upstreamRequest(target.provider, body, target.upstream)
+    } catch (failure) {
+      if (!(failure instanceof ResponsesTranslationError)) throw failure
+      recordRefusal(db, auth, model, c, 400, "upstream_error")
+      return error(c, 400, "unsupported_request", failure.message)
+    }
     let upstream: Response
     try {
-      upstream = await fetcher(`${providerBase(target.provider)}/chat/completions`, {
+      upstream = await fetcher(request.url, {
         method: "POST",
         headers: { ...(await providerHeaders(target.provider, fetcher)), "content-type": "application/json" },
-        body: JSON.stringify(upstreamBody(target.provider, body, target.upstream)),
+        body: JSON.stringify(request.body),
       })
     } catch (failure) {
       recordRefusal(db, auth, model, c, 502, "upstream_error")
@@ -132,7 +141,7 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
     if (soft.length) headers.set("x-seyali-budget-warning", soft.map((state) => `${state.budget.scope_type}:${state.budget.period}`).join(","))
     if (!upstream.ok) {
       recordRefusal(db, auth, model, c, upstream.status, "upstream_error")
-      return passError(upstream)
+      return passError(upstream, request.api)
     }
 
     const finish = (usage: { input: number; output: number }, text: string) => {
@@ -151,14 +160,27 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
         recordRefusal(db, auth, model, c, 502, "upstream_error")
         return error(c, 502, "bad_upstream_reply", "The model endpoint sent a reply that is not JSON")
       }
+      if (request.api === "responses") {
+        const translated = fromResponsesResponse(reply, target.upstream)
+        if (!translated.ok) {
+          recordRefusal(db, auth, model, c, 502, "upstream_error")
+          return error(c, 502, "bad_upstream_reply", translated.message)
+        }
+        reply = translated.completion
+      }
       finish(usageOf(reply), replyText(reply))
       headers.set("content-type", "application/json")
       return new Response(JSON.stringify(reply), { status: 200, headers })
     }
 
-    headers.set("content-type", upstream.headers.get("content-type") ?? "text/event-stream")
     headers.set("cache-control", "no-cache")
     const collector = sseCollector(finish)
+    if (request.api === "responses") {
+      headers.set("content-type", "text/event-stream")
+      const chunks = upstream.body?.pipeThrough(chatStreamFromResponses({ model: target.upstream, includeUsage: true })).pipeThrough(collector)
+      return new Response(chunks ?? null, { status: 200, headers })
+    }
+    headers.set("content-type", upstream.headers.get("content-type") ?? "text/event-stream")
     return new Response(upstream.body?.pipeThrough(collector) ?? null, { status: 200, headers })
   })
 
@@ -190,8 +212,9 @@ function error(c: Context, status: 400 | 401 | 403 | 404 | 413 | 429 | 502 | 503
   return c.json({ error: { message, type: "seyali_guard", code } }, status)
 }
 
-async function passError(upstream: Response) {
+async function passError(upstream: Response, api: UpstreamRequest["api"]) {
   const text = await upstream.text()
+  if (api === "responses") return new Response(chatErrorBody(upstream.status, text), { status: upstream.status, headers: { "content-type": "application/json" } })
   return new Response(text, { status: upstream.status, headers: { "content-type": upstream.headers.get("content-type") ?? "application/json" } })
 }
 

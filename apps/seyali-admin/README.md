@@ -78,8 +78,8 @@ Patterns use `*` for any run of characters, across folders too, so `*.env*` matc
 For every request: the member's key, the IP allowlist, model access, the default model and effort, budgets, then
 the DLP service, in that order. A refusal is an OpenAI-style error with `type: "seyali_guard"` and is recorded in
 usage with its reason. A provider sees the organization's key for that provider, never the member's. Streaming
-replies pass through unchanged while Guard collects text, tool calls, and token usage. Only `/v1/models` and
-`/v1/chat/completions` are served.
+replies pass through, translated for OpenAI's API and unchanged for other providers, while Guard collects text, tool
+calls, and token usage. Only `/v1/models` and `/v1/chat/completions` are served.
 
 ### Model providers
 
@@ -90,9 +90,18 @@ Guard mints Vertex AI access tokens from the key and reuses each one until short
 A provider lists its models, or Guard asks its `/models` endpoint and keeps the answer for a minute. An optional
 prefix keeps names apart: with prefix `openai`, the provider's `gpt-5` is offered as `openai/gpt-5` and forwarded as
 `gpt-5`. `/v1/models` merges every enabled provider's list, filtered by model access, and a request goes to the
-first provider in the list that offers the model. A provider that cannot be reached does not hide the others. OpenAI's
-API rejects `max_tokens` on newer models, so Guard sends a request's output limit to `api.openai.com` as
-`max_completion_tokens`; other providers receive the request as sent.
+first provider in the list that offers the model. A provider that cannot be reached does not hide the others.
+
+Requests for a provider at `api.openai.com` go to OpenAI's Responses API (`/v1/responses`), because newer OpenAI
+models refuse function tools together with `reasoning_effort` in Chat Completions. Guard translates each request
+and reply, streamed or not, so clients keep speaking Chat Completions: system messages become developer messages,
+tool calls and results become `function_call` and `function_call_output` items, `reasoning_effort` becomes
+`reasoning.effort` (no reasoning summary, which OpenAI refuses for organizations it has not verified), and the
+output limit becomes
+`max_output_tokens`. Requests go with `store: false`. The Responses API has no `stop`, `seed`, `logprobs`, penalties
+or `n`, so Guard drops the first four and refuses `n` above 1, as it refuses audio input. Reasoning from earlier
+turns is not sent back to OpenAI. OpenAI's errors reach the client with their status. Every other provider receives
+the Chat Completions request as sent.
 
 Upgrading from a console with a single model endpoint turns it into the first provider, key included.
 
