@@ -74,7 +74,9 @@ apps/macos/
    the phone, starts a session on a fake engine, approves a request, sends, stops, reads and attaches. To get a
    console, from `apps/seyali-admin` run `SEYALI_ADMIN_DB=/tmp/console.db node bin/seyali-admin.ts bootstrap --owner
    you@paraframes.org`, then `serve` with `PORT=8799`, and issue a personal key with
-   `POST /api/v1/members/<id>/keys` and the admin key.
+   `POST /api/v1/members/<id>/keys` and the admin key. `RunnerAttachLiveTests` needs both the console and the engine
+   variables: it types sessions on the real engine, then opens them from the phone's client through the console and
+   the runner, including a Mac that answers late and one that refuses.
 
 For development, a Debug build reads `SEYALI_ENGINE_PATH` (set it in the scheme's Run environment) to start an
 engine from another path.

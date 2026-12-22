@@ -54,7 +54,7 @@ struct SessionView: View {
         if let current = current {
             if current.isReachable {
                 ReachableSession(current: current, session: session)
-            } else if current.reach == "attachable" {
+            } else if current.sessionRef != nil {
                 AttachableSession(current: current, session: session)
             } else {
                 StartingSession(current: current)
@@ -309,28 +309,47 @@ struct ComposerBar: View {
     }
 }
 
-/// A session the phone has not started: it can follow it once attached, when the computer allows it.
+/// A session the phone has not started: it can follow it once attached, when the computer allows it. While the
+/// computer opens it the screen waits for it, and a refusal shows its reason under the button.
 struct AttachableSession: View {
     let current: ControllerSession
     let session: SessionModel
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        let computer = current.computerLabel ?? "the computer"
+        let online = model.state.computer(current.computerId)?.online ?? false
+        let failure = session.attachState.failure
+        let waiting = failure == nil && (session.attachState == .waiting || current.reach == "connecting")
         VStack(spacing: Theme.Space.lg) {
-            EmptyState(icon: "laptopcomputer", title: "Started on \(current.computerLabel ?? "the computer")",
-                       message: "Open it on this iPhone to read it, send follow-ups and answer approvals. Nothing changes in the session.")
-            Button {
-                Task { await session.attach(current) }
-            } label: {
-                if session.attaching {
-                    ProgressView()
-                        .tint(Theme.primaryForeground)
+            if waiting {
+                ProgressView()
+                Text(verbatim: "Waiting for \(computer)")
+                    .font(Typography.body)
+                    .foregroundStyle(Theme.mutedForeground)
+                Text("Keep Seyali Agent open on the computer. The session opens here as soon as it answers.")
+                    .font(Typography.small)
+                    .foregroundStyle(Theme.faint)
+                    .multilineTextAlignment(.center)
+            } else {
+                EmptyState(icon: "laptopcomputer", title: "Started on \(computer)",
+                           message: "Open it on this iPhone to read it, send follow-ups and answer approvals. Nothing changes in the session.")
+                Button {
+                    Task { await session.attach(current, app: model) }
+                } label: {
+                    if session.attachState == .opening {
+                        ProgressView()
+                            .tint(Theme.primaryForeground)
+                    }
+                    Text(session.attachState == .opening ? "Opening" : "Open on this iPhone")
                 }
-                Text(session.attaching ? "Opening" : "Open on this iPhone")
+                .buttonStyle(SeyaliButtonStyle(kind: .primary, fullWidth: true))
+                .disabled(session.attachState.isBusy || !online)
+                if let failure = failure {
+                    ErrorLine(text: failure)
+                }
             }
-            .buttonStyle(SeyaliButtonStyle(kind: .primary, fullWidth: true))
-            .disabled(session.attaching || !(model.state.computer(current.computerId)?.online ?? false))
-            if !(model.state.computer(current.computerId)?.online ?? false) {
+            if !online {
                 NoteLine(icon: "moon.zzz", text: "The computer is offline. It has to be on and running Seyali Agent.")
             }
         }
@@ -339,7 +358,7 @@ struct AttachableSession: View {
     }
 }
 
-/// A task that is still starting, or an attach on its way.
+/// A task that is still starting.
 struct StartingSession: View {
     let current: ControllerSession
 

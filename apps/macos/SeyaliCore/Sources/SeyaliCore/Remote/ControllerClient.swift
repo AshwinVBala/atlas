@@ -162,6 +162,25 @@ public struct ControllerClient: Sendable {
         return try await get("/v1/remote-sessions/commands/" + ControllerClient.escape(commandId), query: query, as: ControllerCommand.self)
     }
 
+    /// "Open on this iPhone": asks the computer to let this phone follow a session started on it, then waits until
+    /// the computer opens it or refuses, however long it takes. `update` sees `.waiting` once the first wait ran out.
+    /// Ends as `.opened` or `.failed` with the console's message; console errors are thrown.
+    public func open(_ session: ControllerSession, firstWaitMs: Int = 15_000,
+                     update: @Sendable (ControllerAttachState) async -> Void = { _ in }) async throws -> ControllerAttachState {
+        guard let workspaceId = session.workspaceId, let sessionId = session.sessionId else {
+            return .failed(ControllerAttachState.unlisted)
+        }
+        await update(.opening)
+        var command = try await attach(computerId: session.computerId, workspaceId: workspaceId, sessionId: sessionId, waitMs: firstWaitMs)
+        if !command.isDelivered && !command.isFailed { await update(.waiting) }
+        while !command.isDelivered && !command.isFailed {
+            try Task.checkCancellation()
+            command = try await self.command(command.commandId, waitMs: ControllerClient.maxWaitMs)
+        }
+        if command.isFailed { return .failed(command.error?.message ?? ControllerAttachState.refused) }
+        return .opened(sessionRef: command.sessionRef ?? session.sessionRef)
+    }
+
     public func read(_ target: ControllerTarget, cursor: String? = nil, limit: Int = 30, waitMs: Int = 10_000) async throws -> ControllerRequestResult {
         var body = ControllerClient.targetBody(target, waitMs: waitMs)
         body["from"] = "end"

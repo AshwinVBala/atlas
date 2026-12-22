@@ -387,6 +387,40 @@ test("commands are claimed once and acknowledged idempotently, and the access th
   assert.deepEqual([off.status, off.body.error], [409, "remote_access_off"])
 })
 
+test("the phone's stream follows an attach: connecting while the computer opens it, attachable again when it refuses", async () => {
+  const t = automationSetup()
+  const dev = t.member("dev@paraframes.org")
+  const { token, runnerId } = await computer(t, dev.key)
+  await t.den("/v1/session-runners/sessions", token, {
+    method: "PUT",
+    body: { access: "all", chosen: true, sessions: [{ workspaceId: "ws_docs", sessionId: "ses_local", title: "Numbers", engine: "v2", updatedAt: Date.now() }] },
+  })
+  const phone = await openStream(t, "/v1/remote-sessions/stream", dev.key)
+  await phone.next("snapshot")
+  const ref = sessionRefFor(runnerId, "ws_docs", "ses_local")
+  const reachOf = (data: Record<string, unknown>) => (record(data.session).sessionRef === ref ? record(data.session).reach : null)
+
+  const first = await t.den("/v1/remote-sessions/attach", dev.key, { body: { computerId: runnerId, workspaceId: "ws_docs", sessionId: "ses_local" } })
+  const id = String(first.body.commandId)
+  await phone.next("session", (data) => reachOf(data) === "connecting")
+  await t.den(`/v1/remote-session-commands/${id}/claim`, token, { body: {} })
+  const from = phone.events.length
+  const error = { code: "session_unavailable", message: "That session is not in this folder on this computer." }
+  await t.den(`/v1/remote-session-commands/${id}/complete`, token, { body: { status: "failed", error } })
+  await phone.next("session", (data) => reachOf(data) === "attachable", from)
+  const failed = await t.den(`/v1/remote-sessions/commands/${id}`, dev.key)
+  assert.deepEqual([failed.body.state, failed.body.error.message], ["failed", error.message])
+
+  const second = await t.den("/v1/remote-sessions/attach", dev.key, { body: { computerId: runnerId, workspaceId: "ws_docs", sessionId: "ses_local" } })
+  assert.notEqual(second.body.commandId, id, "a refused attach can be tried again")
+  t.clock.offset += 11 * 60_000
+  const expiredFrom = phone.events.length
+  const expired = await t.den(`/v1/remote-sessions/commands/${second.body.commandId}`, dev.key)
+  assert.equal(expired.body.error.code, "command_expired")
+  await phone.next("session", (data) => reachOf(data) === "attachable", expiredFrom)
+  phone.close()
+})
+
 test("signing out and an admin disconnect end the computer's credential and the phone's devices", async () => {
   const t = automationSetup()
   const dev = t.member("dev@paraframes.org")

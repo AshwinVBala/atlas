@@ -460,12 +460,19 @@ export function createRemoteSessionHub(db: Db, options: HubOptions = {}) {
     return { read: "done", send: "sent", stop: "stopped", answer: "answered" }[request.outcome.action]
   }
 
+  const attachedSession = (command: CommandRecord) =>
+    command.kind === "remote_session_attach" && command.workspaceId && command.sessionId
+      ? sessions.get(sessionRefFor(command.runnerId, command.workspaceId, command.sessionId))
+      : undefined
+
   const failCommand = (command: CommandRecord, error: SessionError, at: number) => {
     command.status = "failed"
     command.error = error
     command.prompt = null
     command.updatedAt = at
     emitCommand(command)
+    const session = attachedSession(command)
+    if (session) emitSession(session)
   }
 
   const failRequest = (request: RequestRecord, error: SessionError, at: number) => {
@@ -914,6 +921,7 @@ export function createRemoteSessionHub(db: Db, options: HubOptions = {}) {
       commands.set(command.id, command)
       wake(row.id)
       emitCommand(command)
+      if (existing) emitSession(existing)
       return { commandId: command.id, created: true }
     },
 

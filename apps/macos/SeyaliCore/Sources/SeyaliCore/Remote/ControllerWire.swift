@@ -629,6 +629,28 @@ public struct ControllerCommand: Decodable, Hashable, Sendable {
     public var isDelivered: Bool { state == "started" || state == "attached" }
 }
 
+/// Where "Open on this iPhone" is, as the session screen shows it.
+public enum ControllerAttachState: Hashable, Sendable {
+    case idle
+    /// The console is asking the computer.
+    case opening
+    /// The computer has not answered yet; the phone keeps waiting for it.
+    case waiting
+    case opened(sessionRef: String?)
+    /// The console's message.
+    case failed(String)
+
+    static let unlisted = "This session can't be opened from here. Pull to refresh the list and try again."
+    static let refused = "The computer couldn't open this session."
+
+    public var isBusy: Bool { self == .opening || self == .waiting }
+
+    public var failure: String? {
+        if case .failed(let message) = self { return message }
+        return nil
+    }
+}
+
 /// The answer to read, send, stop and answer, and to `GET /v1/remote-sessions/requests/{requestId}`.
 public struct ControllerRequestResult: Decodable, Hashable, Sendable {
     /// `pending`, `done` (read), `sent`, `stopped`, `answered` or `failed`.

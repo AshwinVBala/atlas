@@ -87,6 +87,16 @@ final class RunnerEngineAdapterTests: XCTestCase {
         XCTAssertTrue(engine.prompts.isEmpty, "an attach sends nothing")
     }
 
+    /// On a Mac `/var` links to `/private/var`: the sidebar keeps the resolved path, the engine reports the one it was given.
+    func testAttachFindsASessionWhoseFolderTheEngineNamesThroughALink() async throws {
+        let link = root.appendingPathComponent("link").path
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: root.path)
+        engine.add(RunnerEngineSession(id: "ses_linked", title: "Typed on the Mac", directory: link + "/Launch docs/", updated: 1))
+        let attach = RunnerCommand(commandId: "rsc_l", kind: .attach, title: "x", prompt: nil, model: nil, expiresAt: .max, workspaceId: docsId, sessionId: "ses_linked")
+        let receipt = try await adapter.attach(attach)
+        XCTAssertEqual(receipt, RunnerReceipt(sessionId: "ses_linked", workspaceId: docsId))
+    }
+
     func testSendUsesTheStableIdAndNeverSendsItTwice() async throws {
         let receipt = try await adapter.create(command(workspace: docsId))
         let first = try await adapter.send(receipt, prompt: "Add a PS", messageId: "msg_ps", model: RunnerModel(providerId: "lpr_seyali", modelId: "gpt-5"))

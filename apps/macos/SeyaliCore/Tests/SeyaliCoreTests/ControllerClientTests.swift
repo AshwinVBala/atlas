@@ -154,4 +154,77 @@ final class ControllerClientTests: XCTestCase {
             XCTAssertTrue(id.dropFirst(4).allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) })
         }
     }
+
+    // MARK: Open on this iPhone
+
+    private func localSession(workspaceId: String? = "ws_docs", sessionId: String? = "ses_local1") throws -> ControllerSession {
+        var row: [String: JSONValue] = ["key": .string(ref), "sessionRef": .string(ref), "computerId": "mac-1", "title": "Quarterly numbers",
+                                        "origin": "local", "reach": "attachable", "state": "idle"]
+        row["workspaceId"] = workspaceId.map(JSONValue.string) ?? .null
+        row["sessionId"] = sessionId.map(JSONValue.string) ?? .null
+        return try JSONDecoder().decode(ControllerSession.self, from: try JSONEncoder().encode(JSONValue.object(row)))
+    }
+
+    private func attachCommand(_ state: String, error: String? = nil) -> String {
+        let failure = error.map { #"{"code":"session_unavailable","message":"\#($0)","retryable":false}"# } ?? "null"
+        return #"{"target":"desktop","commandId":"rsc_1","kind":"attach","state":"\#(state)","computerId":"mac-1","workspaceId":"ws_docs","sessionId":"ses_local1","sessionRef":"\#(ref)","expiresAt":null,"error":\#(failure)}"#
+    }
+
+    private final class Seen: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: [ControllerAttachState] = []
+        func add(_ state: ControllerAttachState) { lock.lock(); stored.append(state); lock.unlock() }
+        var states: [ControllerAttachState] { lock.lock(); defer { lock.unlock() }; return stored }
+    }
+
+    func testOpeningASessionStartedOnTheComputerReportsItOpened() async throws {
+        let transport = FakeTransport()
+        transport.enqueue(json: attachCommand("attached"))
+        let seen = Seen()
+        let result = try await client(transport).open(try localSession()) { seen.add($0) }
+        XCTAssertEqual(result, .opened(sessionRef: ref))
+        XCTAssertEqual(seen.states, [.opening])
+        XCTAssertEqual(transport.recorded.first?.url?.path, "/api/den/v1/remote-sessions/attach")
+        XCTAssertEqual(transport.recorded.first?.bodyJSON, ["computerId": "mac-1", "workspaceId": "ws_docs", "sessionId": "ses_local1", "waitMs": 15_000])
+    }
+
+    func testOpeningWaitsForASlowComputerUntilItAnswers() async throws {
+        let transport = FakeTransport()
+        transport.enqueue(json: attachCommand("queued"))
+        transport.enqueue(json: attachCommand("queued"))
+        transport.enqueue(json: attachCommand("attached"))
+        let seen = Seen()
+        let result = try await client(transport).open(try localSession()) { seen.add($0) }
+        XCTAssertEqual(result, .opened(sessionRef: ref))
+        XCTAssertEqual(seen.states, [.opening, .waiting])
+        XCTAssertEqual(transport.recorded.dropFirst().map { $0.url?.path ?? "" }, Array(repeating: "/api/den/v1/remote-sessions/commands/rsc_1", count: 2))
+        XCTAssertEqual(transport.recorded.last?.url?.query, "waitMs=20000")
+    }
+
+    func testOpeningShowsTheComputersRefusal() async throws {
+        let transport = FakeTransport()
+        transport.enqueue(json: attachCommand("queued"))
+        transport.enqueue(json: attachCommand("failed", error: "That session is not in this folder on this computer."))
+        let result = try await client(transport).open(try localSession())
+        XCTAssertEqual(result, .failed("That session is not in this folder on this computer."))
+        XCTAssertEqual(result.failure, "That session is not in this folder on this computer.")
+    }
+
+    func testOpeningASessionWithoutItsIdsSaysSoInsteadOfDoingNothing() async throws {
+        let transport = FakeTransport()
+        let result = try await client(transport).open(try localSession(sessionId: nil))
+        XCTAssertNotNil(result.failure)
+        XCTAssertTrue(transport.recorded.isEmpty)
+    }
+
+    func testOpeningPassesTheConsolesErrorOn() async throws {
+        let transport = FakeTransport()
+        transport.enqueue(status: 409, json: #"{"error":"session_access_denied","message":"Allow all sessions in Seyali Agent on the computer."}"#)
+        do {
+            _ = try await client(transport).open(try localSession())
+            XCTFail("the console refused")
+        } catch let error as ControllerError {
+            XCTAssertEqual(error.code, "session_access_denied")
+        }
+    }
 }

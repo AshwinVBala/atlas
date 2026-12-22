@@ -13,7 +13,8 @@ final class SessionModel {
     var draft = ""
     private(set) var sending = false
     private(set) var stopping = false
-    private(set) var attaching = false
+    /// "Open on this iPhone", for a session started on the computer.
+    private(set) var attachState: ControllerAttachState = .idle
     /// The pending request being answered, so its buttons show progress.
     private(set) var answering: String?
     /// Requests answered from this phone that the computer has not cleared yet, so they are not answered twice.
@@ -33,6 +34,7 @@ final class SessionModel {
         self.app = app
         self.client = client
         self.sessionRef = sessionRef
+        attachState = .idle
         if changed { conversation = ControllerConversation() }
         startFeed()
         await load()
@@ -178,20 +180,28 @@ final class SessionModel {
         }
     }
 
-    /// Lets this phone follow a session that was started on the computer.
-    func attach(_ session: ControllerSession) async {
-        guard let client = app?.client, let workspaceId = session.workspaceId, let sessionId = session.sessionId else { return }
-        attaching = true
-        defer { attaching = false }
-        do {
-            let command = try await client.attach(computerId: session.computerId, workspaceId: workspaceId, sessionId: sessionId, waitMs: 15_000)
-            if let error = command.error {
-                actionError = error.message
-            }
-            await app?.refresh()
-        } catch {
-            actionError = report(error)
+    /// Lets this phone follow a session that was started on the computer. The screen shows every step: opening,
+    /// waiting for a computer that is slow to answer, and the computer's refusal with its reason.
+    func attach(_ session: ControllerSession, app: AppModel) async {
+        guard !attachState.isBusy else { return }
+        self.app = app
+        guard let client = app.client else {
+            attachState = .failed("Sign in again to open this session.")
+            return
         }
+        attachState = .opening
+        do {
+            attachState = try await client.open(session) { [weak self] state in
+                await self?.attachMoved(to: state)
+            }
+        } catch {
+            attachState = .failed(report(error))
+        }
+        await app.refresh()
+    }
+
+    private func attachMoved(to state: ControllerAttachState) {
+        attachState = state
     }
 
     // MARK: Live

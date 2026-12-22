@@ -696,7 +696,7 @@ Phone stream events:
 |---|---|---|
 | `snapshot` | The `GET /v1/sessions` body (filtered to one session with `?sessionRef=`) | On connect, and whenever a computer's inventory or session list changes. Replace the whole list. |
 | `computer` | `{"computer": Computer}` | A computer goes online or offline. |
-| `session` | `{"session": Session}`, plus `"tail": ReadResult` on a stream filtered to that session | A session's state, step, pending request or title changed. Replace that row. |
+| `session` | `{"session": Session}`, plus `"tail": ReadResult` on a stream filtered to that session | A session's state, step, pending request or title changed, or an attach to it was queued (`reach: "connecting"`) or failed (`attachable` again). Replace that row. |
 | `command` | A command view | A create or attach was queued, claimed, delivered or failed. |
 | `request` | `{"requestId", "commandId", "sessionRef", "action", "state"}`, `state` being `pending`, `done`, `sent`, `stopped`, `answered` or `failed` | A request changed. Fetch its answer with `GET /v1/remote-sessions/requests/{requestId}`. |
 

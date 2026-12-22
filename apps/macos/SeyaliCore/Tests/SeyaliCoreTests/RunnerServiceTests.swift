@@ -42,9 +42,13 @@ final class RunnerServiceTests: XCTestCase {
         let settings = RunnerSettings(console: URL(string: "https://seyali-admin.internal.paraframes.org")!, personalKey: "sey_member",
                                       runnerId: "mac-3f2a9c1e-5b7d-4e0a-9c11-2b8e6f40d7a1", appVersion: "1.0.0",
                                       label: { "Dev's MacBook Pro" }, choice: { choice.value }, journalRoot: nil)
-        return try RunnerService(settings: settings, engine: engine, http: http, onStatus: { statuses.append($0) },
-                                 onRunnerIdChange: { runnerIds.append($0) })
+        return try RunnerService(settings: settings, engine: engine, http: http, clock: { RunnerServiceTests.recordedAt },
+                                 onStatus: { statuses.append($0) }, onRunnerIdChange: { runnerIds.append($0) })
     }
+
+    /// When the fixtures were recorded, half an hour before `runner-token.json` expires, so the recorded token stays
+    /// valid however much later the tests run.
+    static let recordedAt: Int64 = 1_797_975_011_833 - 30 * 60_000
 
     /// The recorded create claim, pointed at this test's folder.
     private func createClaim() throws -> Data {
