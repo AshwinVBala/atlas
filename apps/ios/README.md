@@ -28,7 +28,8 @@ shared with the Mac app and tested on Linux.
 
 ## Build and run on a device
 
-1. Open `apps/ios/SeyaliMobile.xcodeproj`. Xcode resolves the local package `../macos/SeyaliCore`.
+1. Open `apps/Seyali.xcworkspace` and choose the SeyaliMobile scheme. The workspace holds both apps and the shared
+   `SeyaliCore` package, which Xcode can open in only one window at a time.
 2. Select the `SeyaliMobile` target, then Signing & Capabilities. Pick your team. Signing is automatic; the project
    ships with `DEVELOPMENT_TEAM` empty on purpose.
 3. Make sure the Push Notifications capability is listed. The entitlements file (`Support/SeyaliMobile.entitlements`)

@@ -48,7 +48,9 @@ apps/macos/
    A Release build has both Apple silicon and Intel slices. Build both engines with `make cli-all`, or set
    Architectures to `arm64` for the Release configuration if you only ship to Apple silicon.
 
-2. Open `apps/macos/SeyaliAgent.xcodeproj`. Xcode resolves the local `SeyaliCore` package by itself.
+2. Open `apps/Seyali.xcworkspace`, which holds this app, the iPhone app and `SeyaliCore`, and choose the SeyaliAgent
+   scheme. Xcode opens a local package in one window at a time, so opening `SeyaliAgent.xcodeproj` and
+   `SeyaliMobile.xcodeproj` side by side fails with "already opened from another project or workspace".
 
 3. In the SeyaliAgent target, Signing & Capabilities, pick your Team. The app needs one: it keeps the sign-in in
    the data protection keychain through the `keychain-access-groups` entitlement, which is what stops macOS from
