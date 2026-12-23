@@ -1,3 +1,4 @@
+import { warmCatalog } from "./providers.ts"
 import { serve } from "@hono/node-server"
 import path from "node:path"
 import { parseArgs } from "node:util"
@@ -60,6 +61,9 @@ async function run(db: Db, dbPath: string) {
   await services.handoff.start()
   const server = serve({ fetch: app.fetch, port, hostname })
   console.log(`Seyali Admin Console on http://${hostname}:${port} (${readSettings(db).orgName})`)
+  const warm = () => void warmCatalog(db, fetch).catch((error: unknown) => console.error("Model list refresh failed", error))
+  warm()
+  const models = setInterval(warm, 45_000)
   const siem = setInterval(() => void flushSiem(db).catch((error: unknown) => console.error("SIEM delivery failed", error)), 30_000)
   const retention = setInterval(() => {
     applyRetention(db)
@@ -79,6 +83,7 @@ async function run(db: Db, dbPath: string) {
   const slack = startSlackBot(db, { onError: (error) => console.error("Slack", error) })
   await new Promise<void>((resolve) => {
     const stop = () => {
+      clearInterval(models)
       clearInterval(siem)
       clearInterval(retention)
       clearInterval(scheduler)

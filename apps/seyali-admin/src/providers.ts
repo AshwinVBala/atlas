@@ -8,6 +8,7 @@ import { toResponsesRequest } from "./openai-responses.ts"
 
 const now = () => Date.now()
 const DISCOVERY_TTL_MS = 60_000
+const DISCOVERY_TIMEOUT_MS = 4_000
 const prefixPattern = /^[a-z0-9][a-z0-9._-]{0,39}$/
 
 const ServiceAccountSchema = z.object({
@@ -230,13 +231,13 @@ export async function providerHeaders(provider: Provider, fetcher: typeof fetch)
 }
 
 const discovered = new Map<string, { at: number; ids: string[] }>()
+const refreshing = new Map<string, Promise<string[]>>()
 
-async function upstreamModels(provider: Provider, fetcher: typeof fetch): Promise<string[]> {
-  if (provider.models.length) return provider.models
-  const cacheKey = `${provider.id}:${provider.updatedAt}`
-  const cached = discovered.get(cacheKey)
-  if (cached && now() - cached.at < DISCOVERY_TTL_MS) return cached.ids
-  const response = await fetcher(`${providerBase(provider)}/models`, { headers: await providerHeaders(provider, fetcher) })
+async function fetchModels(provider: Provider, fetcher: typeof fetch, cacheKey: string): Promise<string[]> {
+  const response = await fetcher(`${providerBase(provider)}/models`, {
+    headers: await providerHeaders(provider, fetcher),
+    signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
+  })
   if (!response.ok) throw new ProviderError(502, `${provider.name} did not list its models (${response.status})`)
   const ids = records(record(await response.json()).data).flatMap((model) => {
     const id = text(model.id)
@@ -244,6 +245,27 @@ async function upstreamModels(provider: Provider, fetcher: typeof fetch): Promis
   })
   discovered.set(cacheKey, { at: now(), ids })
   return ids
+}
+
+function refresh(provider: Provider, fetcher: typeof fetch, cacheKey: string): Promise<string[]> {
+  const running = refreshing.get(cacheKey)
+  if (running) return running
+  const started = fetchModels(provider, fetcher, cacheKey).finally(() => refreshing.delete(cacheKey))
+  refreshing.set(cacheKey, started)
+  return started
+}
+
+async function upstreamModels(provider: Provider, fetcher: typeof fetch): Promise<string[]> {
+  if (provider.models.length) return provider.models
+  const cacheKey = `${provider.id}:${provider.updatedAt}`
+  const cached = discovered.get(cacheKey)
+  if (!cached) return refresh(provider, fetcher, cacheKey)
+  if (now() - cached.at >= DISCOVERY_TTL_MS) void refresh(provider, fetcher, cacheKey).catch(() => undefined)
+  return cached.ids
+}
+
+export async function warmCatalog(db: Db, fetcher: typeof fetch) {
+  await catalog(db, fetcher)
 }
 
 export async function providerCatalog(provider: Provider, fetcher: typeof fetch): Promise<CatalogEntry[]> {
@@ -255,17 +277,23 @@ export async function catalog(db: Db, fetcher: typeof fetch): Promise<{ entries:
   const entries: CatalogEntry[] = []
   const failures: { provider: string; message: string }[] = []
   const seen = new Set<string>()
-  for (const provider of listProviders(db).filter((item) => item.enabled)) {
-    try {
-      for (const entry of await providerCatalog(provider, fetcher)) {
-        if (seen.has(entry.id)) continue
-        seen.add(entry.id)
-        entries.push(entry)
-      }
-    } catch (error) {
-      failures.push({ provider: provider.name, message: error instanceof Error ? error.message : String(error) })
+  const providers = listProviders(db).filter((item) => item.enabled)
+  const results = await Promise.allSettled(providers.map((provider) => providerCatalog(provider, fetcher)))
+  results.forEach((result, index) => {
+    const provider = providers[index]
+    if (!provider) return
+    if (result.status === "rejected") {
+      const error: unknown = result.reason
+      const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")
+      failures.push({ provider: provider.name, message: timedOut ? `${provider.name} took too long to list its models` : error instanceof Error ? error.message : String(error) })
+      return
     }
-  }
+    for (const entry of result.value) {
+      if (seen.has(entry.id)) continue
+      seen.add(entry.id)
+      entries.push(entry)
+    }
+  })
   return { entries, failures }
 }
 

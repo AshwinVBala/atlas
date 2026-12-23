@@ -126,3 +126,46 @@ test("an existing single model endpoint becomes the first provider on upgrade, k
   const settings = db.prepare("SELECT value FROM settings WHERE key = 'org'").get() as { value: string }
   assert.equal(JSON.parse(settings.value).upstream, undefined)
 })
+
+test("a provider that never answers costs at most the discovery limit and doesn't hide the others", async () => {
+  const t = setup()
+  vendors(t)
+  t.network.handlers.push((url, init) =>
+    url === "https://slow.test/v1/models"
+      ? new Promise<Response>((_, reject) => init.signal?.addEventListener("abort", () => reject(init.signal?.reason)))
+      : undefined,
+  )
+  await t.admin("POST", "/providers", { name: "Slow", kind: "openai", baseURL: "https://slow.test/v1", apiKey: "sk-slow", prefix: "slow" })
+  await t.admin("POST", "/providers", { name: "OpenAI", kind: "openai", baseURL: OPENAI, apiKey: "sk-openai", prefix: "openai" })
+  const dev = t.member("dev@paraframes.org")
+
+  const started = Date.now()
+  const listed = (await (await t.guard(dev.key, "/models")).json()) as { data: { id: string }[] }
+  assert.ok(Date.now() - started < 6_000, "providers are asked in parallel, each with a time limit")
+  assert.ok(listed.data.some((model) => model.id === "openai/gpt-5"))
+  assert.ok(listed.data.some((model) => model.id === "qwen-coder"))
+  const catalog = (await (await t.admin("GET", "/providers/catalog")).json()) as { failures: { provider: string; message: string }[] }
+  assert.deepEqual(catalog.failures, [{ provider: "Slow", message: "Slow took too long to list its models" }])
+})
+
+test("a list older than a minute is served at once and refreshed behind, and a failed refresh keeps it", async (context) => {
+  const t = setup()
+  let openaiUp = true
+  t.network.handlers.push((url) => {
+    if (url !== `${OPENAI}/models`) return undefined
+    return openaiUp ? Response.json({ object: "list", data: [{ id: "gpt-5" }] }) : new Response("down", { status: 503 })
+  })
+  await t.admin("POST", "/providers", { name: "OpenAI", kind: "openai", baseURL: OPENAI, apiKey: "sk-openai", prefix: "openai" })
+  const dev = t.member("dev@paraframes.org")
+  const ids = async () => ((await (await t.guard(dev.key, "/models")).json()) as { data: { id: string }[] }).data.map((model) => model.id)
+  assert.ok((await ids()).includes("openai/gpt-5"))
+
+  context.mock.timers.enable({ apis: ["Date"], now: Date.now() })
+  context.mock.timers.tick(61_000)
+  openaiUp = false
+  assert.ok((await ids()).includes("openai/gpt-5"), "the stale list answers without waiting on the provider")
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.ok((await ids()).includes("openai/gpt-5"), "a failed refresh keeps the last good list")
+  const asked = t.network.calls.filter((call) => call.url === `${OPENAI}/models`).length
+  assert.ok(asked >= 2, "the stale list was refreshed in the background")
+})

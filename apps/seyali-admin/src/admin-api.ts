@@ -45,7 +45,7 @@ import { budgetStates, createBudget, deleteBudget, listBudgets } from "./spend.t
 import { adminConnectionJson, ConnectorError, createConnection, deleteConnection, listConnections, setEnabled, setSharedSecret } from "./connectors.ts"
 import { ArtifactError, deleteArtifact, isArtifactPlugin, listArtifacts, pluginOf, revisionCounts, savedRowCount } from "./artifacts.ts"
 import { accessJson, addGrant, createPlugin, LibraryError, objectJson, objectsOf, pluginJson, removeGrant, setStatus, updateObject, visiblePlugins } from "./library.ts"
-import { catalog, createProvider, deleteProvider, getProvider, listProviders, ProviderError, providerCatalog, redactProvider, updateProvider } from "./providers.ts"
+import { catalog, createProvider, deleteProvider, getProvider, listProviders, ProviderError, providerCatalog, redactProvider, updateProvider, warmCatalog } from "./providers.ts"
 import { adminAutomation, adminOverview, allRunners, AutomationRequestError, cancelRun, getAutomation, getRun, getRunner, setActive } from "./automations.ts"
 import { HandoffError } from "./handoff.ts"
 import { allDevices, removeDevice } from "./push.ts"
@@ -166,11 +166,13 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
   app.post("/providers", can("owners.manage"), async (c) => {
     const provider = createProvider(db, await c.req.json())
     log(c, "provider.created", provider.name, { id: provider.id, kind: provider.kind, baseURL: provider.baseURL, prefix: provider.prefix })
+    void warmCatalog(db, fetcher).catch(() => undefined)
     return c.json({ provider: redactProvider(provider) }, 201)
   })
   app.patch("/providers/:id", can("owners.manage"), async (c) => {
     const provider = updateProvider(db, c.req.param("id"), await c.req.json())
     log(c, "provider.updated", provider.name, { id: provider.id, enabled: provider.enabled, imageInput: provider.imageInput })
+    void warmCatalog(db, fetcher).catch(() => undefined)
     return c.json({ provider: redactProvider(provider) })
   })
   app.delete("/providers/:id", can("owners.manage"), (c) => {
