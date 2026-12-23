@@ -29,6 +29,10 @@ final class AppModel {
 
     private(set) var state = ControllerState()
     private(set) var feed: ControllerFeedStatus = .connecting
+    /// Requests are waiting for a restarting console, or the live connection dropped moments ago.
+    private(set) var reconnecting = false
+    @ObservationIgnored private var waiting = 0
+    @ObservationIgnored private var feedDownSince: Date?
     private(set) var refreshing = false
     private(set) var refreshError: String?
     /// The organization's default model, for the new task screen.
@@ -56,7 +60,9 @@ final class AppModel {
     }
 
     private func begin(console: URL, token: String) {
-        let client = ControllerClient(console: console, token: token)
+        let client = ControllerClient(console: console, token: token, reconnecting: { [weak self] waiting in
+            await self?.requestsWaiting(waiting)
+        })
         self.console = console
         self.client = client
         phase = .signedIn
@@ -227,8 +233,28 @@ final class AppModel {
         push.setBadge(state.waitingCount)
     }
 
+    private func requestsWaiting(_ waiting: Bool) {
+        self.waiting = max(0, self.waiting + (waiting ? 1 : -1))
+        updateReconnecting()
+    }
+
+    private func updateReconnecting() {
+        let feedDown = feedDownSince.map { Date().timeIntervalSince($0) < ConsoleRetry.standard.budget } ?? false
+        reconnecting = waiting > 0 || feedDown
+    }
+
     private func setFeed(_ status: ControllerFeedStatus) {
         feed = status
+        switch status {
+        case .retrying:
+            if feedDownSince == nil { feedDownSince = Date() }
+        case .live:
+            feedDownSince = nil
+            refreshError = nil
+        case .connecting, .signedOut:
+            break
+        }
+        updateReconnecting()
         if status == .signedOut {
             finishSignOut(message: "Your sign-in ended. Sign in again.")
         }

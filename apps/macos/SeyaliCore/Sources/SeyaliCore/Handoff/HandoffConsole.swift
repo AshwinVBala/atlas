@@ -35,7 +35,7 @@ public struct HandoffConsole: Sendable {
     private let transport: any HTTPTransport
     private let tokens: any HandoffTokenSource
 
-    public init(console: URL, tokens: any HandoffTokenSource, transport: any HTTPTransport = RunnerConsole.defaultTransport(),
+    public init(console: URL, tokens: any HandoffTokenSource, transport: any HTTPTransport = ConsoleRetryingTransport(RunnerConsole.defaultTransport()),
                 userAgent: String = "SeyaliAgent-mac") throws {
         runner = try RunnerConsole(console: console, transport: transport, userAgent: userAgent)
         self.transport = transport

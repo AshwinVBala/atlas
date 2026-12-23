@@ -19,9 +19,15 @@ public struct ControllerError: Error, Equatable, LocalizedError, Sendable {
 
     public var errorDescription: String? { message }
 
+    /// The code of a 502, 503 or 504: the console is restarting, or its proxy cannot reach it yet.
+    public static let consoleUnavailable = "console_unavailable"
+
     /// A `401` ends the sign-in (`SeyaliError.signedOut`); anything else becomes a `ControllerError`.
     static func from(status: Int, body: Data) -> Error {
         if status == 401 { return SeyaliError.signedOut }
+        if ConsoleTransient.isTransient(status: status) {
+            return ControllerError(status: status, code: consoleUnavailable, message: ConsoleTransient.message, retryable: true)
+        }
         let value = try? JSONValue.parse(body)
         let code = value?["error"]?.stringValue ?? "http_\(status)"
         let message = value?["message"]?.stringValue ?? "The console answered with status \(status)."
@@ -90,16 +96,32 @@ public struct ControllerClient: Sendable {
     /// The longest the console holds an answer (`waitMs`).
     public static let maxWaitMs = 20_000
 
+    /// The longest the phone waits for the computer to answer a read, a follow-up, a stop or an answer.
+    public static let answerDeadline: TimeInterval = 25
+
     public let console: URL
     public let token: String
     private let transport: any HTTPTransport
     private let userAgent: String
+    /// How long a restarting console is waited for before its error is shown.
+    public let retry: ConsoleRetry
+    /// Told `true` while requests wait for a restarting console and `false` once it answers or the wait ends.
+    private let reconnecting: (@Sendable (Bool) async -> Void)?
 
-    public init(console: URL, token: String, transport: any HTTPTransport = ControllerClient.defaultTransport(), userAgent: String = ControllerClient.userAgent) {
+    public init(console: URL, token: String, transport: any HTTPTransport = ControllerClient.defaultTransport(), userAgent: String = ControllerClient.userAgent,
+                retry: ConsoleRetry = .standard, reconnecting: (@Sendable (Bool) async -> Void)? = nil) {
         self.console = console
         self.token = token
         self.transport = transport
         self.userAgent = userAgent
+        self.retry = retry
+        self.reconnecting = reconnecting
+    }
+
+    /// What the phone says when the computer did not answer in time.
+    public static func noAnswer(computer: String?) -> String {
+        let name = computer?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return "\(name.isEmpty ? "The computer" : name) didn't answer. Is Seyali Agent open on it?"
     }
 
     /// HTTPS without cookies or redirects: the console never redirects an API call, so a redirect is refused.
@@ -148,7 +170,8 @@ public struct ControllerClient: Sendable {
         let title = task.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         body["title"] = title.isEmpty ? .null : .string(String(title.prefix(120)))
         body["model"] = task.model.map(ControllerClient.modelJSON) ?? .null
-        return try await post("/v1/remote-sessions/create", .object(body), as: ControllerCommand.self)
+        // A new task is not sent twice: the console has no way to recognize the second copy.
+        return try await decode(try makeRequest("POST", "/v1/remote-sessions/create", body: .object(body)), as: ControllerCommand.self, retrying: false)
     }
 
     public func attach(computerId: String, workspaceId: String, sessionId: String, waitMs: Int = 0) async throws -> ControllerCommand {
@@ -228,15 +251,28 @@ public struct ControllerClient: Sendable {
         return try await get("/v1/remote-sessions/requests/" + ControllerClient.escape(requestId), query: query, as: ControllerRequestResult.self)
     }
 
-    /// Waits for a request the console answered as `pending`, polling until it settles or `attempts` run out.
-    public func settle(_ result: ControllerRequestResult, attempts: Int = 3) async throws -> ControllerRequestResult {
+    /// Waits for a request the console answered as `pending` until it settles or `deadline` passes, then returns it
+    /// as it is: still `pending` means the computer did not answer in time (`noAnswer`).
+    public func settle(_ result: ControllerRequestResult, until deadline: Date) async throws -> ControllerRequestResult {
         var current = result
-        var left = attempts
-        while current.isPending && left > 0 {
-            current = try await request(current.requestId, waitMs: ControllerClient.maxWaitMs)
-            left -= 1
+        while current.isPending {
+            let left = deadline.timeIntervalSince(retry.now())
+            guard left >= 1 else { break }
+            current = try await request(current.requestId, waitMs: min(ControllerClient.maxWaitMs, Int(left * 1000)))
         }
         return current
+    }
+
+    /// `settle` with the phone's deadline, counted from now.
+    public func settle(_ result: ControllerRequestResult) async throws -> ControllerRequestResult {
+        try await settle(result, until: retry.now().addingTimeInterval(ControllerClient.answerDeadline))
+    }
+
+    /// Sends a request and waits for its answer, all within `seconds`.
+    public func settled(within seconds: TimeInterval = ControllerClient.answerDeadline,
+                        _ start: () async throws -> ControllerRequestResult) async throws -> ControllerRequestResult {
+        let deadline = retry.now().addingTimeInterval(seconds)
+        return try await settle(try await start(), until: deadline)
     }
 
     /// The newest transcript page the computer reported, without asking the computer.
@@ -314,8 +350,8 @@ public struct ControllerClient: Sendable {
         try await decode(try makeRequest("POST", path, body: body), as: type)
     }
 
-    private func decode<T: Decodable>(_ request: URLRequest, as type: T.Type) async throws -> T {
-        let data = try await checked(request)
+    private func decode<T: Decodable>(_ request: URLRequest, as type: T.Type, retrying: Bool = true) async throws -> T {
+        let data = try await checked(request, retrying: retrying)
         do {
             return try JSONDecoder().decode(T.self, from: data)
         } catch {
@@ -323,8 +359,8 @@ public struct ControllerClient: Sendable {
         }
     }
 
-    private func checked(_ request: URLRequest) async throws -> Data {
-        let (data, response) = try await transport.send(request)
+    private func checked(_ request: URLRequest, retrying: Bool = true) async throws -> Data {
+        let (data, response) = try await (retrying ? retry : .none).send(request, with: transport, waiting: reconnecting)
         guard (200..<300).contains(response.statusCode) else {
             throw ControllerError.from(status: response.statusCode, body: data)
         }

@@ -162,6 +162,8 @@ const RunnerRow = z.object({
   last_seen_at: z.number(),
   label: z.string().nullable(),
   disconnected_at: z.number().nullable(),
+  session_access: z.enum(["off", "created", "all"]).nullable().default(null),
+  session_access_chosen: z.number().nullable().default(null),
 })
 export type RunnerRecord = z.infer<typeof RunnerRow>
 const Capabilities = z.array(z.string())

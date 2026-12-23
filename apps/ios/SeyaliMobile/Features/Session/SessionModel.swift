@@ -21,6 +21,8 @@ final class SessionModel {
     private(set) var answered: Set<String> = []
     var actionError: String?
     var notice: String?
+    /// The computer's name, for "<Computer> didn't answer".
+    var computerLabel: String?
 
     @ObservationIgnored private var sessionRef: String?
     @ObservationIgnored private var client: ControllerClient?
@@ -63,14 +65,14 @@ final class SessionModel {
             conversation.applyNewest(tail)
         }
         do {
-            let result = try await client.settle(try await client.read(.sessionRef(ref), limit: 30))
+            let result = try await client.settled { try await client.read(.sessionRef(ref), limit: 30) }
             if let page = result.page {
                 conversation.applyNewest(page)
                 loadError = nil
             } else if let failure = result.failure {
                 loadError = failure.message
             } else if result.isPending {
-                loadError = conversation.loaded ? nil : "The computer hasn't answered yet. Pull to try again."
+                loadError = unanswered
             }
         } catch {
             loadError = report(error)
@@ -82,11 +84,13 @@ final class SessionModel {
         loadingOlder = true
         defer { loadingOlder = false }
         do {
-            let result = try await client.settle(try await client.read(.sessionRef(ref), cursor: cursor, limit: 30))
+            let result = try await client.settled { try await client.read(.sessionRef(ref), cursor: cursor, limit: 30) }
             if let page = result.page {
                 conversation.prependOlder(page)
             } else if let failure = result.failure {
                 actionError = failure.message
+            } else if result.isPending {
+                actionError = unanswered
             }
         } catch {
             actionError = report(error)
@@ -128,7 +132,7 @@ final class SessionModel {
         sending = true
         defer { sending = false }
         do {
-            let result = try await client.settle(try await client.send(.sessionRef(ref), prompt: text, messageId: messageId))
+            let result = try await client.settled { try await client.send(.sessionRef(ref), prompt: text, messageId: messageId) }
             if let failure = result.failure {
                 if failure.code == "ambiguous_send" {
                     conversation.remove(messageId: messageId)
@@ -136,6 +140,8 @@ final class SessionModel {
                 } else {
                     conversation.fail(messageId: messageId, reason: failure.message)
                 }
+            } else if result.isPending {
+                conversation.fail(messageId: messageId, reason: unanswered)
             }
         } catch {
             conversation.fail(messageId: messageId, reason: report(error))
@@ -147,9 +153,11 @@ final class SessionModel {
         stopping = true
         defer { stopping = false }
         do {
-            let result = try await client.settle(try await client.stop(.sessionRef(ref)))
+            let result = try await client.settled { try await client.stop(.sessionRef(ref)) }
             if let failure = result.failure {
                 actionError = failure.message
+            } else if result.isPending {
+                actionError = unanswered
             } else if result.stopped == false {
                 notice = "A newer turn is running, so nothing was stopped."
             }
@@ -163,17 +171,19 @@ final class SessionModel {
         answering = requestId
         defer { answering = nil }
         do {
-            let result = try await client.settle(try await client.answer(.sessionRef(ref), answer))
+            let result = try await client.settled { try await client.answer(.sessionRef(ref), answer) }
             if let failure = result.failure {
                 actionError = failure.message
                 if failure.code == "stale_request" { answered.insert(requestId) }
                 return
             }
+            if result.isPending {
+                actionError = unanswered
+                return
+            }
             answered.insert(requestId)
             if result.alreadyAnswered == true {
                 notice = "It was already answered on the computer."
-            } else if result.isPending {
-                notice = "Sent. The computer hasn't confirmed it yet."
             }
         } catch {
             actionError = report(error)
@@ -225,6 +235,10 @@ final class SessionModel {
         } else {
             follow(status: session.state)
         }
+    }
+
+    private var unanswered: String {
+        ControllerClient.noAnswer(computer: computerLabel)
     }
 
     private func report(_ error: Error) -> String {

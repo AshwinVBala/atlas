@@ -31,7 +31,8 @@ apps/macos/
     Tests/SeyaliCoreTests/   XCTest suite and JSON fixtures recorded from the real console and engine
   Support/                   Info.plist, app and engine entitlements, placeholder icon
   Scripts/                   Build phases (app-icon.sh, embed-engine.sh); record-handoff-fixtures.mts records the
-                             handoff-* test fixtures from the real console; handoff-live.mts runs HandoffLiveTests' world
+                             handoff-* test fixtures from the real console; handoff-live.mts runs HandoffLiveTests' world;
+                             restart-live.mts runs ConsoleRestartLiveTests' world
 ```
 
 ## Build and run
@@ -86,6 +87,13 @@ apps/macos/
    `env $(node apps/macos/Scripts/handoff-live.mts | head -6 | xargs) swift test --filter HandoffLiveTests` in a
    second terminal, or save the output to a file first. The test starts a task, saves a checkpoint after its first
    step, quits (moving it at once), lets the cloud change files, and brings it back with one conflict.
+
+   `ConsoleRestartLiveTests` restarts the console under a phone that follows sessions on a Mac. Start its world with
+   `SEYALI_RESTART_ENGINE=<seyali binary> node apps/macos/Scripts/restart-live.mts`: a real console on a SQLite file
+   behind a proxy that answers 502 while it is down, a "Mac" engine and a model, and a restart address. Set the six
+   variables it prints and run `swift test --filter ConsoleRestartLiveTests`. The test opens a session typed on the
+   Mac and one started from the phone, restarts the console, reads both and sends a follow-up, restarts the runner as
+   the Mac app would, then restarts the console with its holders forgotten and opens both again from the phone.
 
 For development, a Debug build reads `SEYALI_ENGINE_PATH` (set it in the scheme's Run environment) to start an
 engine from another path.

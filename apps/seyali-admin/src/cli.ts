@@ -13,6 +13,8 @@ import { readSettings } from "./settings.ts"
 import { startCloudWorker } from "./worker.ts"
 import { startSlackBot } from "./slack.ts"
 
+const SHUTDOWN_GRACE_MS = 2_000
+
 const USAGE = `seyali-admin: Seyali Admin Console and Seyali Guard
 
   seyali-admin bootstrap --owner you@paraframes.org   create the first owner and print an admin API key
@@ -81,7 +83,14 @@ async function run(db: Db, dbPath: string) {
       clearInterval(retention)
       clearInterval(scheduler)
       slack.stop()
-      void Promise.all([worker?.stop(), services.handoff.stop()]).finally(() => server.close(() => resolve()))
+      void Promise.all([worker?.stop(), services.handoff.stop()]).finally(() => {
+        server.close(() => resolve())
+        if ("closeIdleConnections" in server) server.closeIdleConnections()
+        const linger = setTimeout(() => {
+          if ("closeAllConnections" in server) server.closeAllConnections()
+        }, SHUTDOWN_GRACE_MS)
+        linger.unref()
+      })
     }
     process.once("SIGINT", stop)
     process.once("SIGTERM", stop)

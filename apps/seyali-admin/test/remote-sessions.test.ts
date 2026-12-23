@@ -387,6 +387,61 @@ test("commands are claimed once and acknowledged idempotently, and the access th
   assert.deepEqual([off.status, off.body.error], [409, "remote_access_off"])
 })
 
+test("a console restart keeps which command holds each session, so the phone reads and steers them without attaching again", async () => {
+  const t = automationSetup()
+  const dev = t.member("dev@paraframes.org")
+  const { token, runnerId } = await computer(t, dev.key)
+  await t.den("/v1/session-runners/sessions", token, {
+    method: "PUT",
+    body: { access: "all", chosen: true, sessions: [{ workspaceId: "ws_docs", sessionId: "ses_local", title: "Model training", engine: "v2", updatedAt: Date.now() }] },
+  })
+  const created = await t.den("/v1/remote-sessions/create", dev.key, { body: { computerId: runnerId, workspaceId: "ws_docs", prompt: SECRET_PROMPT } })
+  const createId = String(created.body.commandId)
+  await t.den(`/v1/remote-session-commands/${createId}/claim`, token, { body: {} })
+  await t.den(`/v1/remote-session-commands/${createId}/complete`, token, { body: { status: "delivered", sessionId: "ses_launch", workspaceId: "ws_docs" } })
+  const attached = await t.den("/v1/remote-sessions/attach", dev.key, { body: { computerId: runnerId, workspaceId: "ws_docs", sessionId: "ses_local" } })
+  const attachId = String(attached.body.commandId)
+  await t.den(`/v1/remote-session-commands/${attachId}/claim`, token, { body: {} })
+  await t.den(`/v1/remote-session-commands/${attachId}/complete`, token, { body: { status: "delivered", sessionId: "ses_local", workspaceId: "ws_docs" } })
+  const dump = JSON.stringify(t.db.prepare("SELECT * FROM remote_session_holders").all())
+  assert.doesNotMatch(dump, /Bluebird|Model training/, "only ids are kept")
+
+  const after = t.restart()
+  const listed = sessionsOf((await after.den("/v1/sessions", dev.key)).body).sessions
+  const reach = new Map(listed.map((session) => [session.sessionId, [session.reach, session.commandId]]))
+  assert.deepEqual(reach.get("ses_launch"), ["reachable", createId], "the phone's session is reachable through the same command")
+  assert.deepEqual(reach.get("ses_local"), ["reachable", attachId], "the attached session too")
+
+  const read = await after.den("/v1/remote-sessions/read", dev.key, { body: { sessionRef: sessionRefFor(runnerId, "ws_docs", "ses_launch") } })
+  const requestId = String(read.body.requestId)
+  const claimed = await after.den(`/v1/remote-session-requests/${requestId}/claim`, token, { body: {} })
+  assert.equal(claimed.body.assignment.commandId, createId, "the computer's journal still knows this command")
+  const tail = { title: "Launch email", status: "idle", waitingFor: null, lastError: null, messageCount: 0, from: "end", messages: [], nextCursor: null }
+  await after.den(`/v1/remote-session-requests/${requestId}/complete`, token, { body: { status: "done", outcome: { action: "read", result: tail } } })
+  assert.equal((await after.den("/v1/remote-sessions/read", dev.key, { body: { requestId } })).body.state, "done")
+
+  assert.equal((await after.den(`/v1/remote-session-commands/${createId}/session`, token, { body: { status: "idle", observedAt: 1, tail } })).status, 200, "progress for a kept command is accepted")
+  const titled = sessionsOf((await after.den("/v1/sessions", dev.key)).body).sessions.find((session) => session.sessionId === "ses_launch")
+  assert.equal(titled?.title, "Launch email", "the title comes back from the computer's report")
+
+  const local = await after.den("/v1/remote-sessions/read", dev.key, { body: { sessionRef: sessionRefFor(runnerId, "ws_docs", "ses_local") } })
+  const localId = String(local.body.requestId)
+  await after.den(`/v1/remote-session-requests/${localId}/claim`, token, { body: {} })
+  await after.den(`/v1/remote-session-requests/${localId}/complete`, token, { body: { status: "failed", error: { code: "unknown_receipt", message: "Connect to this session again." } } })
+  await after.den("/v1/session-runners/sessions", token, {
+    method: "PUT",
+    body: { access: "all", chosen: true, sessions: [{ workspaceId: "ws_docs", sessionId: "ses_local", title: "Model training", engine: "v2", updatedAt: Date.now() }] },
+  })
+  const released = sessionsOf((await after.den("/v1/sessions", dev.key)).body).sessions.find((session) => session.sessionId === "ses_local")
+  assert.equal(released?.reach, "attachable", "a command the computer no longer knows lets the phone attach again")
+  assert.equal(record(t.db.prepare("SELECT count(*) AS n FROM remote_session_holders").get()).n, 1)
+
+  after.services.hub.disconnect(runnerId)
+  assert.equal(record(t.db.prepare("SELECT count(*) AS n FROM remote_session_holders").get()).n, 0, "a disconnected computer's sessions are forgotten")
+  const again = t.restart()
+  assert.deepEqual(sessionsOf((await again.den("/v1/sessions", dev.key)).body).sessions, [])
+})
+
 test("the phone's stream follows an attach: connecting while the computer opens it, attachable again when it refuses", async () => {
   const t = automationSetup()
   const dev = t.member("dev@paraframes.org")

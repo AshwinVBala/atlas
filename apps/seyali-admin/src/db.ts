@@ -518,6 +518,21 @@ const migrations: readonly string[] = [
     PRIMARY KEY (member_id, sha256)
   );
   `,
+  `
+  CREATE TABLE remote_session_holders (
+    command_id TEXT PRIMARY KEY,
+    member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    runner_id TEXT NOT NULL REFERENCES automation_runners(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('remote_session_create', 'remote_session_attach')),
+    workspace_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (runner_id, workspace_id, session_id)
+  );
+  ALTER TABLE automation_runners ADD COLUMN session_access TEXT CHECK (session_access IN ('off', 'created', 'all'));
+  ALTER TABLE automation_runners ADD COLUMN session_access_chosen INTEGER;
+  `,
 ]
 
 export function openDb(path: string): Db {

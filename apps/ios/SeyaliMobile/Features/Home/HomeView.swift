@@ -108,6 +108,7 @@ struct ConnectionSection: View {
     }
 
     private var line: String? {
+        if model.reconnecting { return "Reconnecting…" }
         if let error = model.refreshError { return error }
         switch model.feed {
         case .retrying(let seconds, _):

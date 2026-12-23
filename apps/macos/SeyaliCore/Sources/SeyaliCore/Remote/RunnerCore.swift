@@ -223,6 +223,25 @@ public actor RunnerCore {
         }
     }
 
+    /// Reports every held session again on the next `reconcile`, as if nothing had been reported: after the console
+    /// was unreachable it may have restarted and lost what it knew. A command it no longer knows is retired by its
+    /// answer, so the phone can attach to the session again.
+    public func resync() async throws {
+        try await serialized {
+            var journal = try self.state()
+            var changed = false
+            for index in journal.commands.indices {
+                let entry = journal.commands[index]
+                guard entry.phase == .delivered, entry.retirement == nil, entry.reportedProgress != nil else { continue }
+                journal.commands[index].reportedProgress = nil
+                changed = true
+            }
+            self.reportBackoff = [:]
+            self.tailPush = [:]
+            if changed { try self.persist(journal) }
+        }
+    }
+
     /// A copy of the journal.
     public func inspect() async throws -> RunnerJournal {
         try await serialized { try self.state() }

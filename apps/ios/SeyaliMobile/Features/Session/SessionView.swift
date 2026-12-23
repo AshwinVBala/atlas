@@ -24,6 +24,7 @@ struct SessionView: View {
             }
             .task(id: current?.isReachable == true ? current?.sessionRef : nil) {
                 guard let current = current, current.isReachable, let ref = current.sessionRef else { return }
+                session.computerLabel = current.computerLabel
                 session.follow(status: current.state)
                 await session.open(sessionRef: ref, app: model)
             }
@@ -96,6 +97,7 @@ struct ReachableSession: View {
         TranscriptScroll(current: current, session: session)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: Theme.Space.sm) {
+                    ReconnectingLine()
                     if let notice = session.notice {
                         NoticeBanner(text: notice) { session.notice = nil }
                     }
@@ -216,6 +218,9 @@ struct FailureLines: View {
             }
             if let error = session.loadError {
                 ErrorLine(text: error)
+                Button("Try again") { Task { await session.load() } }
+                    .font(Typography.smallMedium)
+                    .disabled(session.loading)
             }
             ForEach(session.conversation.outbox.filter { $0.failure != nil }) { outgoing in
                 FailedSendRow(outgoing: outgoing, session: session)
@@ -244,6 +249,26 @@ struct FailedSendRow: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+}
+
+/// Shown while the console restarts: the phone keeps trying on its own.
+struct ReconnectingLine: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if model.reconnecting {
+            HStack(spacing: Theme.Space.sm) {
+                ProgressView()
+                Text("Reconnecting…")
+                    .font(Typography.small)
+                    .foregroundStyle(Theme.mutedForeground)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Theme.Space.md)
+            .padding(.vertical, Theme.Space.sm)
+            .background(RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous).fill(Theme.muted))
+        }
     }
 }
 

@@ -178,6 +178,27 @@ final class RunnerServiceTests: XCTestCase {
         XCTAssertEqual(report.sessions.first?.workspaceId, RunnerWorkspaceID.make(docs))
     }
 
+    func testAfterTheConsoleWasUnreachableTheMacSendsWhatItKnowsAgain() async throws {
+        let service = try service()
+        try await service.pollOnce()
+        try await service.pollOnce()
+        XCTAssertEqual(http.requests(matching: "PUT /api/den/v1/session-runners/sessions").count, 1, "an unchanged list is sent once")
+        XCTAssertEqual(http.requests(matching: "PUT /api/den/v1/automation-runner/inventory").count, 1)
+
+        // The console restarts: its proxy answers 502, and it comes back without what it kept in memory.
+        http.route("GET /api/den/v1/automation-runner/work") { _ in (502, Data()) }
+        do {
+            try await service.pollOnce()
+            XCTFail("expected the 502")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, ConsoleTransient.reconnecting, "never a raw proxy status")
+        }
+        http.route("GET /api/den/v1/automation-runner/work") { _ in (200, try Fixture.data("runner-work-empty.json")) }
+        try await service.pollOnce()
+        XCTAssertEqual(http.requests(matching: "PUT /api/den/v1/session-runners/sessions").count, 2, "the sessions are sent again")
+        XCTAssertEqual(http.requests(matching: "PUT /api/den/v1/automation-runner/inventory").count, 2, "and the folders")
+    }
+
     func testRequestsArePickedUpFromThePendingList() async throws {
         http.route("GET /api/den/v1/automation-runner/work") { _ in (200, try Fixture.data("runner-work.json")) }
         http.route("POST /api/den/v1/remote-session-commands/*/claim") { _ in (200, try self.createClaim()) }

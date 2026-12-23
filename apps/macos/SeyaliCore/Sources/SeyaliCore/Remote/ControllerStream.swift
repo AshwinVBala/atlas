@@ -178,6 +178,8 @@ public enum ControllerFeedStatus: Equatable, Sendable {
 /// Keeps one event stream open: connects, hands every event on, and reconnects with backoff when the stream ends or
 /// fails. Stops for good on a `401` (the doc: never reconnect after it) and when its task is cancelled.
 public enum ControllerFeed {
+    /// While the console restarts, the next try is at most this many seconds away.
+    public static let transientRetry: Double = 5
     public typealias Connect = @Sendable () -> AsyncThrowingStream<ControllerStreamEvent, Error>
 
     public static func run(connect: Connect,
@@ -190,6 +192,8 @@ public enum ControllerFeed {
         while !Task.isCancelled {
             await onStatus(.connecting)
             var reason = "The connection to the console ended."
+            var transient = false
+            let opened = Date()
             do {
                 var first = true
                 for try await event in connect() {
@@ -205,9 +209,12 @@ public enum ControllerFeed {
                 return
             } catch {
                 reason = error.localizedDescription
+                transient = ConsoleTransient.isTransient(error)
             }
             if Task.isCancelled { return }
-            let delay = backoff.next()
+            // A connection that had been working ended, or the console is restarting: try again soon.
+            if Date().timeIntervalSince(opened) >= 20 { backoff.reset() }
+            let delay = transient ? min(ControllerFeed.transientRetry, backoff.next()) : backoff.next()
             await onStatus(.retrying(seconds: delay, reason: reason))
             do {
                 try await sleep(delay)

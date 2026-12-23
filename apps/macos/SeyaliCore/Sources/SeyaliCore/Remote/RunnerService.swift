@@ -112,6 +112,12 @@ public actor RunnerService {
     static let tokenRefresh: Int64 = 30 * 60_000
     static let sessionReportInterval: Int64 = 55_000
     static let inventoryInterval: Int64 = 2 * 60_000
+    /// While the console restarts, the poll tries again after at most this many seconds.
+    static let transientRetry: Double = 5
+    /// How long a restarting console shows as "connecting" before Settings says it can't be reached.
+    static let transientGrace: Double = 30
+    /// An event stream open at least this long was healthy: its end starts the backoff from the beginning.
+    static let healthyStream: Double = 20
 
     private var settings: RunnerSettings
     private let engine: any RunnerEngine
@@ -146,6 +152,9 @@ public actor RunnerService {
     private var lastInventory: RunnerInventory?
     private var lastInventoryCheck: Int64 = -1
     private var inventoryDirty = false
+    /// The console may have lost what this Mac told it (it restarted, or this is the first contact): send the
+    /// folders, the sessions and every held session's progress again on the next successful poll.
+    private var needsResync = true
 
     public init(settings: RunnerSettings, engine: any RunnerEngine, http: any HTTPTransport = RunnerConsole.defaultTransport(),
                 events: any RunnerEventSource = RunnerEventStream(),
@@ -324,18 +333,30 @@ public actor RunnerService {
 
     private func pollLoop() async {
         var failures = 0
+        var unreachableSince: Date?
         while running && !halted && !Task.isCancelled {
             do {
                 try await pollOnce()
                 failures = 0
+                unreachableSince = nil
                 await waitForPoll(seconds: RunnerService.pollInterval)
             } catch {
                 if halted || Task.isCancelled { return }
                 failures += 1
-                status.connection = .offline(error.localizedDescription)
+                needsResync = true
+                let transient = ConsoleTransient.isTransient(error)
+                let since = unreachableSince ?? Date()
+                unreachableSince = since
+                // A restarting console shows as connecting for a while, never as a raw proxy status.
+                if transient && Date().timeIntervalSince(since) < RunnerService.transientGrace {
+                    status.connection = .connecting
+                } else {
+                    status.connection = .offline(transient ? ConsoleTransient.reconnecting : error.localizedDescription)
+                }
                 publish()
                 log("runner poll failed: \(error.localizedDescription)")
-                await waitForPoll(seconds: min(30, 0.5 * pow(2, Double(failures))) * Double.random(in: 0.5...1.5))
+                let backoff = min(30, 0.5 * pow(2, Double(failures)))
+                await waitForPoll(seconds: (transient ? min(RunnerService.transientRetry, backoff) : backoff) * Double.random(in: 0.5...1.5))
             }
         }
     }
@@ -373,7 +394,10 @@ public actor RunnerService {
 
     private func eventsLoop() async {
         var attempt = 0
+        var transient = false
         while running && !halted && !Task.isCancelled {
+            let opened = Date()
+            transient = false
             do {
                 let request = try await authorized { try console.eventsRequest(token: $0, path: eventsPath) }
                 for try await message in events.messages(for: request) {
@@ -381,6 +405,7 @@ public actor RunnerService {
                     if message.event == "remote_session_work_available" { pollRequested = true }
                 }
             } catch let error as RunnerHTTPError {
+                transient = error.isTransient
                 if error.status == 401 { token = nil }
                 if error.status == 403 && error.code == "computer_disconnected" {
                     halt(.disconnected)
@@ -393,9 +418,16 @@ public actor RunnerService {
                 }
             } catch {
                 if Task.isCancelled { return }
+                transient = ConsoleTransient.isTransient(error)
             }
             if Task.isCancelled || halted { return }
-            let backoff = min(30, pow(2, Double(attempt)))
+            // The stream ended: the console may have restarted. Resend what it knew and ask for work as soon as the
+            // next poll gets through, and reconnect quickly after a stream that had been working.
+            needsResync = true
+            pollRequested = true
+            if Date().timeIntervalSince(opened) >= RunnerService.healthyStream { attempt = 0 }
+            let full = min(30, pow(2, Double(attempt)))
+            let backoff = transient ? min(RunnerService.transientRetry, full) : full
             attempt += 1
             try? await Task.sleep(nanoseconds: UInt64(backoff * Double.random(in: 0.5...1.5) * 1_000_000_000))
         }
@@ -407,8 +439,28 @@ public actor RunnerService {
     /// announced and reconciles the journal.
     public func pollOnce() async throws {
         pollRequested = false
-        let work = try await authorized { try await console.work(token: $0) }
+        let work: RunnerWork
+        do {
+            work = try await authorized { try await console.work(token: $0) }
+        } catch {
+            needsResync = true
+            throw error
+        }
         access.update(policy: work.sessionAccess)
+        if needsResync {
+            needsResync = false
+            lastSessionReport = nil
+            lastSessionStance = nil
+            sessionsDirty = true
+            inventoryDirty = true
+            lastInventory = nil
+            do {
+                try await core?.resync()
+            } catch {
+                needsResync = true
+                log("remote session resync failed: \(error.localizedDescription)")
+            }
+        }
         status.connection = .connected
         status.lastConnectedAt = Date(timeIntervalSince1970: Double(clock()) / 1000)
         publish()

@@ -10,7 +10,7 @@ public struct ConsoleClient: Sendable {
     private let transport: any HTTPTransport
     private let userAgent: String
 
-    public init(console: URL, token: String?, transport: any HTTPTransport = URLSessionTransport(session: URLSessionTransport.consoleSession()),
+    public init(console: URL, token: String?, transport: any HTTPTransport = ConsoleRetryingTransport(URLSessionTransport(session: URLSessionTransport.consoleSession())),
                 userAgent: String = "SeyaliAgent-mac") {
         self.console = console
         self.token = token

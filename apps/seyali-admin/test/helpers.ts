@@ -125,8 +125,8 @@ export const PUBLIC_URL = "https://seyali-admin.internal.paraframes.org"
 export function automationSetup(options: SetupOptions = {}) {
   const t = setup(options)
   updateSettings(t.db, { sso: { issuer: "https://accounts.google.com", clientId: "id", clientSecret: "secret", publicUrl: PUBLIC_URL } })
-  const den = async (path: string, token: string, init: { method?: string; body?: unknown } = {}) => {
-    const response = await t.app.request(`/api/den${path}`, {
+  const denOn = (app: typeof t.app) => async (path: string, token: string, init: { method?: string; body?: unknown } = {}) => {
+    const response = await app.request(`/api/den${path}`, {
       method: init.method ?? (init.body === undefined ? "GET" : "POST"),
       headers: {
         authorization: `Bearer ${token}`,
@@ -139,6 +139,12 @@ export function automationSetup(options: SetupOptions = {}) {
     })
     const text = await response.text()
     return { status: response.status, body: text ? JSON.parse(text) : null }
+  }
+  const den = denOn(t.app)
+  const restart = () => {
+    const services = createServices(t.db, { now: t.clock.now, push: { transport: async () => ({ status: 200, reason: null }), now: t.clock.now, onError: () => {} } })
+    const app = createApp(t.db, { fetcher: t.network.fetcher, services })
+    return { app, services, den: denOn(app) }
   }
   const registration = (runnerId = "runner-dev-laptop-1") => ({
     runnerId,
@@ -156,7 +162,7 @@ export function automationSetup(options: SetupOptions = {}) {
     model: { providerId: "lpr_seyali", modelId: "qwen-coder" },
     ...extra,
   })
-  return { ...t, den, registration, desktopBody }
+  return { ...t, den, restart, registration, desktopBody }
 }
 
 export async function clientSchema(specifier: string, name: string) {

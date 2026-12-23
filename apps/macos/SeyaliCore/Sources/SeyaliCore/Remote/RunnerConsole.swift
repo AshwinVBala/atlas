@@ -22,8 +22,12 @@ public struct RunnerHTTPError: Error, Equatable, LocalizedError, Sendable {
     }
 
     public var errorDescription: String? {
-        message.isEmpty ? "The console answered with status \(status)." : message
+        if message.isEmpty && ConsoleTransient.isTransient(status: status) { return ConsoleTransient.reconnecting }
+        return message.isEmpty ? "The console answered with status \(status)." : message
     }
+
+    /// The console is restarting or its proxy cannot reach it: try again shortly.
+    public var isTransient: Bool { ConsoleTransient.isTransient(status: status) }
 
     static func from(status: Int, body: Data) -> RunnerHTTPError {
         let value = try? JSONValue.parse(body)
@@ -235,7 +239,7 @@ final class RunnerEventConnection: NSObject, URLSessionDataDelegate, @unchecked 
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             lock.lock()
-            statusError = RunnerHTTPError(status: http.statusCode, code: nil, message: "The event stream answered with status \(http.statusCode).")
+            statusError = RunnerHTTPError(status: http.statusCode, code: nil, message: ConsoleTransient.isTransient(status: http.statusCode) ? "" : "The event stream answered with status \(http.statusCode).")
             lock.unlock()
         }
         completionHandler(.allow)
