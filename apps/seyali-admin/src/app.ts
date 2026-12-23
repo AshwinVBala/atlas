@@ -9,6 +9,7 @@ import { mcpRoutes } from "./mcp.ts"
 import { memberRoutes } from "./member-api.ts"
 import { createServices, type Services } from "./remote-sessions-api.ts"
 import { scimRoutes } from "./scim.ts"
+import { securityScanRoutes } from "./security-scan-api.ts"
 import { SsoError, ssoRoutes } from "./sso.ts"
 
 export type AppOptions = GuardOptions & { services?: Services }
@@ -47,6 +48,7 @@ export function createApp(db: Db, options: AppOptions = {}) {
   app.route("/", artifactWebRoutes(db, options.fetcher))
   app.route("/api/den", denCompatibleRoutes(db, services, options.fetcher))
   app.route("/mcp", mcpRoutes(db, options.fetcher))
+  app.route("/v1/security-scans", securityScanRoutes(db, services.scans))
   app.route("/v1", guardRoutes(db, options))
   app.route("/seyali/v1", memberRoutes(db))
   app.route("/api/v1", adminRoutes(db, services, options.fetcher))

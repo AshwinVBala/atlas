@@ -28,6 +28,7 @@ import { McpInstructions } from "../mcp/instructions.js"
 import { McpTool } from "../tool/mcp.js"
 import { ReferenceInstructions } from "../reference/instructions.js"
 import { SkillInstructions } from "../skill/instructions.js"
+import { SkillModelGate } from "../skill/model-gate.js"
 import { Tool } from "../tool.js"
 import { modelTools } from "../tool/model-policy.js"
 import { WebSearch } from "../websearch.js"
@@ -189,6 +190,9 @@ const layer = Layer.effect(
       const codeModeAgents = agentsFlag && agentsImplementation !== undefined
       const fallbackRef = session.model ?? agent.info.model
       const policyModel = selected?.info ?? (fallbackRef && Model.Info.default(fallbackRef.providerID, fallbackRef.id))
+      // Skills limited to some models follow the model this step runs on, so a model switch re-lists them.
+      const skillModel = policyModel && { providerID: policyModel.providerID, id: policyModel.id }
+      yield* SkillModelGate.record(session.id, skillModel)
       const full = fullCodeMode && Tool.codeModeAvailable(policy)
       const mode = {
         full,
@@ -213,7 +217,7 @@ const layer = Layer.effect(
           builtins: builtins.load({ cwd: cwd && SessionCwd.describe(cwd, environment.id) }),
           cwd: cwdInstructions.load(cwd, session.id),
           discovery: discovery.load(),
-          skills: skillInstructions.load(policy),
+          skills: skillInstructions.load(policy, skillModel),
           references: referenceInstructions.load(),
           mcp: mcpInstructions.load(tools),
           machines: machineInstructions.load(),

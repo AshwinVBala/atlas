@@ -45,7 +45,9 @@ export type SandboxHost = { python: string; launcher: string; toolbox: string; p
 export type SandboxPlan = { kind: "off" } | { kind: "on"; host: SandboxHost; toolbox: ToolboxState } | { kind: "blocked"; reason: string }
 
 export type SandboxRule = { path: string; access: "read" | "exec" | "write" | "device"; optional?: boolean; publicChildren?: boolean }
-export type SandboxPolicy = { version: 1; rules: SandboxRule[]; env: Record<string, string>; cwd: string; command: string[]; limits: { fileSizeBytes: number }; maxAbi?: number }
+export type SandboxPolicy = { version: 1; rules: SandboxRule[]; env: Record<string, string>; cwd: string; command: string[]; limits: { fileSizeBytes: number }; maxAbi?: number; network?: "none" }
+
+export type SessionOptions = { network?: "open" | "none"; readable?: readonly string[] }
 
 export type SessionLayout = { root: string; work: string; home: string; tmp: string; secrets: string; policy: string; writable: string[]; env: Record<string, string> }
 
@@ -103,6 +105,15 @@ export function toolboxState(toolbox: string): ToolboxState {
   const absent = [toolboxPython(toolbox), toolboxNode(toolbox), toolboxUv(toolbox)].filter((file) => !existsSync(file))
   if (absent.length) return { path: toolbox, ready: false, manifest, reason: `The toolbox is incomplete (${absent.join(", ")} missing). Run seyali-admin sandbox prepare again.` }
   return { path: toolbox, ready: true, manifest, reason: null }
+}
+
+export const TOOLBOX_SCANNERS = ["semgrep", "gitleaks", "osv-scanner"] as const
+
+export function toolboxScanners(toolbox: string) {
+  const found: string[] = TOOLBOX_SCANNERS.filter((name) => existsSync(path.join(toolbox, "bin", name)))
+  const stamp = path.join(toolbox, "share", "osv-scanner", "downloaded-at")
+  if (found.includes("osv-scanner") && existsSync(stamp)) found.push(`OSV databases from ${readFileSync(stamp, "utf8").trim()}`)
+  return found
 }
 
 export function createSandbox(db: Db, host: SandboxHost | null) {
@@ -232,7 +243,7 @@ export function sandboxEnv(layout: SessionLayout, toolbox: ToolboxState) {
   }
 }
 
-export function sessionPolicy(host: SandboxHost, toolbox: ToolboxState, layout: SessionLayout, argv: readonly string[], env: Record<string, string>): SandboxPolicy {
+export function sessionPolicy(host: SandboxHost, toolbox: ToolboxState, layout: SessionLayout, argv: readonly string[], env: Record<string, string>, options: SessionOptions = {}): SandboxPolicy {
   const [bin, ...args] = argv
   if (!bin) throw new Error("No command to sandbox")
   const binary = resolveBinary(bin)
@@ -245,6 +256,7 @@ export function sessionPolicy(host: SandboxHost, toolbox: ToolboxState, layout: 
       { path: binary, access: "exec" },
       ...(toolbox.ready ? [{ path: toolbox.path, access: "exec" as const }] : []),
       ...secrets.map((file): SandboxRule => ({ path: file, access: "read" })),
+      ...(options.readable ?? []).map((file): SandboxRule => ({ path: file, access: "read" })),
       ...layout.writable.map((dir): SandboxRule => ({ path: dir, access: "write" })),
     ],
     env: { ...sandboxEnv(layout, toolbox), ...env },
@@ -252,17 +264,18 @@ export function sessionPolicy(host: SandboxHost, toolbox: ToolboxState, layout: 
     command: toolbox.ready ? ["/bin/sh", "-c", VENV_INIT, "seyali-sandbox", binary, ...args] : [binary, ...args],
     limits: { fileSizeBytes: host.fileSizeBytes },
     ...(host.maxAbi ? { maxAbi: host.maxAbi } : {}),
+    ...(options.network === "none" ? { network: "none" as const } : {}),
   }
 }
 
-export async function sessionCommand(plan: SandboxPlan, layout: SessionLayout, argv: readonly string[], env: Record<string, string>): Promise<SessionCommand> {
+export async function sessionCommand(plan: SandboxPlan, layout: SessionLayout, argv: readonly string[], env: Record<string, string>, options: SessionOptions = {}): Promise<SessionCommand> {
   if (plan.kind === "blocked") throw new SandboxUnavailable(plan.reason)
   if (plan.kind === "off") {
     const [bin, ...args] = argv
     if (!bin) throw new Error("No command to run")
     return { command: bin, args, env: { PATH: process.env.PATH ?? SYSTEM_PATH, LANG: "C.UTF-8", ...layout.env, ...env } }
   }
-  const policy = sessionPolicy(plan.host, plan.toolbox, layout, argv, env)
+  const policy = sessionPolicy(plan.host, plan.toolbox, layout, argv, env, options)
   await writeFile(layout.policy, JSON.stringify(policy, null, 2), { mode: 0o600 })
   return { command: plan.host.python, args: ["-I", "-S", plan.host.launcher, "--policy", layout.policy], env: { PATH: SYSTEM_PATH, LANG: "C.UTF-8" } }
 }

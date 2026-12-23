@@ -8,10 +8,13 @@ import { applyRetention } from "./compliance.ts"
 import { openDb, type Db } from "./db.ts"
 import { audit, flushSiem } from "./events.ts"
 import type { HandoffOptions } from "./handoff.ts"
+import { BUILTIN_SKILLS, BuiltinName, installBuiltinSkill } from "./builtin-skills.ts"
 import { createMember, findMemberByEmail, issueKey, listMembers } from "./identity.ts"
 import { createServices } from "./remote-sessions-api.ts"
-import { createSandbox, DEFAULT_FILE_SIZE_BYTES, defaultPython, defaultToolbox, LAUNCHER, probeSandbox, toolboxState, type Sandbox, type SandboxHost } from "./sandbox.ts"
+import { createSandbox, DEFAULT_FILE_SIZE_BYTES, defaultPython, defaultToolbox, LAUNCHER, probeSandbox, toolboxScanners, toolboxState, type Sandbox, type SandboxHost } from "./sandbox.ts"
 import { prepareToolbox } from "./sandbox-toolbox.ts"
+import { catalog } from "./providers.ts"
+import { defaultScanRoot } from "./security-scans.ts"
 import { readSettings } from "./settings.ts"
 import { startCloudWorker } from "./worker.ts"
 import { startSlackBot } from "./slack.ts"
@@ -24,6 +27,8 @@ const USAGE = `seyali-admin: Seyali Admin Console and Seyali Guard
   seyali-admin serve                                   run the console, the admin API, and Seyali Guard
   seyali-admin sandbox status                          show whether this host can sandbox cloud sessions
   seyali-admin sandbox prepare [--hook script]...      download the toolbox cloud sessions use (Python, pytest, uv, Node.js)
+  seyali-admin library add-builtin <name> --models id[,id] [--everyone] [--owner email]
+                                                       add or update a ready-made skill in the Library (${BUILTIN_SKILLS.join(", ")})
 
 Environment: SEYALI_ADMIN_DB (default ./seyali-admin.db), HOST (default 127.0.0.1), PORT (default 8787)
 Cloud worker (optional): SEYALI_WORKER_BIN (the seyali CLI), SEYALI_WORKER_ROOT (a private, writable folder),
@@ -39,6 +44,7 @@ export async function main(argv: string[]) {
   if (command === "bootstrap") return bootstrap(db(), rest)
   if (command === "serve") return run(db(), process.env.SEYALI_ADMIN_DB ?? "seyali-admin.db")
   if (command === "sandbox") return sandboxCommand(rest, process.env.SEYALI_ADMIN_DB ?? "seyali-admin.db")
+  if (command === "library") return libraryCommand(db(), rest)
   console.log(USAGE)
   return command === undefined || command === "help" || command === "--help" ? 0 : 1
 }
@@ -58,6 +64,38 @@ function bootstrap(db: Db, argv: string[]) {
   audit(db, { actor: "system", action: "organization.bootstrapped", target: owner.email })
   console.log(`Owner: ${owner.email}\nAdmin API key (shown once, expires in 7 days):\n${secret}`)
   return 0
+}
+
+async function libraryCommand(db: Db, argv: string[]) {
+  const [action, ...rest] = argv
+  if (action !== "add-builtin") {
+    console.error(`Use seyali-admin library add-builtin <name> --models id[,id] [--everyone] [--owner email]. Ready-made skills: ${BUILTIN_SKILLS.join(", ")}`)
+    return 1
+  }
+  const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { everyone: { type: "boolean" }, owner: { type: "string" }, models: { type: "string" } } })
+  const name = BuiltinName.safeParse(positionals[0])
+  if (!name.success) {
+    console.error(`Name a ready-made skill: ${BUILTIN_SKILLS.join(", ")}`)
+    return 1
+  }
+  const owner = values.owner ? findMemberByEmail(db, values.owner) : listMembers(db).find((member) => member.role === "owner")
+  if (!owner) {
+    console.error(values.owner ? `No member ${values.owner}` : "This organization has no owner yet. Run seyali-admin bootstrap first.")
+    return 1
+  }
+  const models = values.models?.split(",").map((model) => model.trim()).filter(Boolean)
+  try {
+    const offered = models ? new Set((await catalog(db, fetch)).entries.map((entry) => entry.id)) : new Set<string>()
+    const result = installBuiltinSkill(db, owner, name.data, { orgWide: values.everyone === true, ...(models ? { models, offered } : {}) })
+    const { plugin, outcome } = result
+    if (outcome !== "unchanged") audit(db, { actor: owner.email, action: outcome === "added" ? "library.builtin_added" : "library.builtin_updated", target: plugin.name, detail: { pluginId: plugin.id, builtin: name.data, models: result.models, via: "cli" } })
+    const audience = plugin.org_wide ? "shared with everyone" : "private to its owner until shared from the Library page"
+    process.stdout.write(`${plugin.name} (${plugin.id}): ${outcome}, ${audience}, offered to ${result.models.join(", ") || "every model"}\n`)
+    return 0
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error))
+    return 1
+  }
 }
 
 async function sandboxHost(dbPath: string): Promise<SandboxHost> {
@@ -88,6 +126,7 @@ async function sandboxCommand(argv: string[], dbPath: string) {
       toolbox.ready && toolbox.manifest
         ? `  ready: Python ${toolbox.manifest.python.version}, Node.js ${toolbox.manifest.node.version}, uv ${toolbox.manifest.uv.version}, prepared ${new Date(toolbox.manifest.preparedAt).toISOString()}`
         : `  not ready: ${toolbox.reason ?? "unknown"}`,
+      `  scanners: ${toolboxScanners(toolbox.path).join(", ") || "none (add them with --hook sandbox/hooks/security-scanners.sh)"}`,
       `Sandbox: ${probe.ok ? "cloud sessions can run sandboxed" : "cloud sessions cannot run sandboxed on this host"}`,
     ]
     process.stdout.write(`${lines.join("\n")}\n`)
@@ -115,7 +154,8 @@ async function run(db: Db, dbPath: string) {
   const sandbox = createSandbox(db, host)
   sandbox.adopt()
   reportSandbox(sandbox)
-  const services = createServices(db, { handoff: handoffOptions(dbPath), sandbox })
+  const services = createServices(db, { handoff: handoffOptions(dbPath), sandbox, scans: { root: defaultScanRoot(dbPath) } })
+  await services.scans.start()
   const app = createApp(db, { services })
   await services.handoff.start()
   const server = serve({ fetch: app.fetch, port, hostname })
@@ -127,6 +167,7 @@ async function run(db: Db, dbPath: string) {
   const retention = setInterval(() => {
     applyRetention(db)
     void services.handoff.collect().catch((error: unknown) => console.error("Cloud handoff cleanup failed", error))
+    void services.scans.sweep().catch((error: unknown) => console.error("Security scan cleanup failed", error))
   }, 60 * 60_000)
   applyRetention(db)
   void services.handoff.collect().catch((error: unknown) => console.error("Cloud handoff cleanup failed", error))

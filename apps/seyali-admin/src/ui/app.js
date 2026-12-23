@@ -782,16 +782,34 @@ function setImageInput(list, model, images) {
 }
 
 async function libraryPage(main) {
-  const [{ plugins }, { groups: allGroups }] = await Promise.all([api("GET", "/library"), api("GET", "/groups")])
+  const [{ plugins }, { groups: allGroups }, { skills: builtins, offeredModels }] = await Promise.all([api("GET", "/library"), api("GET", "/groups"), api("GET", "/library/builtin")])
+  const askModels = (current) => {
+    const answer = prompt(`Models this skill is offered to, comma-separated. Leave empty for every model. Guard offers: ${offeredModels.join(", ") || "no models right now"}`, current.join(", "))
+    return answer === null ? null : answer.split(",").map((item) => item.trim()).filter(Boolean)
+  }
+  const setItemModels = (p, item) => {
+    const models = askModels(item.models)
+    if (models === null) return
+    return act(() => api("PUT", `/library/${p.id}/items/${item.id}/models`, { models }), models.length ? `${item.title} is offered only to ${models.join(", ")}` : `${item.title} is offered to every model`)
+  }
+  const addBuiltin = (b) => {
+    const models = askModels(b.models.length ? b.models : offeredModels.filter((id) => /cyber|secur/i.test(id)))
+    if (models === null) return
+    return act(() => api("POST", `/library/builtin/${b.name}`, { orgWide: true, models }), `${b.title} is in the Library, shared with everyone and offered to ${models.join(", ") || "every model"}`)
+  }
   const sharedWith = (p) => p.access.map((grant) => grant.orgWide ? "everyone" : grant.teamId ? `group ${allGroups.find((g) => g.id === grant.teamId)?.name ?? ""}` : "a person").join(", ") || "only the owner"
   add(main,
     el("p", { class: "muted" }, "Skills, agents and commands shared through Seyali. Members publish from the desktop app or ask their agent to save a skill; skills shared with them reach their agent automatically."),
     el("table", {},
-      el("tr", {}, ["Name", "Owner", "Contents", "Shared with", "State", ""].map((h) => el("th", {}, h))),
+      el("tr", {}, ["Name", "Owner", "Contents", "Models", "Shared with", "State", ""].map((h) => el("th", {}, h))),
       plugins.map((p) => el("tr", {},
         el("td", {}, p.name, p.description ? el("div", { class: "muted" }, p.description) : null),
         el("td", {}, p.owner),
-        el("td", {}, p.items.map((item) => `${item.objectType} ${item.currentRelativePath}`).join(", ")),
+        el("td", {}, p.items.map((item) => `${item.objectType} ${item.currentRelativePath}${item.files.length ? ` and ${item.files.length} file${item.files.length === 1 ? "" : "s"}` : ""}`).join(", ")),
+        el("td", {}, p.items.filter((item) => item.objectType === "skill").map((item) => el("div", { class: "row" },
+          item.models.length ? item.models.join(", ") : "every model",
+          el("button", { onclick: () => setItemModels(p, item) }, "Change"),
+        ))),
         el("td", {}, sharedWith(p)),
         el("td", {}, p.status === "active" ? el("span", { class: "chip ok" }, "active") : el("span", { class: "chip" }, "archived")),
         el("td", { class: "row" },
@@ -801,6 +819,22 @@ async function libraryPage(main) {
           p.status === "active"
             ? el("button", { class: "danger", onclick: () => act(() => api("POST", `/library/${p.id}/archive`), "Archived") }, "Archive")
             : el("button", { onclick: () => act(() => api("POST", `/library/${p.id}/restore`), "Restored") }, "Restore"),
+        ),
+      )),
+    ),
+  )
+  add(main,
+    el("h2", {}, "Ready-made skills"),
+    el("p", { class: "muted" }, "Skills that come with the console, with their helper scripts. Adding one again updates it to the version this console ships."),
+    el("table", {},
+      el("tr", {}, ["Skill", "Files", "Models", "State", ""].map((h) => el("th", {}, h))),
+      builtins.map((b) => el("tr", {},
+        el("td", {}, b.title, el("div", { class: "muted" }, b.description)),
+        el("td", {}, ["SKILL.md", ...b.files].join(", ")),
+        el("td", {}, b.models.length ? b.models.join(", ") : b.needsModels ? "chosen when added" : "every model"),
+        el("td", {}, b.pluginId ? el("span", { class: b.status === "active" ? "chip ok" : "chip" }, b.orgWide ? `${b.status}, everyone` : b.status) : el("span", { class: "chip" }, "not added")),
+        el("td", { class: "row" },
+          el("button", { class: b.pluginId ? undefined : "primary", onclick: () => addBuiltin(b) }, b.pluginId ? "Update and share with everyone" : "Add and share with everyone"),
         ),
       )),
     ),

@@ -7,7 +7,7 @@ import type { NodeBindings } from "./http.ts"
 import { authenticate, type Member } from "./identity.ts"
 import { isRecord, record, text, type Json } from "./json.ts"
 import { assertInternalHost, canUse, ConnectorError, credentialFor, listConnections, serverIndex, usableConnection } from "./connectors.ts"
-import { createPlugin, findSkill, LibraryError, skillIndex, skillsFor, updateObject } from "./library.ts"
+import { createPlugin, findSkill, findSkillFile, LibraryError, modelFree, skillIndex, skillsFor, updateObject } from "./library.ts"
 import { readSettings } from "./settings.ts"
 import { CompileError } from "./artifact-compiler.ts"
 import {
@@ -174,17 +174,17 @@ async function callTool(db: Db, member: Member, name: string, args: Json, fetche
 
 function callLibraryTool(db: Db, member: Member, name: string, args: Json) {
   if (name === "list_skills") {
-    return textResult(JSON.stringify(skillsFor(db, member).map((skill) => ({ capability: skill.capability, name: skill.name, title: skill.title, description: skill.description }))))
+    return textResult(JSON.stringify(skillsFor(db, member).filter(modelFree).map((skill) => ({ capability: skill.capability, name: skill.name, title: skill.title, description: skill.description }))))
   }
   if (name === "search_capabilities") {
     const query = (text(args.query) ?? "").toLowerCase()
-    const found = skillsFor(db, member).filter((skill) => [skill.name, skill.title, skill.description].some((value) => value.toLowerCase().includes(query)))
+    const found = skillsFor(db, member).filter((skill) => modelFree(skill) && [skill.name, skill.title, skill.description].some((value) => value.toLowerCase().includes(query)))
     const connectors = connectorsFor(db, member).filter((connector) => [connector.name, connector.description].some((value) => value.toLowerCase().includes(query)))
     return textResult(JSON.stringify([...found.map((skill) => ({ capability: skill.capability, name: skill.name, description: skill.description })), ...connectors]))
   }
   if (name === "get_skill" || name === "execute_capability") {
     const skill = findSkill(db, member, text(args.name) ?? "")
-    return skill ? textResult(skill.text) : textResult(`No shared skill is named ${text(args.name) ?? "(missing)"}`, true)
+    return skill && modelFree(skill) ? textResult(skill.text) : textResult(`No shared skill is named ${text(args.name) ?? "(missing)"}`, true)
   }
   if (name === "create_skill") {
     const skillName = text(args.name)
@@ -220,11 +220,19 @@ function serverCatalog(db: Db, member: Member, origin: string) {
   return { ...index, servers: [...index.servers, ...apps].slice(0, 100) }
 }
 
+const FILE_TYPES: Record<string, string> = { py: "text/x-python", sh: "text/x-shellscript", md: "text/markdown", yml: "application/yaml", yaml: "application/yaml", json: "application/json" }
+
+function skillFileType(path: string) {
+  return FILE_TYPES[path.split(".").at(-1) ?? ""] ?? "text/plain"
+}
+
 function readResource(db: Db, member: Member, uri: string, origin: string) {
   if (uri === "skill://index.json") return [{ uri, mimeType: "application/json", text: JSON.stringify(skillIndex(db, member)) }]
   if (uri === "openwork://connect/mcp-servers/index.json") return [{ uri, mimeType: "application/json", text: JSON.stringify(serverCatalog(db, member, origin)) }]
   const skill = uri.startsWith("skill://") ? findSkill(db, member, uri) : undefined
   if (skill) return [{ uri, mimeType: "text/markdown", text: skill.text }]
+  const file = findSkillFile(db, member, uri)
+  if (file) return [{ uri, mimeType: skillFileType(file.path), text: file.content }]
   throw new RpcError(-32002, `Resource not found: ${uri}`)
 }
 

@@ -37,6 +37,13 @@ describe("native mode", () => {
     expect(byId.get("openwork-cloud-release")?.content).toContain("discovery metadata");
   });
 
+  test("a skill the console limits to some models carries that list to the engine, which hides it from other models", () => {
+    const limited = { skills: [{ ...catalog.skills[0]!, models: ["seyali-cyber"] }, catalog.skills[2]!] };
+    const byId = new Map(nativeSkills(limited, new Map([[sha256Digest(crmBody), crmBody]])).map(skill => [skill.id, skill]));
+    expect(byId.get("openwork-cloud-crm-pipeline-sync-7y86nr3j")?.models).toEqual(["seyali-cyber"]);
+    expect(byId.get("openwork-cloud-release")?.models).toBeUndefined();
+  });
+
   test("a message that names a multi-word skill loads it; everyday single words do not", () => {
     const skills = nativeSkills(catalog, new Map());
     expect(mentionedSkillIds("please run crm-pipeline-sync for this week", skills)).toEqual(["openwork-cloud-crm-pipeline-sync-7y86nr3j"]);

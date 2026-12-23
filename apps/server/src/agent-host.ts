@@ -17,6 +17,7 @@ const catalogSchema = z.object({
     digest: z.string().regex(/^sha256:[a-f0-9]{64}$/).optional(),
     setup: z.object({ status: z.string(), message: z.string() }).optional(),
     files: z.array(z.object({ path: z.string(), digest: z.string() })).optional(),
+    models: z.array(z.string().min(1).max(200)).max(50).optional(),
   })),
 });
 export type DesktopLibrarySkill = z.infer<typeof catalogSchema>["skills"][number];

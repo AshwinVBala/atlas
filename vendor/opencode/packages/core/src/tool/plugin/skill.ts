@@ -6,6 +6,7 @@ import { Effect, Schema } from "effect"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Skill } from "../../skill.js"
 import { Permission } from "../../permission.js"
+import { SkillModelGate } from "../../skill/model-gate.js"
 
 export const name = "skill"
 
@@ -48,6 +49,9 @@ export const Plugin = {
                 .resolve(input.id)
                 .pipe(Effect.mapError((error) => unableToLoad(input.id, error)))
               if (!skill) return yield* unableToLoad(input.id)
+              // A skill offered only to other models is refused the same way as one that doesn't exist.
+              if (!SkillModelGate.allows(skill, yield* SkillModelGate.current(context.sessionID)))
+                return yield* unableToLoad(input.id)
               return yield* Effect.gen(function* () {
                 yield* permission.assert({
                   action: name,

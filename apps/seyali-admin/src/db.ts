@@ -533,6 +533,17 @@ const migrations: readonly string[] = [
   ALTER TABLE automation_runners ADD COLUMN session_access TEXT CHECK (session_access IN ('off', 'created', 'all'));
   ALTER TABLE automation_runners ADD COLUMN session_access_chosen INTEGER;
   `,
+  `
+  CREATE TABLE config_version_files (
+    version_id TEXT NOT NULL REFERENCES config_versions(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    content TEXT NOT NULL,
+    PRIMARY KEY (version_id, path)
+  );
+  ALTER TABLE plugins ADD COLUMN builtin TEXT;
+  ALTER TABLE config_objects ADD COLUMN models TEXT NOT NULL DEFAULT '[]';
+  CREATE UNIQUE INDEX plugins_builtin ON plugins (builtin) WHERE builtin IS NOT NULL;
+  `,
 ]
 
 export function openDb(path: string): Db {

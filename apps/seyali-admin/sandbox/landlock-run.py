@@ -24,7 +24,9 @@ Each rule grants one kind of access beneath an absolute path:
 A rule may set "optional": true to skip a path that does not exist, and "publicChildren": true to grant the access
 to each world-readable entry directly inside the path instead of to the path itself, so files readable only through
 the user's groups stay out. Anything no rule grants cannot be read, listed, written or run. The optional "maxAbi" uses
-no Landlock feature newer than that ABI, to reproduce an older kernel's sandbox on a newer one.
+no Landlock feature newer than that ABI, to reproduce an older kernel's sandbox on a newer one. With "network": "none"
+the seccomp filter refuses every new socket (only socket pairs still work), so the command reaches no network on any
+Landlock ABI.
 
 Before the command runs, the launcher drops every capability, sets no_new_privs, removes core dumps, caps file size, installs a seccomp
 filter that refuses new Unix domain sockets (Landlock does not cover connecting to them, and they reach the user's
@@ -218,7 +220,7 @@ def rule_targets(rule):
     return [target]
 
 
-def seccomp_filter():
+def seccomp_filter(network=True):
     machine = platform.machine()
     arch = ARCHES.get(machine)
     if arch is None:
@@ -243,6 +245,9 @@ def seccomp_filter():
         stmt(BPF_RET_K, SECCOMP_RET_ERRNO | errno.ENOSYS)
     jump(BPF_JEQ_K, arch["socket"], 1, 0)
     stmt(BPF_RET_K, SECCOMP_RET_ALLOW)
+    if not network:
+        stmt(BPF_RET_K, SECCOMP_RET_ERRNO | errno.EACCES)
+        return b"".join(struct.pack("=HBBI", code, jt, jf, k) for code, jt, jf, k in program), len(program)
     stmt(BPF_LD_W_ABS, 16)
     jump(BPF_JEQ_K, AF_UNIX, 0, 1)
     stmt(BPF_RET_K, SECCOMP_RET_ERRNO | errno.EACCES)
@@ -250,8 +255,8 @@ def seccomp_filter():
     return b"".join(struct.pack("=HBBI", code, jt, jf, k) for code, jt, jf, k in program), len(program)
 
 
-def install_seccomp():
-    code, count = seccomp_filter()
+def install_seccomp(network=True):
+    code, count = seccomp_filter(network)
     buffer = ctypes.create_string_buffer(code, len(code))
     program = SockFprog(count, ctypes.cast(buffer, ctypes.c_void_p))
     if libc.prctl(ctypes.c_int(PR_SET_SECCOMP), ctypes.c_ulong(SECCOMP_MODE_FILTER), ctypes.byref(program), ctypes.c_ulong(0), ctypes.c_ulong(0)) != 0:
@@ -302,7 +307,7 @@ def set_limits(limits):
         resource.setrlimit(resource.RLIMIT_FSIZE, (capped, capped))
 
 
-def restrict(rules, max_abi=None):
+def restrict(rules, max_abi=None, network=True):
     abi, reason = landlock_abi()
     if abi is None:
         raise LaunchError(reason)
@@ -319,7 +324,7 @@ def restrict(rules, max_abi=None):
                 add_path_rule(ruleset, target, rights)
         drop_capabilities()
         no_new_privs()
-        install_seccomp()
+        install_seccomp(network)
         result, err = syscall(SYS_LANDLOCK_RESTRICT_SELF, ctypes.c_int(ruleset), ctypes.c_uint32(0))
         if result < 0:
             raise LaunchError("cannot restrict this process with Landlock: %s" % os.strerror(err))
@@ -359,13 +364,16 @@ def read_policy(file):
     max_abi = policy.get("maxAbi")
     if max_abi is not None and (not isinstance(max_abi, int) or isinstance(max_abi, bool) or max_abi < 1):
         raise LaunchError("maxAbi must be a positive integer")
-    return rules, command, env, cwd, limits, max_abi
+    network = policy.get("network", "open")
+    if network not in ("open", "none"):
+        raise LaunchError("network must be open or none")
+    return rules, command, env, cwd, limits, max_abi, network == "open"
 
 
 def launch(file):
-    rules, command, env, cwd, limits, max_abi = read_policy(file)
+    rules, command, env, cwd, limits, max_abi, network = read_policy(file)
     set_limits(limits)
-    restrict(rules, max_abi)
+    restrict(rules, max_abi, network)
     try:
         os.chdir(cwd)
     except OSError as error:

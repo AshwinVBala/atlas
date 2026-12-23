@@ -137,6 +137,26 @@ export function modelApiKey(env: NodeJS.ProcessEnv = process.env): string | unde
   }
 }
 
+/**
+ * The member's Library skills on their organization's console, `<console>/seyali/v1/skills/`, when the engine has a
+ * console address on an allowed host and a key. Skill discovery reads it with the member's key (see
+ * `consoleAuthorization`), so skills shared with the member arrive with nothing to install.
+ */
+export function librarySkillsUrl(env: NodeJS.ProcessEnv = process.env) {
+  const baseURL = env.PARAFRAMES_MODEL_BASE_URL?.trim()
+  if (!baseURL || !URL.canParse(baseURL) || !hostAllowed(baseURL) || !modelApiKey(env)) return undefined
+  return new URL("/seyali/v1/skills/", baseURL).href
+}
+
+/** `Bearer <member key>` for a request to the console this engine's models come from, and for no other origin. */
+export function consoleAuthorization(url: string, env: NodeJS.ProcessEnv = process.env) {
+  const baseURL = env.PARAFRAMES_MODEL_BASE_URL?.trim()
+  if (!baseURL || !URL.canParse(baseURL) || !URL.canParse(url)) return undefined
+  if (new URL(url).origin !== new URL(baseURL).origin) return undefined
+  const key = modelApiKey(env)
+  return key ? `Bearer ${key}` : undefined
+}
+
 export interface DiscoveredModel {
   readonly id: string
   readonly name?: string
@@ -238,8 +258,10 @@ export function providerDocument(
       },
     ]),
   )
+  const skills = librarySkillsUrl(env)
   return JSON.stringify({
     ...(defaultModel ? { model: `${providerID}/${defaultModel}` } : {}),
+    ...(skills ? { skills: [skills] } : {}),
     providers: {
       [providerID]: {
         name: "ParaFrames",

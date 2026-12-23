@@ -8,6 +8,7 @@ import {
   invalidateOpenWorkConnectSkillCatalogCache,
   readOpenWorkConnectSkillContent,
   readOpenWorkConnectSkillContents,
+  renderOpenWorkConnectSkillInstruction,
   readOpenWorkConnectSkillIndex,
   readOpenWorkConnectSkillSource,
   resetOpenWorkConnectSkillCatalogCacheForTests,
@@ -307,5 +308,16 @@ describe("incremental sync with Den", () => {
     later(30_000);
     expect((await readOpenWorkConnectSkillIndex(config, den.fetcher, { force: true })).skills.map(entry => entry.name)).toEqual(["crm-sync"]);
     expect(den.count("resources/read", "skill://index.json")).toBe(4);
+  });
+});
+
+describe("renderOpenWorkConnectSkillInstruction", () => {
+  test("leaves out skills limited to some models, which reach the engine only through its own skill tool", () => {
+    const open = { name: "crm-sync", description: "Sync the CRM.", type: "skill-md" as const, url: "skill://plg_1/crm-sync/SKILL.md", capability: "plugin:plg_1:crm-sync" };
+    const limited = { ...open, name: "security-scan", url: "skill://plg_2/security-scan/SKILL.md", capability: "plugin:plg_2:security-scan", models: ["seyali-cyber"] };
+    const text = renderOpenWorkConnectSkillInstruction([open, limited]);
+    expect(text).toContain('capability="plugin:plg_1:crm-sync"');
+    expect(text).not.toContain("security-scan");
+    expect(renderOpenWorkConnectSkillInstruction([limited])).toBe("");
   });
 });

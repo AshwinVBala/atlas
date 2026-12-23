@@ -9,6 +9,13 @@ import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { httpClient } from "@opencode/util/effect/app-node-platform"
 import { AbsolutePath } from "../schema.js"
 import { Hash } from "@opencode/util/hash"
+import { Paraframes } from "../paraframes.js"
+
+/** Adds the member's key to requests for the console's own skills, and nothing to any other host. */
+const authorized = (request: HttpClientRequest.HttpClientRequest) => {
+  const authorization = Paraframes.consoleAuthorization(request.url)
+  return authorization ? HttpClientRequest.setHeader(request, "authorization", authorization) : request
+}
 
 const skillConcurrency = 4
 const fileConcurrency = 8
@@ -77,7 +84,7 @@ const layer = Layer.effect(
 
     const download = Effect.fn("SkillDiscovery.download")(function* (url: string, destination: string) {
       if (yield* fs.exists(destination).pipe(Effect.orDie)) return true
-      return yield* HttpClientRequest.get(url).pipe(
+      return yield* authorized(HttpClientRequest.get(url)).pipe(
         http.execute,
         Effect.flatMap((response) => response.arrayBuffer),
         Effect.flatMap((body) => fs.writeWithDirs(destination, new Uint8Array(body))),
@@ -93,7 +100,7 @@ const layer = Layer.effect(
         const base = url.endsWith("/") ? url : `${url}/`
         const source = new URL(base)
         const index = new URL("index.json", source).href
-        const data = yield* HttpClientRequest.get(index).pipe(
+        const data = yield* authorized(HttpClientRequest.get(index)).pipe(
           HttpClientRequest.acceptJson,
           http.execute,
           Effect.flatMap(HttpClientResponse.schemaBodyJson(Index)),

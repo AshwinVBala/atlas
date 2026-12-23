@@ -208,11 +208,122 @@ Engines reach shared skills through the console's MCP server at `/mcp/agent`, wh
 `openwork-cloud` with the member's own key (`/api/den/v1/mcp/token`). It serves:
 
 - `skill://index.json`: the skills shared with that member, each with a capability name and a SHA-256 digest of
-  its `SKILL.md`, and `skill://<plugin>/<skill>/SKILL.md` for each body.
+  its `SKILL.md`, and `skill://<plugin>/<skill>/SKILL.md` for each body. A skill can also carry helper files
+  (scripts, rule files; at most 50, 1 MB in all). The index lists each with its path, size and SHA-256, and
+  `skill://<plugin>/<skill>/<path>` serves it. The desktop checks every digest, writes the skill to a read-only
+  folder, and its engine loads the skill from there, so the agent can run the scripts by path. Editing `SKILL.md`
+  keeps the files.
 - Tools: `list_skills`, `search_capabilities`, `get_skill`, `execute_capability`, `create_skill` (saves a private
   skill for the caller), and `update_skill` (only for skills the caller may change).
 
 The desktop engine's rules allow the `openwork-cloud` MCP server and no other unless **Agent & models** allows it.
+
+Engines started with a console address and key (`PARAFRAMES_MODEL_BASE_URL` with `PARAFRAMES_MODEL_API_KEY` or
+`PARAFRAMES_MODEL_API_KEY_FILE`, as the Mac app and the `seyali` CLI start them) also read the member's skills from
+`/seyali/v1/skills/index.json` and `/seyali/v1/skills/<skill>/<file>` with that key, and the engine sends the key to
+that origin only. Either way a skill shared with a member reaches their agent with nothing to install.
+
+**Skills for some models only.** A library manager can offer a skill only to chosen models: **Library › Models ›
+Change**, or `PUT /api/v1/library/<plugin>/items/<item>/models` with `{"models": ["seyali-cyber"]}`. Each must be a
+model Guard offers; a `paraframes/` or `lpr_seyali/` prefix is dropped so both the desktop and the CLI engine
+match. The console writes the list into the served `SKILL.md` as `models: [...]` (so the digest covers it) and into
+the index. The engine lists such a skill to the model, and loads it with the skill tool, only while the session runs
+on one of those models; for any other model it is not listed, a call by name is refused as if the skill did not
+exist, and switching models mid-session re-lists or withdraws it on the next step. The MCP tools `list_skills`,
+`search_capabilities`, `get_skill` and `execute_capability` leave such skills out, since they cannot see the
+session's model. This routes the skill; it does not hide its text from members who can read the Library.
+
+**Ready-made skills.** The console ships skills under `skills/`, each a `SKILL.md` and its files. A library
+manager adds one from **Library › Ready-made skills**, or on the host:
+
+```bash
+SEYALI_ADMIN_DB=/var/lib/seyali/seyali-admin.db node bin/seyali-admin.ts library add-builtin security-scan \
+  --models seyali-cyber --everyone
+```
+
+`--everyone` shares it with every member; without it the skill stays private to the owner (or `--owner`) until
+shared from the Library page. `security-scan` needs `--models`. Adding it again updates it to the version this
+console ships and keeps its sharing and models unless you pass new ones. The admin API has the same:
+`GET /api/v1/library/builtin` and `POST /api/v1/library/builtin/<name>` (body
+`{"orgWide": true, "models": ["seyali-cyber"]}`).
+
+### Security scan skill
+
+`security-scan` is a defensive review of the organization's own code, made for a small local model such as
+`seyali-cyber` (16,384-token context, at most 1,024 output tokens, about 5.6 tokens a second). The model never reads
+the whole repository. Scanners on the console cover it, and the model triages what they report, three findings at a
+time. Nothing is installed on members' computers: the skill is `SKILL.md` (about 600 tokens) and `secscan.sh`, a
+POSIX shell client that needs only `sh`, `curl`, `tar`, `awk` and `sed`, which macOS ships. It does not use Python,
+because `/usr/bin/python3` on a Mac without the command line tools only offers to install them.
+
+How a scan works:
+
+1. A member whose agent runs on one of the skill's models asks for a security scan.
+2. `sh secscan.sh scan` packs the project folder: the files git tracks plus untracked files git does not ignore,
+   never `.git`, `.seyali` or `node_modules` (without git: every file except those folders and other dependency and
+   cache folders). It uploads the archive to `POST /v1/security-scans` with the key the agent uses for Guard.
+3. The console checks that the member may use one of the skill's models, unpacks the copy into a fresh folder inside
+   the cloud sandbox and runs semgrep, gitleaks and osv-scanner from the toolbox there, under Landlock and with no
+   network: the launcher's seccomp filter refuses every new socket. Each scanner also runs in its offline mode.
+4. The copy and the scanners' output are deleted as soon as the scan ends, whether it succeeded or not. The results
+   are kept only in the console's memory until the client fetches them, then dropped.
+5. The client unpacks the results into the project's `.seyali/security/` and adds `.seyali/security/` to
+   `.git/info/exclude`, so they are not committed by accident. It never edits the project's `.gitignore`.
+6. The model triages with the rest of the client, which works on those files alone:
+
+| Command | What it does |
+| --- | --- |
+| `sh secscan.sh scan` | Uploads, waits, and prints about ten lines: counts by severity and scanner, and any scanner the console lacks. |
+| `sh secscan.sh next [N]` | Prints the next N (default 3) untriaged findings, each with about 10 lines of redacted code around it. |
+| `sh secscan.sh triage <id> confirmed\|false-positive\|needs-review "<reason>"` | Records a decision in `.seyali/security/triage.tsv`. |
+| `sh secscan.sh note <id> "<fix>"` | Records a short fix suggestion. |
+| `sh secscan.sh status` | Shows triage progress. |
+| `sh secscan.sh report` | Writes `.seyali/security/SECURITY-REPORT.md` from the findings, decisions and notes, so the model never writes a long report in one reply. |
+
+The results are `findings.jsonl` and `findings.tsv` (one finding per line: id, scanner, rule, severity, file, line,
+a short message; duplicates on one line merged, sorted by severity), `context/<id>.txt`, `summary.txt`, `scan.json`
+and the scanners' raw JSON in `raw/`. No secret value is in them: gitleaks runs with `--redact`, semgrep's matched
+text and metavariables are dropped, and code around a finding has the matched span and anything shaped like a key
+replaced with `[REDACTED]`. The scanner runner is `sandbox/security-scan/scan.py`, with the skill's own semgrep
+rules in `sandbox/security-scan/rules/seyali-baseline.yml` (MIT, 25 rules for command injection, SQL built from
+strings, eval, unsafe deserialization, turned-off TLS checks, hardcoded credentials, private keys, pipe-to-shell
+installs and GitHub Actions script injection). It also uses the Semgrep Rules the toolbox hook downloads. semgrep runs
+as `osemgrep`, semgrep's own command line inside `semgrep-core`, which loads the rules in about a second instead
+of about 45 seconds through the Python wrapper.
+
+**Access and limits.** Only members the skill is shared with, who may use at least one of its models under the
+model policy, can start a scan (`403` otherwise); they get one scan at a time (`429`). Uploads are at most
+`SEYALI_SCAN_MAX_UPLOAD_MB` (default 50, `413`), and at most `SEYALI_SCAN_MAX_UNPACKED_MB` (500) and
+`SEYALI_SCAN_MAX_FILES` (50,000) unpacked; symbolic links and special files in the upload are skipped.
+`SEYALI_SCAN_CONCURRENCY` (default 2) scans run at once, each for at most 20 minutes. Scans need the cloud sandbox
+on and its toolbox ready; nothing is scanned unsandboxed. Scan folders live in `SEYALI_SCAN_ROOT` (default
+`<SEYALI_WORKER_ROOT>/scans`, else `seyali-scans` next to the database).
+
+**Zero data retention.** Scans work for members under zero data retention, and the console treats every member's
+scan the same way, following the rules for cloud handoff copies:
+
+- The uploaded copy is temporary working data. It is written only to the scan's sandbox folder (0700, the console's
+  service user), deleted with the scanners' output as soon as the scan ends, success or failure, never copied
+  elsewhere, never indexed, and never shown in the admin console. Leftover folders are removed when the console
+  starts and by an hourly sweep after 7 days at the latest.
+- Results are never written to the console's database or disk. They are held in memory until the member's client
+  fetches them, dropped on the first successful fetch, and dropped after 24 hours or on a restart; the client then
+  says "Scan results expired or were already fetched. Run the scan again."
+- The audit log records `security_scan.finished`, `security_scan.failed` and `security_scan.refused` with the
+  member, the time, the upload size, the number of files, the duration, counts per severity and per scanner, and
+  never file names, paths, code, rule messages or secret values.
+- The findings that come back live on the member's own computer, in `.seyali/security/`, kept out of git.
+
+Limits:
+
+- Scanners find patterns, not every vulnerability. Logic flaws, authorization gaps and most data flow across files
+  are out of reach of the open source semgrep engine and of these rules.
+- Finding IDs come from the scanner, rule, file and line, so a decision is lost when the code above it moves.
+- osv-scanner checks the versions that lockfiles and pinned manifests name. Offline it does not resolve the
+  dependencies of unpinned manifests, and it reports nothing for an ecosystem whose database is missing; the
+  summary names that ecosystem.
+- The client needs the console address and key in the agent's environment. The Mac app and the `seyali` CLI set
+  them; the Electron desktop app's engine does not yet, so `scan` says so there.
 
 ## Connectors
 
@@ -411,6 +522,60 @@ packages, so `python -m pytest` works and `pip install` and `uv pip install` ins
 | `SEYALI_SANDBOX_PYTHON` | Python 3 that runs the launcher, default `/usr/bin/python3` |
 | `SEYALI_SANDBOX_FILE_SIZE_GB` | Largest file a run may write, default 16 |
 
+**Security scanners.** `sandbox/hooks/security-scanners.sh` adds the scanners that security scans (see Shared
+library) run in the sandbox:
+
+```bash
+SEYALI_ADMIN_DB=/var/lib/seyali/seyali-admin.db SEYALI_SEMGREP_RULES_LICENSE=accept \
+  node bin/seyali-admin.ts sandbox prepare --hook sandbox/hooks/security-scanners.sh
+```
+
+Leave out `SEYALI_SEMGREP_RULES_LICENSE=accept` to skip the Semgrep Rules (see the licence below). The hook
+installs, all pinned:
+
+| Tool | Version | Checked with |
+| --- | --- | --- |
+| semgrep, in its own virtual environment under `semgrep/venv`, also as `osemgrep` | 1.190.0 | `uv pip install --require-hashes` against `sandbox/hooks/semgrep-requirements.txt`, which pins semgrep and all 66 dependencies with every file's SHA-256 |
+| Semgrep Rules, `semgrep/semgrep-rules` at `bcee624f7732fd29d7fea9a3256a4aa9d3a9bbe3` | about 1,100 rule files | SHA-256 of the archive, pinned in the hook |
+| gitleaks, Linux x64 and arm64 | 8.30.1 | SHA-256 pinned in the hook, and the release's `checksums.txt` must list the same |
+| osv-scanner, Linux x64 and arm64 | 2.8.1 | SHA-256 pinned in the hook, and the release's `SHA256SUMS` must list the same |
+| OSV vulnerability databases for PyPI, npm, Go, Maven, crates.io, RubyGems, Packagist, NuGet, Pub and Hex (about 310 MB) | the day's export | the MD5 the storage server sends, and a zip integrity test |
+
+Of the Semgrep Rules it keeps only rule files under `security/` folders for Python, JavaScript, TypeScript, Go,
+Java, Ruby, PHP, C, generic secrets, Dockerfile, Terraform and GitHub Actions, and every Swift rule, with the
+licence file. `SEYALI_OSV_ECOSYSTEMS` (space-separated) changes which databases it downloads. It needs `curl`,
+`sha256sum` and `tar` on the host and reaches `pypi.org`, `files.pythonhosted.org`, `github.com`,
+`release-assets.githubusercontent.com`, `codeload.github.com` and `osv-vulnerabilities.storage.googleapis.com`.
+
+In `$SEYALI_TOOLBOX/bin` it puts:
+
+- `semgrep` and `osemgrep`, wrappers that set `SEMGREP_SEND_METRICS=off` and `SEMGREP_ENABLE_VERSION_CHECK=0`,
+  always pass `--metrics=off --disable-version-check` (and `--experimental` for `osemgrep`), need a `--config`
+  that is a local file or folder (or `-e`), and refuse `ci`, `login`, `publish` and other commands that talk to
+  semgrep.dev.
+- `gitleaks`, the release binary. It makes no network calls.
+- `osv-scanner`, a wrapper that always runs `scan source --offline --offline-vulnerabilities` with
+  `OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY` set to the toolbox databases, and refuses `--download-offline-databases`,
+  `fix`, `update` and image scans. The databases are only read, so the read-only toolbox suits them.
+
+The wrappers keep the scanners offline in any run, and security scans also run with `"network": "none"`, where the
+launcher's seccomp filter refuses every new socket on any Landlock ABI. Other cloud runs keep an open network (see
+below). Running the hook again is safe: it
+skips what is installed at the pinned version and downloads fresh OSV databases, so refresh them by running
+`sandbox prepare` with the hook again (weekly, for example), while no cloud run is active. `sandbox status` lists
+the scanners in the toolbox and the date of the OSV databases.
+
+**Semgrep Rules licence.** The rules in `semgrep/semgrep-rules` are under the Semgrep Rules License v1.0, not an
+open source licence. It allows using the rules "only for your own internal business purposes" and does not allow
+distributing them or "making them available to others as a service". Scanning your organization's own code on its
+own console fits that; this repository therefore does not include the rules, and the hook downloads them only when
+the person running it sets `SEYALI_SEMGREP_RULES_LICENSE=accept`, which accepts the licence for their
+organization. Do not offer a console with the Semgrep Rules to people outside your organization, for example as a
+hosted scanning service. The skill's own rules (MIT) always run, with or without them.
+
+The launcher's policy can set `"network": "none"`: then the seccomp filter refuses every `socket` call (socket pairs
+still work), so the command reaches no network, TCP or UDP, on any Landlock ABI. Security scans use it.
+
 **What it does not cover.** Every run is still the console's Unix user, so:
 
 - A run can see the host's process list and command lines, and can signal, and so stop, any process of that user,
@@ -504,6 +669,14 @@ this machine's kernel and as Landlock ABI 4 and 3, and is skipped where Landlock
 `test/sandbox-engine.test.ts` moves a session to a sandboxed cloud engine and runs a sandboxed cloud Automation,
 where the agent runs `pytest`, is refused a file outside its folder, and installs local wheels with `pip` and `uv`;
 it also needs `SEYALI_SANDBOX_TOOLBOX` naming a toolbox made with `seyali-admin sandbox prepare`.
+`test/security-scan.test.ts` runs the console's scan runner against fake scanners, drives the `sh` client's
+`next`, `triage`, `note` and `report`, adds the skill through the Library and reads every file back over MCP, and
+installs it with the desktop's own skill-folder code when `apps/server` is built, then lists it in a `seyali` engine
+when `SEYALI_ENGINE` (or `dist/seyali/cli/linux-x64/seyali`) exists. `test/security-scan-e2e.test.ts` uploads a
+project with the client to a running console, scans it in the Landlock sandbox with the toolbox's scanners, and checks
+that nothing is left on the console's disk, in memory or in the database, that results expire, the access, size and
+one-at-a-time limits, and that a no-network sandbox refuses sockets. It needs `SEYALI_SANDBOX_TOOLBOX` naming a
+toolbox prepared with the security scanners hook, and is skipped otherwise.
 `test/electron-runner.test.ts` drives the desktop app's own session runner (`apps/desktop/electron`) against the
 console; it needs the desktop's runner packages built, which `npm run test:electron-runner` does first, and is
 skipped by `test` when they are not.

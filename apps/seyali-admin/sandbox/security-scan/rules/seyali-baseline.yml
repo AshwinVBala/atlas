@@ -1,0 +1,288 @@
+# Seyali baseline rules for the security-scan skill. MIT licensed with the rest of this repository.
+# A small, offline rule set for common injection, unsafe deserialization, TLS and secret mistakes.
+rules:
+  - id: seyali.python.subprocess-shell-true
+    languages: [python]
+    severity: ERROR
+    message: A subprocess runs through the shell. If any part of the command comes from input, it can run other commands.
+    metadata: { category: security, cwe: "CWE-78", confidence: MEDIUM }
+    patterns:
+      - pattern-either:
+          - pattern: subprocess.$FUNC(..., shell=True, ...)
+          - pattern: subprocess.$FUNC(..., shell=1, ...)
+      - pattern-not: subprocess.$FUNC("...", ...)
+
+  - id: seyali.python.os-system
+    languages: [python]
+    severity: ERROR
+    message: os.system or os.popen runs a command built at run time through the shell.
+    metadata: { category: security, cwe: "CWE-78", confidence: MEDIUM }
+    patterns:
+      - pattern-either:
+          - pattern: os.system($CMD)
+          - pattern: os.popen($CMD, ...)
+      - pattern-not: os.system("...")
+      - pattern-not: os.popen("...", ...)
+
+  - id: seyali.python.eval
+    languages: [python]
+    severity: ERROR
+    message: eval or exec runs code built at run time.
+    metadata: { category: security, cwe: "CWE-95", confidence: MEDIUM }
+    patterns:
+      - pattern-either:
+          - pattern: eval($X, ...)
+          - pattern: exec($X, ...)
+      - pattern-not: eval("...", ...)
+      - pattern-not: exec("...", ...)
+
+  - id: seyali.python.unsafe-deserialization
+    languages: [python]
+    severity: ERROR
+    message: Loading pickle, marshal or full YAML from untrusted data can run code. Use JSON or yaml.safe_load.
+    metadata: { category: security, cwe: "CWE-502", confidence: MEDIUM }
+    pattern-either:
+      - pattern: pickle.loads(...)
+      - pattern: pickle.load(...)
+      - pattern: marshal.loads(...)
+      - pattern: yaml.unsafe_load(...)
+      - pattern: yaml.load($DATA, Loader=yaml.Loader)
+      - pattern: yaml.load($DATA, Loader=yaml.UnsafeLoader)
+      - pattern: yaml.load($DATA)
+
+  - id: seyali.python.sql-string-building
+    languages: [python]
+    severity: ERROR
+    message: A SQL query is built with string formatting. Pass values as query parameters.
+    metadata: { category: security, cwe: "CWE-89", confidence: MEDIUM }
+    pattern-either:
+      - pattern: $CUR.execute("..." % $ARGS, ...)
+      - pattern: $CUR.execute("...".format(...), ...)
+      - pattern: $CUR.execute(f"...", ...)
+      - pattern: $CUR.execute("..." + $X, ...)
+      - pattern: $CUR.executemany(f"...", ...)
+
+  - id: seyali.python.tls-verify-off
+    languages: [python]
+    severity: WARNING
+    message: TLS certificate checks are turned off for this request.
+    metadata: { category: security, cwe: "CWE-295", confidence: HIGH }
+    pattern-either:
+      - pattern: requests.$METHOD(..., verify=False, ...)
+      - pattern: httpx.$METHOD(..., verify=False, ...)
+      - pattern: ssl._create_unverified_context(...)
+
+  - id: seyali.python.flask-debug
+    languages: [python]
+    severity: WARNING
+    message: The Flask debugger lets anyone who reaches it run code. Keep debug off outside a developer machine.
+    metadata: { category: security, cwe: "CWE-489", confidence: HIGH }
+    pattern: $APP.run(..., debug=True, ...)
+
+  - id: seyali.js.child-process-exec
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: child_process exec runs a command built at run time through the shell. Use execFile or spawn with an argument list.
+    metadata: { category: security, cwe: "CWE-78", confidence: MEDIUM }
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern: $CP.exec($CMD, ...)
+                  - pattern: $CP.execSync($CMD, ...)
+              - metavariable-regex:
+                  metavariable: $CP
+                  regex: '(?i)^(cp|child_?process|childprocess|proc|shell)$'
+          - pattern: exec($CMD, ...)
+          - pattern: execSync($CMD, ...)
+      - pattern-not: $F("...", ...)
+      - pattern-not: $O.$F("...", ...)
+
+  - id: seyali.js.eval
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: eval or the Function constructor runs code built at run time.
+    metadata: { category: security, cwe: "CWE-95", confidence: MEDIUM }
+    patterns:
+      - pattern-either:
+          - pattern: eval($X)
+          - pattern: new Function(..., $X)
+      - pattern-not: eval("...")
+      - pattern-not: new Function(..., "...")
+
+  - id: seyali.js.html-injection
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: HTML is written from a value built at run time. Escape it or use textContent.
+    metadata: { category: security, cwe: "CWE-79", confidence: LOW }
+    patterns:
+      - pattern-either:
+          - pattern: $EL.innerHTML = $X
+          - pattern: $EL.outerHTML = $X
+          - pattern: document.write($X)
+          - pattern: $EL.insertAdjacentHTML($POS, $X)
+      - pattern-not: $EL.innerHTML = "..."
+      - pattern-not: $EL.outerHTML = "..."
+      - pattern-not: document.write("...")
+      - pattern-not: $EL.insertAdjacentHTML($POS, "...")
+
+  - id: seyali.js.tls-verify-off
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: TLS certificate checks are turned off.
+    metadata: { category: security, cwe: "CWE-295", confidence: HIGH }
+    pattern-either:
+      - pattern: |
+          {..., rejectUnauthorized: false, ...}
+      - pattern: process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"
+
+  - id: seyali.js.sql-template
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: A SQL query is built from a template string with values in it. Pass values as query parameters.
+    metadata: { category: security, cwe: "CWE-89", confidence: LOW }
+    patterns:
+      - pattern-either:
+          - pattern: $DB.query(`...${$X}...`, ...)
+          - pattern: $DB.execute(`...${$X}...`, ...)
+          - pattern: $DB.raw(`...${$X}...`, ...)
+          - pattern: $DB.query("..." + $X, ...)
+          - pattern: $DB.execute("..." + $X, ...)
+      - metavariable-regex:
+          metavariable: $DB
+          regex: '(?i).*(db|sql|pool|client|conn|knex|sequelize|prisma).*'
+
+  - id: seyali.go.command-through-shell
+    languages: [go]
+    severity: ERROR
+    message: A command built at run time runs through a shell.
+    metadata: { category: security, cwe: "CWE-78", confidence: MEDIUM }
+    patterns:
+      - pattern-either:
+          - pattern: exec.Command("sh", "-c", $CMD)
+          - pattern: exec.Command("bash", "-c", $CMD)
+          - pattern: exec.CommandContext($CTX, "sh", "-c", $CMD)
+          - pattern: exec.CommandContext($CTX, "bash", "-c", $CMD)
+      - pattern-not: exec.Command($SH, "-c", "...")
+      - pattern-not: exec.CommandContext($CTX, $SH, "-c", "...")
+
+  - id: seyali.go.tls-verify-off
+    languages: [go]
+    severity: WARNING
+    message: TLS certificate checks are turned off.
+    metadata: { category: security, cwe: "CWE-295", confidence: HIGH }
+    pattern: |
+      tls.Config{..., InsecureSkipVerify: true, ...}
+
+  - id: seyali.go.sql-string-building
+    languages: [go]
+    severity: ERROR
+    message: A SQL query is built with string formatting. Pass values as query arguments.
+    metadata: { category: security, cwe: "CWE-89", confidence: MEDIUM }
+    patterns:
+      - pattern-either:
+          - pattern: $DB.$QUERY(fmt.Sprintf(...), ...)
+          - pattern: $DB.$QUERY("..." + $X, ...)
+          - pattern: $DB.$QUERY($CTX, fmt.Sprintf(...), ...)
+      - metavariable-regex:
+          metavariable: $QUERY
+          regex: '^(Query|QueryRow|QueryContext|QueryRowContext|Exec|ExecContext)$'
+
+  - id: seyali.java.runtime-exec
+    languages: [java]
+    severity: ERROR
+    message: Runtime.exec runs a command built at run time.
+    metadata: { category: security, cwe: "CWE-78", confidence: LOW }
+    patterns:
+      - pattern-either:
+          - pattern: Runtime.getRuntime().exec($CMD, ...)
+          - pattern: (Runtime $R).exec($CMD, ...)
+      - pattern-not: Runtime.getRuntime().exec("...", ...)
+      - pattern-not: (Runtime $R).exec("...", ...)
+
+  - id: seyali.java.sql-string-building
+    languages: [java]
+    severity: ERROR
+    message: A SQL query is built at run time. Use a PreparedStatement with parameters.
+    metadata: { category: security, cwe: "CWE-89", confidence: LOW }
+    patterns:
+      - pattern: (Statement $S).$EXEC($QUERY, ...)
+      - pattern-not: (Statement $S).$EXEC("...", ...)
+      - metavariable-regex:
+          metavariable: $EXEC
+          regex: '^(execute|executeQuery|executeUpdate|executeLargeUpdate|addBatch)$'
+
+  - id: seyali.ruby.command-injection
+    languages: [ruby]
+    severity: ERROR
+    message: A shell command or eval uses string interpolation.
+    metadata: { category: security, cwe: "CWE-78", confidence: MEDIUM }
+    pattern-either:
+      - pattern: system("...#{$X}...")
+      - pattern: exec("...#{$X}...")
+      - pattern: eval($X)
+      - pattern: |
+          `...#{$X}...`
+
+  - id: seyali.php.command-or-eval
+    languages: [php]
+    severity: ERROR
+    message: A shell command, eval or unserialize uses a value built at run time.
+    metadata: { category: security, cwe: "CWE-78", confidence: MEDIUM }
+    patterns:
+      - pattern-either:
+          - pattern: system($X, ...)
+          - pattern: exec($X, ...)
+          - pattern: shell_exec($X)
+          - pattern: passthru($X, ...)
+          - pattern: eval($X)
+          - pattern: unserialize($X, ...)
+      - pattern-not: $F("...", ...)
+
+  - id: seyali.c.unsafe-string-functions
+    languages: [c]
+    severity: WARNING
+    message: This function does not check the destination size and can overflow the buffer.
+    metadata: { category: security, cwe: "CWE-120", confidence: MEDIUM }
+    pattern-either:
+      - pattern: gets(...)
+      - pattern: strcpy(...)
+      - pattern: strcat(...)
+      - pattern: sprintf(...)
+
+  - id: seyali.secrets.aws-access-key-id
+    languages: [generic]
+    severity: ERROR
+    message: This looks like an AWS access key ID. Move it to a secret store and rotate it.
+    metadata: { category: security, subcategory: secrets, cwe: "CWE-798", confidence: HIGH }
+    pattern-regex: '\b(?:AKIA|ASIA)[0-9A-Z]{16}\b'
+
+  - id: seyali.secrets.private-key
+    languages: [generic]
+    severity: ERROR
+    message: A private key is stored in the code. Move it to a secret store and replace it.
+    metadata: { category: security, subcategory: secrets, cwe: "CWE-798", confidence: HIGH }
+    pattern-regex: '-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----'
+
+  - id: seyali.secrets.hardcoded-credential
+    languages: [generic]
+    severity: WARNING
+    message: A password, token or API key appears to be written in the code. Read it from the environment or a secret store.
+    metadata: { category: security, subcategory: secrets, cwe: "CWE-798", confidence: LOW }
+    pattern-regex: '(?i)\b[a-z0-9_.-]*(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token)[a-z0-9_.-]*["'']?\s*[:=]\s*["''][^"''\s$%{}<>]{12,}["'']'
+
+  - id: seyali.docker.pipe-to-shell
+    languages: [dockerfile]
+    severity: WARNING
+    message: A script is downloaded and run without checking it.
+    metadata: { category: security, cwe: "CWE-494", confidence: MEDIUM }
+    pattern-regex: '(?i)\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:ba)?sh\b'
+
+  - id: seyali.github-actions.script-injection
+    languages: [yaml]
+    severity: ERROR
+    message: A workflow puts event data that anyone can set straight into a shell step. Pass it through an environment variable.
+    metadata: { category: security, cwe: "CWE-78", confidence: MEDIUM }
+    paths:
+      include: [".github/workflows/*.yml", ".github/workflows/*.yaml"]
+    pattern-regex: '\$\{\{\s*github\.(?:event\.(?:issue\.title|issue\.body|pull_request\.title|pull_request\.body|comment\.body|review\.body|head_commit\.message|pull_request\.head\.ref)|head_ref)\s*\}\}'

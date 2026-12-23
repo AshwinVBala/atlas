@@ -44,7 +44,8 @@ import { ipAllowed, readSettings, redactSettings, updateSettings } from "./setti
 import { budgetStates, createBudget, deleteBudget, listBudgets } from "./spend.ts"
 import { adminConnectionJson, ConnectorError, createConnection, deleteConnection, listConnections, setEnabled, setSharedSecret } from "./connectors.ts"
 import { ArtifactError, deleteArtifact, isArtifactPlugin, listArtifacts, pluginOf, revisionCounts, savedRowCount } from "./artifacts.ts"
-import { accessJson, addGrant, createPlugin, LibraryError, objectJson, objectsOf, pluginJson, removeGrant, setStatus, updateObject, visiblePlugins } from "./library.ts"
+import { accessJson, addGrant, createPlugin, currentFiles, LibraryError, objectJson, objectModels, objectsOf, pluginJson, removeGrant, setModels, setStatus, updateObject, visiblePlugins } from "./library.ts"
+import { builtinCatalog, BuiltinName, installBuiltinSkill } from "./builtin-skills.ts"
 import { catalog, createProvider, deleteProvider, getProvider, listProviders, ProviderError, providerCatalog, redactProvider, updateProvider, warmCatalog } from "./providers.ts"
 import { adminAutomation, adminOverview, allRunners, AutomationRequestError, cancelRun, getAutomation, getRun, getRunner, setActive } from "./automations.ts"
 import { HandoffError } from "./handoff.ts"
@@ -201,9 +202,25 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
         ...pluginJson(db, plugin),
         owner: owners.get(plugin.owner_member_id) ?? "",
         access: accessJson(db, plugin),
-        items: objectsOf(db, plugin.id).map((object) => objectJson(db, object)),
+        items: objectsOf(db, plugin.id).map((object) => ({ ...objectJson(db, object), files: currentFiles(db, object).map((file) => file.path), models: objectModels(object) })),
       })),
     })
+  })
+  const offeredModels = async () => new Set((await catalog(db, fetcher)).entries.map((entry) => entry.id))
+  app.get("/library/builtin", can("library.manage"), async (c) => c.json({ skills: builtinCatalog(db), offeredModels: [...(await offeredModels())].sort() }))
+  app.post("/library/builtin/:name", can("library.manage"), async (c) => {
+    const name = BuiltinName.parse(c.req.param("name"))
+    const input = z.object({ orgWide: z.boolean().optional(), models: z.array(z.string().max(200)).max(50).optional() }).parse(await c.req.json().catch(() => ({})))
+    const offered = input.models ? await offeredModels() : new Set<string>()
+    const { plugin, outcome, models } = installBuiltinSkill(db, c.get("auth").member, name, { ...input, offered })
+    if (outcome !== "unchanged") log(c, outcome === "added" ? "library.builtin_added" : "library.builtin_updated", plugin.name, { pluginId: plugin.id, builtin: name, models })
+    return c.json({ plugin: pluginJson(db, plugin), outcome, models }, outcome === "added" ? 201 : 200)
+  })
+  app.put("/library/:id/items/:itemId/models", can("library.manage"), async (c) => {
+    const input = z.object({ models: z.array(z.string().max(200)).max(50) }).parse(await c.req.json())
+    const { plugin, models } = setModels(db, c.get("auth").member, c.req.param("itemId"), input.models, await offeredModels())
+    log(c, "library.skill_models_set", plugin.name, { pluginId: plugin.id, configObjectId: c.req.param("itemId"), models })
+    return c.json({ models })
   })
   app.post("/library", can("library.manage"), async (c) => {
     const { member } = c.get("auth")

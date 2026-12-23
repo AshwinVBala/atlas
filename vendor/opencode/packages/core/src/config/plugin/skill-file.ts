@@ -12,6 +12,7 @@ const Frontmatter = Schema.Struct({
   description: Schema.String.pipe(Schema.optional),
   metadata: Schema.Unknown.pipe(Schema.optional),
   "disable-model-invocation": Schema.Unknown.pipe(Schema.optional),
+  models: Schema.Unknown.pipe(Schema.optional),
 })
 const decodeFrontmatter = SchemaParser.decodeUnknownResult(Frontmatter)
 
@@ -35,6 +36,13 @@ const booleanValue = (value: unknown) => {
   return undefined
 }
 
+/** `models:` as a YAML list or a comma-separated string, trimmed, without empty entries. */
+const modelList = (value: unknown) => {
+  const items = Array.isArray(value) ? value : typeof value === "string" ? value.split(",") : []
+  const models = items.flatMap((item) => (typeof item === "string" && item.trim() ? [item.trim()] : []))
+  return models.length > 0 ? models : undefined
+}
+
 export function parse(directory: string, filepath: string, content: string): ParseResult {
   const markdown = ConfigMarkdown.parseOption(content)
   if (!markdown) return { _tag: "Skipped", reason: "markdown" }
@@ -48,6 +56,7 @@ export function parse(directory: string, filepath: string, content: string): Par
   const opencodeAutoinvoke = metadataBoolean(frontmatter.metadata, "opencode/autoinvoke")
   const disableModelInvocation = booleanValue(frontmatter["disable-model-invocation"])
   const autoinvoke = opencodeAutoinvoke ?? (disableModelInvocation ? false : undefined)
+  const models = modelList(frontmatter.models)
   return {
     _tag: "Parsed",
     skill: {
@@ -55,6 +64,7 @@ export function parse(directory: string, filepath: string, content: string): Par
       name: Skill.Name.make(frontmatter.name ?? id),
       ...(frontmatter.description === undefined ? {} : { description: frontmatter.description }),
       ...(autoinvoke === undefined ? {} : { autoinvoke }),
+      ...(models === undefined ? {} : { models }),
       path: AbsolutePath.make(filepath),
       content: markdown.content,
     },

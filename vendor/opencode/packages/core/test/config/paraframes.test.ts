@@ -118,6 +118,7 @@ describe("Paraframes provider document", () => {
       PARAFRAMES_MODELS: "Qwen/Qwen3-Coder-30B-A3B-Instruct, gpt-oss-20b",
     })
     expect(JSON.parse(text ?? "{}")).toEqual({
+      skills: ["https://ai.example.com/seyali/v1/skills/"],
       providers: {
         paraframes: {
           name: "ParaFrames",

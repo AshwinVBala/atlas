@@ -46,6 +46,7 @@ const skillIndexSchema = z.object({
       digest: z.string().regex(/^sha256:[a-f0-9]{64}$/),
       size: z.number().int().nonnegative(),
     })).max(500).optional(),
+    models: z.array(z.string().min(1).max(200)).max(50).optional(),
   }).passthrough()),
   delivery: z.enum(["native"]).optional(),
 }).passthrough();
@@ -326,7 +327,8 @@ function collapseWhitespace(value: string): string {
   return value.replace(/\s+/g, " ").trim();
 }
 
-export function renderOpenWorkConnectSkillInstruction(skills: OpenWorkConnectSkill[]): string {
+export function renderOpenWorkConnectSkillInstruction(catalog: OpenWorkConnectSkill[]): string {
+  const skills = catalog.filter((skill) => !skill.models?.length);
   if (skills.length === 0) {
     logInjectedMarketplaceSkills([]);
     return "";

@@ -6,7 +6,7 @@ export { sha256Digest } from "../agent-host.js";
 type CatalogSkill = DesktopLibrarySkill;
 type Catalog = { skills: CatalogSkill[] };
 
-type NativeSkill = { id: string; name: string; description: string; path: string; content: string };
+type NativeSkill = { id: string; name: string; description: string; path: string; content: string; models?: string[] };
 type Registration = { dispose(): Promise<void> };
 type PromptEvent = { prompt: { text: string; skills?: Array<{ id: string }> } };
 type ToolEvent = { tool: string; input: unknown; sessionID?: string };
@@ -91,7 +91,8 @@ export function nativeSkills(catalog: Catalog, contents: ReadonlyMap<string, str
     const skill = byId.get(native.id);
     const key = skill && !skill.setup && skill.digest && contents.has(skill.digest) ? folderKey(skill) : null;
     const folder = key ? folders.get(key) : undefined;
-    return folder ? { ...native, path: folder } : native;
+    const limited = skill?.models?.length ? { ...native, models: [...skill.models] } : native;
+    return folder ? { ...limited, path: folder } : limited;
   });
 }
 

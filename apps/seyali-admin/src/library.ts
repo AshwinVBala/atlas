@@ -4,7 +4,7 @@ import type { Db } from "./db.ts"
 import { transaction } from "./db.ts"
 import { memberGroupIds, permissionsOf, type Member } from "./identity.ts"
 import { newId, now } from "./ids.ts"
-import { many, one } from "./json.ts"
+import { many, one, parseJson } from "./json.ts"
 
 export const COMPONENT_TYPES = ["skill", "agent", "command"] as const
 export type ComponentType = (typeof COMPONENT_TYPES)[number]
@@ -15,11 +15,32 @@ const FILE_NAMES: Record<ComponentType, (name: string) => string> = {
   command: (name) => `commands/${name}.md`,
 }
 
+const SKILL_FILE_LIMIT = 50
+const SKILL_FILES_BYTES = 1_000_000
+
+export function safeSkillFilePath(value: string) {
+  if (value.length === 0 || value.length > 255 || value === "SKILL.md") return false
+  return value.split("/").every((segment) => /^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(segment) && segment !== "." && segment !== "..")
+}
+
+export const SkillFile = z.object({
+  path: z.string().refine(safeSkillFilePath, "A skill file path is folders and a file name of letters, digits, dots, dashes and underscores"),
+  content: z.string().max(SKILL_FILES_BYTES),
+})
+export type SkillFile = z.infer<typeof SkillFile>
+
+export const SkillFiles = z
+  .array(SkillFile)
+  .max(SKILL_FILE_LIMIT)
+  .refine((files) => new Set(files.map((file) => file.path)).size === files.length, "Each skill file path appears once")
+  .refine((files) => files.reduce((total, file) => total + Buffer.byteLength(file.content, "utf8"), 0) <= SKILL_FILES_BYTES, "A skill's files add up to at most 1 MB")
+
 const ComponentInput = z.object({
   type: z.enum(COMPONENT_TYPES),
   input: z.object({
     rawSourceText: z.string().max(200_000).optional(),
     metadata: z.object({ name: z.string().trim().min(1).max(120), description: z.string().trim().max(1_024).optional() }),
+    files: SkillFiles.optional(),
   }),
 })
 
@@ -45,6 +66,7 @@ const PluginRow = z.object({
   owner_member_id: z.string(),
   org_wide: z.number(),
   status: z.enum(["active", "archived"]),
+  builtin: z.string().nullable().default(null),
   created_at: z.number(),
   updated_at: z.number(),
 })
@@ -58,11 +80,28 @@ const ObjectRow = z.object({
   title: z.string(),
   description: z.string(),
   current_version_id: z.string(),
+  models: z.string().default("[]"),
   updated_at: z.number(),
 })
 export type ConfigObject = z.infer<typeof ObjectRow>
 
+const ModelList = z.array(z.string())
+
+export function objectModels(object: ConfigObject): string[] {
+  const parsed = ModelList.safeParse(parseJson(object.models))
+  return parsed.success ? parsed.data : []
+}
+
+export function withModels(text: string, models: readonly string[]) {
+  const match = text.match(/^---\r?\n([\s\S]*?)\r?\n---/)
+  if (!match) return text
+  const kept = (match[1] ?? "").split(/\r?\n/).filter((line) => !/^models:/.test(line))
+  const lines = models.length ? [...kept, `models: [${models.map((model) => JSON.stringify(model)).join(", ")}]`] : kept
+  return `---\n${lines.join("\n")}\n---${text.slice(match[0].length)}`
+}
+
 const VersionRow = z.object({ id: z.string(), config_object_id: z.string(), raw_source_text: z.string(), created_at: z.number() })
+const FileRow = z.object({ path: z.string(), content: z.string() })
 const GrantRow = z.object({ id: z.string(), plugin_id: z.string(), member_id: z.string().nullable(), group_id: z.string().nullable(), org_wide: z.number(), created_at: z.number() })
 
 export function slug(value: string) {
@@ -71,7 +110,7 @@ export function slug(value: string) {
 
 const iso = (ms: number) => new Date(ms).toISOString()
 
-function frontmatter(text: string) {
+export function frontmatter(text: string) {
   const match = text.match(/^---\r?\n([\s\S]*?)\r?\n---/)
   const fields = new Map<string, string>()
   for (const line of match?.[1]?.split(/\r?\n/) ?? []) {
@@ -144,10 +183,20 @@ function uniqueName(db: Db, pluginId: string, type: ComponentType, wanted: strin
   return name
 }
 
-function addVersion(db: Db, objectId: string, text: string, memberId: string) {
+function addVersion(db: Db, objectId: string, text: string, memberId: string, files: readonly SkillFile[] = []) {
   const id = newId("cfv")
   db.prepare("INSERT INTO config_versions (id, config_object_id, raw_source_text, created_by, created_at) VALUES (?, ?, ?, ?, ?)").run(id, objectId, text, memberId, now())
+  const insert = db.prepare("INSERT INTO config_version_files (version_id, path, content) VALUES (?, ?, ?)")
+  for (const file of files) insert.run(id, file.path, file.content)
   return id
+}
+
+export function versionFiles(db: Db, versionId: string): SkillFile[] {
+  return many(FileRow, db.prepare("SELECT path, content FROM config_version_files WHERE version_id = ? ORDER BY path").all(versionId))
+}
+
+export function currentFiles(db: Db, object: ConfigObject) {
+  return versionFiles(db, object.current_version_id)
 }
 
 export function insertPlugin(db: Db, input: { id: string; name: string; description: string; ownerId: string }) {
@@ -194,7 +243,8 @@ export function createPlugin(db: Db, member: Member, input: unknown) {
         now(),
         now(),
       )
-      const versionId = addVersion(db, objectId, text, member.id)
+      const files = component.type === "skill" ? (component.input.files ?? []) : []
+      const versionId = addVersion(db, objectId, text, member.id, files)
       db.prepare("UPDATE config_objects SET current_version_id = ? WHERE id = ?").run(versionId, objectId)
       const object = one(ObjectRow, db.prepare("SELECT * FROM config_objects WHERE id = ?").get(objectId))
       if (object) created.push(object)
@@ -205,13 +255,14 @@ export function createPlugin(db: Db, member: Member, input: unknown) {
   })
 }
 
-export function updateObject(db: Db, member: Member, objectId: string, input: { rawSourceText: string; description?: string }) {
+export function updateObject(db: Db, member: Member, objectId: string, input: { rawSourceText: string; description?: string; files?: readonly SkillFile[] }) {
   const object = one(ObjectRow, db.prepare("SELECT * FROM config_objects WHERE id = ?").get(objectId))
   if (!object) throw new LibraryError(404, "No such item")
   const plugin = mustEdit(db, member, object.plugin_id)
   const description = input.description ?? frontmatter(input.rawSourceText).get("description") ?? object.description
   const text = object.object_type === "skill" ? skillMarkdown(object.name, description || object.title, input.rawSourceText) : input.rawSourceText
-  const versionId = addVersion(db, object.id, text, member.id)
+  const files = object.object_type === "skill" ? (input.files ? SkillFiles.parse(input.files) : currentFiles(db, object)) : []
+  const versionId = addVersion(db, object.id, text, member.id, files)
   db.prepare("UPDATE config_objects SET current_version_id = ?, description = ?, updated_at = ? WHERE id = ?").run(versionId, description, now(), object.id)
   db.prepare("UPDATE plugins SET updated_at = ? WHERE id = ?").run(now(), plugin.id)
   const updated = one(ObjectRow, db.prepare("SELECT * FROM config_objects WHERE id = ?").get(object.id))
@@ -341,6 +392,8 @@ export interface IndexedSkill {
   description: string
   pluginName: string
   text: string
+  files: SkillFile[]
+  models: string[]
   objectId: string
   pluginId: string
 }
@@ -351,6 +404,7 @@ export function skillsFor(db: Db, member: Member): IndexedSkill[] {
     for (const object of objectsOf(db, plugin.id).filter((item) => item.object_type === "skill")) {
       const version = latestVersion(db, object)
       if (!version) continue
+      const models = objectModels(object)
       skills.push({
         name: object.name,
         capability: `plugin:${plugin.id}:${object.name}`,
@@ -358,7 +412,9 @@ export function skillsFor(db: Db, member: Member): IndexedSkill[] {
         title: object.title,
         description: object.description || object.title,
         pluginName: plugin.name,
-        text: version.raw_source_text,
+        text: withModels(version.raw_source_text, models),
+        files: versionFiles(db, version.id),
+        models,
         objectId: object.id,
         pluginId: plugin.id,
       })
@@ -382,8 +438,54 @@ export function skillIndex(db: Db, member: Member) {
       capability: skill.capability,
       digest: sha256(skill.text),
       size: Buffer.byteLength(skill.text, "utf8"),
+      ...(skill.models.length ? { models: skill.models } : {}),
+      ...(skill.files.length
+        ? { files: skill.files.map((file) => ({ path: file.path, digest: sha256(file.content), size: Buffer.byteLength(file.content, "utf8") })) }
+        : {}),
     })),
   }
+}
+
+export const modelFree = (skill: IndexedSkill) => skill.models.length === 0
+
+const ENGINE_PROVIDERS = ["paraframes/", "lpr_seyali/"]
+
+export function normalizeModel(value: string) {
+  const trimmed = value.trim()
+  const prefix = ENGINE_PROVIDERS.find((candidate) => trimmed.startsWith(candidate))
+  return prefix ? trimmed.slice(prefix.length) : trimmed
+}
+
+export function checkModels(models: readonly string[], offered: ReadonlySet<string>) {
+  const chosen = [...new Set(models.map(normalizeModel).filter(Boolean))]
+  const unknown = chosen.filter((model) => !offered.has(model))
+  if (unknown.length) throw new LibraryError(400, `Guard does not offer ${unknown.join(", ")}`)
+  return chosen
+}
+
+export function setModels(db: Db, member: Member, objectId: string, models: readonly string[], offered: ReadonlySet<string>) {
+  const object = one(ObjectRow, db.prepare("SELECT * FROM config_objects WHERE id = ?").get(objectId))
+  if (!object) throw new LibraryError(404, "No such item")
+  if (object.object_type !== "skill") throw new LibraryError(400, "Only skills can be limited to models")
+  const plugin = mustEdit(db, member, object.plugin_id)
+  const chosen = checkModels(models, offered)
+  db.prepare("UPDATE config_objects SET models = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(chosen), now(), object.id)
+  db.prepare("UPDATE plugins SET updated_at = ? WHERE id = ?").run(now(), plugin.id)
+  return { plugin, models: chosen }
+}
+
+export function findSkillFile(db: Db, member: Member, uri: string) {
+  if (!uri.startsWith("skill://")) return undefined
+  const [pluginId, name, ...rest] = uri.slice("skill://".length).split("/")
+  if (!pluginId || !name || rest.length === 0) return undefined
+  let path: string
+  try {
+    path = rest.map((segment) => decodeURIComponent(segment)).join("/")
+  } catch {
+    return undefined
+  }
+  const skill = skillsFor(db, member).find((entry) => entry.pluginId === pluginId && entry.name === name)
+  return skill?.files.find((file) => file.path === path)
 }
 
 export function findSkill(db: Db, member: Member, reference: string) {

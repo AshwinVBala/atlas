@@ -5,6 +5,7 @@ import { Context, Effect, Layer, Schema } from "effect"
 import type { PermissionPolicy } from "../permission/policy.js"
 import { Skill } from "../skill.js"
 import { Instructions } from "../instructions/index.js"
+import { SkillModelGate } from "./model-gate.js"
 
 const Summary = Schema.Struct({
   id: Skill.ID,
@@ -46,8 +47,11 @@ const update = Instructions.listUpdate<Summary>({
 })
 
 export interface Interface {
-  /** Lists skills the given policy does not deny; callers pass the session's effective permission policy. */
-  readonly load: (policy: PermissionPolicy.Policy) => Effect.Effect<Instructions.List>
+  /**
+   * Lists skills the given policy does not deny and that are offered to `model`; callers pass the session's effective
+   * permission policy and the model its next step runs on.
+   */
+  readonly load: (policy: PermissionPolicy.Policy, model?: SkillModelGate.ModelRef) => Effect.Effect<Instructions.List>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/SkillInstructions") {}
@@ -58,10 +62,10 @@ const layer = Layer.effect(
     const skills = yield* Skill.Service
 
     return Service.of({
-      load: Effect.fn("SkillInstructions.load")(function* (policy) {
+      load: Effect.fn("SkillInstructions.load")(function* (policy, model) {
         const available = Skill.available(yield* skills.list(), policy)
           .flatMap((skill) =>
-            skill.description === undefined || skill.autoinvoke === false
+            skill.description === undefined || skill.autoinvoke === false || !SkillModelGate.allows(skill, model)
               ? []
               : [{ id: skill.id, name: skill.name, description: skill.description }],
           )

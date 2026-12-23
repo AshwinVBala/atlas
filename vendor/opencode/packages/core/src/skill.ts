@@ -248,9 +248,13 @@ const layer = Layer.effect(
         list: () => Array.from(editor.entries.values(), (entry) => entry.info),
         get: (id) => editor.entries.get(ID.make(id))?.info,
         add: (skill, files, origin) => {
-          const content = skill.content
+          const { content, models, ...rest } = skill
           editor.entries.set(skill.id, {
-            info: { ...skill, content: typeof content === "string" ? content : "" },
+            info: {
+              ...rest,
+              ...(models ? { models: [...models] } : {}),
+              content: typeof content === "string" ? content : "",
+            },
             ...(typeof content === "string" ? {} : { load: content }),
             // Files are named by whoever adds the skill, so unsafe paths are dropped here.
             files: new Map(
