@@ -1982,10 +1982,21 @@ static int cmd_probe(const char *parent) {
     if (end && (end[8] == 0 || end[8] == '/')) {
       manager = xstrdup(self);
       manager[end + 8 - self] = 0;
-      char *file = xprintf("%s%s/cgroup.controllers", strcmp(mount, "/") == 0 ? "" : mount, manager);
-      read_small(file, controllers, sizeof controllers);
-      free(file);
     }
+  }
+  /* A login shell sits in session-N.scope, outside the user manager, yet systemd-run --user still reaches it.
+     Find the manager by uid so the probe answers the same from a shell as from the console's service. */
+  if (mount && !manager) {
+    char *candidate = xprintf("/user.slice/user-%u.slice/user@%u.service", (unsigned)getuid(), (unsigned)getuid());
+    char *full = xprintf("%s%s", strcmp(mount, "/") == 0 ? "" : mount, candidate);
+    if (is_cgroup2(full)) manager = candidate;
+    else free(candidate);
+    free(full);
+  }
+  if (manager) {
+    char *file = xprintf("%s%s/cgroup.controllers", strcmp(mount, "/") == 0 ? "" : mount, manager);
+    read_small(file, controllers, sizeof controllers);
+    free(file);
   }
   char parent_controllers[1024] = "";
   bool parent_ok = false;

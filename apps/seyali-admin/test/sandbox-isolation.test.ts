@@ -344,7 +344,10 @@ test("when the supervisor dies, A dies: its first process at once, and the rest 
 
 test("each run binds only its own ports and cannot connect to another run's ports", { skip: skip || ((probe.abi ?? 0) >= 4 ? false : "needs Landlock ABI 4"), timeout: 60_000 }, async () => {
   const w = await world({ maxAbi: 4 })
-  const outside = createServer((socket) => socket.end("outside"))
+  const outside = createServer((socket) => {
+    socket.on("error", () => undefined)
+    socket.end("outside")
+  })
   await new Promise<void>((resolve) => outside.listen(0, "127.0.0.1", resolve))
   const address = outside.address()
   const outsidePort = address !== null && typeof address === "object" ? address.port : 0
