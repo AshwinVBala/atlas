@@ -2,7 +2,7 @@ import { createHmac, randomBytes } from "node:crypto"
 import { z } from "zod"
 import type { Db } from "./db.ts"
 import { globMatch } from "./glob.ts"
-import type { Member } from "./identity.ts"
+import { memberGroupIds, type Member } from "./identity.ts"
 import { now } from "./ids.ts"
 import { many, one } from "./json.ts"
 import { ValueRow } from "./rows.ts"
@@ -30,6 +30,13 @@ export function applyHint(settings: Settings) {
   return origin ? `at ${origin}${VETTED_PAGE}` : "in the Seyali Admin Console under Vetted access"
 }
 
+export function internalAccess(db: Db, settings: Settings, memberId: string, model: string) {
+  const entries = settings.vettedAccess.internalGroups.filter((entry) => globMatch(entry.model, model) && entry.groupIds.length)
+  if (!entries.length) return false
+  const groups = new Set(memberGroupIds(db, memberId))
+  return entries.some((entry) => entry.groupIds.some((id) => groups.has(id)))
+}
+
 export function grantsFor(db: Db, member: Pick<Member, "id" | "email">) {
   return many(
     GrantMatchRow,
@@ -42,6 +49,7 @@ export function grantsFor(db: Db, member: Pick<Member, "id" | "email">) {
 export function vettedAccess(db: Db, member: Pick<Member, "id" | "email">, model: string, at = now()): VettedVerdict {
   const settings = readSettings(db)
   if (!isRestricted(settings, model)) return { ok: true }
+  if (internalAccess(db, settings, member.id, model)) return { ok: true }
   const matching = grantsFor(db, member).filter((grant) => globMatch(grant.model, model))
   const active = matching.find((grant) => grant.revoked_at === null && grant.expires_at > at)
   if (active?.invited) db.prepare("UPDATE cyber_grants SET member_id = ?, invited = 0 WHERE id = ? AND member_id IS NULL").run(member.id, active.id)

@@ -124,8 +124,12 @@ export const SettingsSchema = z.object({
       spikeFactor: z.number().min(1.5).max(100).default(5),
       spikeMinRequests: z.number().int().min(1).max(100_000).default(50),
       maxDistinctIps: z.number().int().min(1).max(1_000).default(5),
+      internalGroups: z
+        .array(z.object({ model: z.string().trim().min(1).max(200), groupIds: z.array(z.string().trim().min(1).max(100)).max(100) }))
+        .max(50)
+        .default([]),
     })
-    .default({ restrictedModels: [], grantDays: 365, renewWithinDays: 30, spikeFactor: 5, spikeMinRequests: 50, maxDistinctIps: 5 }),
+    .default({ restrictedModels: [], grantDays: 365, renewWithinDays: 30, spikeFactor: 5, spikeMinRequests: 50, maxDistinctIps: 5, internalGroups: [] }),
 })
 
 export type Settings = z.infer<typeof SettingsSchema>

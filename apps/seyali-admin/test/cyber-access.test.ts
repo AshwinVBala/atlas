@@ -5,7 +5,7 @@ import { installBuiltinSkill } from "../src/builtin-skills.ts"
 import { AUP, isEmbargoed, type TxtResolver } from "../src/cyber-access.ts"
 import { cyberCommand } from "../src/cyber-cli.ts"
 import { listAudit } from "../src/events.ts"
-import { createMember, issueKey, permissionsOf } from "../src/identity.ts"
+import { addGroupMember, createGroup, createMember, issueKey, permissionsOf, removeGroupMember } from "../src/identity.ts"
 import { scanAccess } from "../src/security-scans.ts"
 import { updateSettings } from "../src/settings.ts"
 import { chat, PUBLIC_URL, setup, UPSTREAM } from "./helpers.ts"
@@ -455,4 +455,27 @@ test("every review action is in the audit log, and the CLI makes reviewers and r
   const approval = listAudit(t.db).find((entry) => entry.action === "cyber.application_approved")
   assert.equal(approval?.actor, "reviewer@paraframes.org")
   assert.equal(approval?.ip, "10.0.0.1")
+})
+
+test("members of an owner's internal groups use a restricted model without applying, and lose it when removed", async () => {
+  const t = cyberSetup()
+  const staff = createGroup(t.db, { name: "Security team" })
+  const insider = t.person("insider@paraframes.org")
+  addGroupMember(t.db, staff.id, insider.record.id)
+  assert.equal((await t.guard(insider.key, "seyali-cyber")).status, 403, "restricted until the group is listed")
+
+  assert.equal(cyberCommand(t.db, ["internal", "add", "seyali-cyber", "Security team"]), 0)
+  assert.equal((await t.guard(insider.key, "seyali-cyber")).status, 200)
+  assert.equal((await t.guard(t.analyst.key, "seyali-cyber")).status, 403, "people outside the group still apply")
+  assert.ok(listAudit(t.db).some((entry) => entry.action === "settings.updated" && JSON.stringify(entry.detail).includes(staff.id)))
+
+  removeGroupMember(t.db, staff.id, insider.record.id)
+  assert.equal((await t.guard(insider.key, "seyali-cyber")).status, 403, "leaving the group ends access on the next request")
+  addGroupMember(t.db, staff.id, insider.record.id)
+  assert.equal(cyberCommand(t.db, ["internal", "remove", "seyali-cyber", "Security team"]), 0)
+  assert.equal((await t.guard(insider.key, "seyali-cyber")).status, 403, "removing the group ends access")
+
+  const admin = t.person("admin@paraframes.org", "admin")
+  const refused = await t.web(admin.web)("PATCH", "/settings", { vettedAccess: { internalGroups: [{ model: "seyali-cyber", groupIds: [staff.id] }] } })
+  assert.equal(refused.status, 403, "only owners choose internal groups")
 })

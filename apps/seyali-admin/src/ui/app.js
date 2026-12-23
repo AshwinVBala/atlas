@@ -311,13 +311,19 @@ async function policies(main) {
     lock("models.manage"),
     modelForm(models.org, true, (body) => api("PUT", "/policies/models", body)),
     el("h2", {}, "Vetted access"),
-    vettedSettings(await api("GET", "/settings")),
+    vettedSettings(await api("GET", "/settings"), can("members.read") ? (await api("GET", "/groups")).groups : []),
   )
 }
 
-function vettedSettings(settings) {
+function vettedSettings(settings, groups) {
   const v = settings.vettedAccess
   const editable = can("owners.manage")
+  const internal = new Map(v.internalGroups.map((entry) => [entry.model, new Set(entry.groupIds)]))
+  const internalBoxes = v.restrictedModels.map((model) => ({
+    model,
+    boxes: groups.map((group) => ({ id: group.id, box: el("input", { type: "checkbox", checked: internal.get(model)?.has(group.id) ?? false, disabled: !editable }), name: group.name })),
+  }))
+  const internalGroups = () => internalBoxes.map(({ model, boxes }) => ({ model, groupIds: boxes.filter((item) => item.box.checked).map((item) => item.id) })).filter((entry) => entry.groupIds.length)
   const models = el("textarea", { placeholder: "e.g. seyali-cyber", disabled: !editable }, v.restrictedModels.join("\n"))
   const number = (value, min) => el("input", { type: "number", min, value, disabled: !editable })
   const grantDays = number(v.grantDays, 30)
@@ -330,13 +336,20 @@ function vettedSettings(settings) {
     {},
     el("p", { class: "muted" }, "Models listed here are served only to people a cyber reviewer approved, on top of the rules above. Everyone else gets a refusal that tells them how to apply under Vetted access. Changing this list needs an owner."),
     field("Vetted-access only models", models),
+    internalBoxes.length
+      ? el("div", {},
+          el("h3", {}, "Internal groups"),
+          el("p", { class: "muted" }, "Members of these groups use the model without applying. Use this for your own staff; outside people still apply. Save the model list first to choose groups for a new model."),
+          internalBoxes.map(({ model, boxes }) => field(model, boxes.length ? el("div", { class: "row" }, boxes.map((item) => el("label", { class: "row" }, item.box, item.name))) : el("span", { class: "muted" }, "No groups yet. Create them under Groups."))),
+        )
+      : null,
     field("Access lasts (days)", grantDays),
     field("Renewal opens (days before expiry)", renewDays),
     field("Flag a spike above (times the 7-day daily average)", factor),
     field("Flag a spike only from (requests in 24 hours)", minimum),
     field("Flag more network addresses than (in 7 days)", addresses),
     editable
-      ? el("div", { class: "row" }, el("button", { class: "primary", onclick: () => act(() => api("PATCH", "/settings", { vettedAccess: { restrictedModels: lines(models.value), grantDays: Number(grantDays.value), renewWithinDays: Number(renewDays.value), spikeFactor: Number(factor.value), spikeMinRequests: Number(minimum.value), maxDistinctIps: Number(addresses.value) } }), "Vetted access saved") }, "Save vetted access"))
+      ? el("div", { class: "row" }, el("button", { class: "primary", onclick: () => act(() => api("PATCH", "/settings", { vettedAccess: { restrictedModels: lines(models.value), grantDays: Number(grantDays.value), renewWithinDays: Number(renewDays.value), spikeFactor: Number(factor.value), spikeMinRequests: Number(minimum.value), maxDistinctIps: Number(addresses.value), internalGroups: internalGroups() } }), "Vetted access saved") }, "Save vetted access"))
       : el("div", { class: "locked" }, "Read only: only an owner can change vetted access."),
   )
 }

@@ -1,12 +1,13 @@
 import { pendingCount } from "./cyber-access.ts"
 import type { Db } from "./db.ts"
 import { audit } from "./events.ts"
-import { assignRole, findMemberByEmail, IdentityError, listMembers, listRoles, roleAssignments, saveRole, unassignRole, type Member } from "./identity.ts"
+import { assignRole, findMemberByEmail, IdentityError, listGroups, listMembers, listRoles, roleAssignments, saveRole, unassignRole, type Member } from "./identity.ts"
 import { readSettings, updateSettings } from "./settings.ts"
 
 export const CYBER_USAGE = `  seyali-admin cyber status                            show restricted models, cyber reviewers and applications waiting
   seyali-admin cyber reviewer add|remove <email>       give or take away the Cyber reviewer role
-  seyali-admin cyber restrict|unrestrict <model>       make a model vetted-access only, or open it again`
+  seyali-admin cyber restrict|unrestrict <model>       make a model vetted-access only, or open it again
+  seyali-admin cyber internal add|remove <model> <group>  let a group use a restricted model without applying`
 
 const REVIEWER_ROLE = "Cyber reviewer"
 
@@ -36,6 +37,9 @@ export function cyberCommand(db: Db, argv: string[]) {
     if (action === "status") {
       const settings = readSettings(db)
       say(`Restricted models: ${settings.vettedAccess.restrictedModels.join(", ") || "none"}`)
+      const groupNames = new Map(listGroups(db).map((group) => [group.id, group.name]))
+      for (const entry of settings.vettedAccess.internalGroups)
+        say(`Internal groups for ${entry.model}: ${entry.groupIds.map((id) => groupNames.get(id) ?? "a deleted group").join(", ") || "none"}`)
       say(`Cyber reviewers: ${reviewers(db).map((member) => member.email).join(", ") || "none"}`)
       say(`Applications waiting for review: ${pendingCount(db)}`)
       say(`Access lasts ${settings.vettedAccess.grantDays} days and can be renewed in the last ${settings.vettedAccess.renewWithinDays}`)
@@ -61,6 +65,21 @@ export function cyberCommand(db: Db, argv: string[]) {
       updateSettings(db, { vettedAccess: { restrictedModels: next } })
       audit(db, { actor: "system", action: "settings.updated", detail: { keys: ["vettedAccess"], restrictedModels: next, via: "cli" } })
       say(`Restricted models: ${next.join(", ") || "none"}`)
+      return 0
+    }
+    if (action === "internal") {
+      const [verb, model, ...nameParts] = rest
+      const name = nameParts.join(" ").trim()
+      if ((verb !== "add" && verb !== "remove") || !model || !name) return fail("Use seyali-admin cyber internal add|remove <model> <group>")
+      const group = listGroups(db).find((item) => item.name.toLowerCase() === name.toLowerCase() || item.id === name)
+      if (!group) return fail(`No group ${name}. Create it under Groups first.`)
+      const current = readSettings(db).vettedAccess.internalGroups
+      const existing = current.find((entry) => entry.model === model)?.groupIds ?? []
+      const groupIds = verb === "add" ? [...new Set([...existing, group.id])] : existing.filter((id) => id !== group.id)
+      const next = [...current.filter((entry) => entry.model !== model), ...(groupIds.length ? [{ model, groupIds }] : [])]
+      updateSettings(db, { vettedAccess: { internalGroups: next } })
+      audit(db, { actor: "system", action: "settings.updated", detail: { keys: ["vettedAccess"], internalGroups: next, via: "cli" } })
+      say(`${group.name} ${verb === "add" ? "can now use" : "no longer gets internal access to"} ${model}${verb === "add" ? " without applying" : ""}`)
       return 0
     }
   } catch (error) {

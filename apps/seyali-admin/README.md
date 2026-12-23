@@ -834,6 +834,20 @@ and **Agent & models** › **Vetted access** (list the models, one per line, and
 change the list of restricted models, how long access lasts, or the monitoring thresholds. Reviewers cannot decide
 an application they submitted or are named in, so add a second reviewer before you apply for yourself.
 
+### Internal groups
+
+Your own staff don't apply. An owner lists internal groups per restricted model, and their members use it
+without an application, on top of every other model rule. Leaving the group, or removing the group from the
+list, ends access on the next request. Add the group before you restrict the model, so nobody inside loses access.
+
+```bash
+seyali-admin cyber internal add seyali-cyber "Security team"     # members of the group use seyali-cyber
+seyali-admin cyber internal remove seyali-cyber "Security team"
+```
+
+In the console it's the **Internal groups** list under **Agent & models** › **Vetted access**. Internal use is
+monitored like any other model use in Usage, not in the review queue, since there is no grant to review.
+
 ### The flow
 
 1. **Apply.** A member signs in to the console and opens **Vetted access** (`/#vetted-access`). The desktop apps
