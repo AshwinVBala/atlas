@@ -10,6 +10,7 @@ import type { Member } from "./identity.ts"
 import { parseJson } from "./json.ts"
 import { skillsFor } from "./library.ts"
 import { effectiveModelAccess } from "./policy.ts"
+import { requestBodyCeiling } from "./tenant.ts"
 import { endSession, prepareLayout, sessionCommand, sessionLayout, toolboxPython, type Sandbox, type SessionCommand } from "./sandbox.ts"
 
 export const SCAN_SCRIPT = fileURLToPath(new URL("../sandbox/security-scan/scan.py", import.meta.url))
@@ -152,7 +153,7 @@ function runSandboxed(command: SessionCommand, cwd: string, timeoutMs: number) {
 
 export function createSecurityScans(db: Db, options: ScanOptions) {
   const now = options.now ?? Date.now
-  const maxUpload = options.maxUploadBytes ?? Number(process.env.SEYALI_SCAN_MAX_UPLOAD_MB ?? 50) * MB
+  const maxUpload = Math.min(options.maxUploadBytes ?? Number(process.env.SEYALI_SCAN_MAX_UPLOAD_MB ?? 50) * MB, requestBodyCeiling(db))
   const maxUnpacked = options.maxUnpackedBytes ?? Number(process.env.SEYALI_SCAN_MAX_UNPACKED_MB ?? 500) * MB
   const maxFiles = options.maxFiles ?? Number(process.env.SEYALI_SCAN_MAX_FILES ?? 50_000)
   const concurrency = options.concurrency ?? Math.max(1, Number(process.env.SEYALI_SCAN_CONCURRENCY ?? 2) || 2)

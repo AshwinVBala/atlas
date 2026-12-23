@@ -158,6 +158,12 @@ export function signOutEverywhere(db: Db, memberId: string) {
   return at
 }
 
+export function revokeEveryKey(db: Db, memberId: string) {
+  const at = signOutEverywhere(db, memberId)
+  db.prepare("UPDATE keys SET revoked_at = ? WHERE member_id = ? AND revoked_at IS NULL").run(at, memberId)
+  return at
+}
+
 export function listGroups(db: Db) {
   return many(GroupRow, db.prepare("SELECT * FROM groups ORDER BY name").all())
 }

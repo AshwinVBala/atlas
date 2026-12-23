@@ -64,7 +64,7 @@ export function credentialsFor(db: Db, member: Member): Credentials {
   }
 }
 
-export function platformSetup(options: { internalDb?: Db; internalPath?: string; platformPath?: string; orgsDir?: string | null; extra?: Partial<PlatformAppOptions> } = {}) {
+export function platformSetup(options: { internalDb?: Db; internalPath?: string; platformPath?: string; orgsDir?: string | null; now?: () => number; extra?: Partial<PlatformAppOptions> } = {}) {
   const internalDb = options.internalDb ?? openDb(":memory:")
   const fresh = options.internalDb === undefined
   const owner = fresh ? createMember(internalDb, { email: "owner@paraframes.example", role: "owner" }, []) : undefined
@@ -80,6 +80,7 @@ export function platformSetup(options: { internalDb?: Db; internalPath?: string;
     publicHost: PUBLIC_HOST,
     internalHost: INTERNAL_HOST,
     log: () => undefined,
+    ...(options.now ? { now: options.now } : {}),
   })
   createProvider(platform.platformDb, { name: "ParaFrames models", kind: "openai", baseURL: PLATFORM_UPSTREAM, apiKey: "platform-upstream-secret" })
   const network = fakeNetwork()

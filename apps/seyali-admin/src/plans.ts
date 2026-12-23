@@ -22,6 +22,8 @@ export const PLAN_RULES: Readonly<Record<PlanName, PlanRules>> = {
   enterprise: { label: "Enterprise", audience: "team", platformModels: ["*"], ownProviders: true, vettedAccess: true, monthlyTokens: null },
 }
 
+export const SIGN_UP_PLAN: Readonly<Record<"personal" | "team", PlanName>> = { personal: "free", team: "team" }
+
 export function planRules(plan: PlanName): PlanRules {
   return PLAN_RULES[plan]
 }

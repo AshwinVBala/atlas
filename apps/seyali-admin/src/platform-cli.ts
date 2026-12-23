@@ -3,6 +3,7 @@ import type { Db } from "./db.ts"
 import { audit } from "./events.ts"
 import { assignRole, findMemberByEmail, IdentityError, listMembers, listRoles, roleAssignments, saveRole, unassignRole, type Member } from "./identity.ts"
 import { accountRoutes, firebaseConfigFromEnv } from "./account-api.ts"
+import { appleClientIdsFromEnv, appleRoutes } from "./apple.ts"
 import { PlanName, PLANS } from "./plans.ts"
 import type { PlatformAppOptions } from "./platform-app.ts"
 import { openPlatform, PlatformError, type Platform } from "./platform.ts"
@@ -35,6 +36,11 @@ export function platformFromEnv(db: Db, dbPath: string): Platform | null {
   const platformPath = process.env.SEYALI_PLATFORM_DB?.trim()
   const orgsDir = process.env.SEYALI_ORGS_DIR?.trim()
   return openPlatform({ internalDb: db, internalPath: dbPath, publicHost, internalHost, ...(platformPath ? { platformPath } : {}), ...(orgsDir ? { orgsDir } : {}) })
+}
+
+export function appleFromEnv(): PlatformAppOptions["apple"] {
+  const clientIds = appleClientIdsFromEnv(process.env)
+  return (platform) => appleRoutes(platform, { clientIds })
 }
 
 export function accountFromEnv(): PlatformAppOptions["account"] {

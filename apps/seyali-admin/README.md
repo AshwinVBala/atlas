@@ -14,6 +14,9 @@ SQLite database; it does not use or change anything under `ee/`.
 | Artifact links | `/artifacts/<app id>` | Members' browsers (console session) |
 | Remote sessions | `/api/den/v1/sessions`, `/api/den/v1/remote-sessions/*`, `/api/den/v1/push/devices` | The Seyali Agent iPhone app, with a member's own key |
 | Session runners | `/api/den/v1/session-runners/*`, `/api/den/v1/remote-session-*`, `/api/den/v1/automation-runner*` | Seyali Agent on members' computers, with a runner token |
+| Customer accounts | `/account/*` (public host only) | Customers' browsers, signed in with Firebase |
+| Staff area | `/staff/api/*` (internal host only) | ParaFrames staff with `platform.manage` or `cyber.review` |
+| Apple notifications | `POST /v1/apple/notifications` (public host only) | Apple, for Sign in with Apple |
 
 ## Run
 
@@ -917,6 +920,162 @@ Reviewer endpoints, under `/api/v1/cyber-review`, need `cyber.review`: `GET /sum
 `PUT /applications/:id/checklist`, `POST /applications/:id/approve`, `POST /applications/:id/reject`,
 `POST /applications/:id/request-info`, `POST /applications/:id/revoke`, `GET /grants`, `POST /grants/:id/revoke`.
 
+## Customers on the public host
+
+ParaFrames runs one console for its own organization on the internal host and for customers on
+`seyali.canoe-ai.com`. How organizations are kept apart, which settings are the platform's and which each
+organization's, plans, accounts, Apple's notifications and Cloudflare's limits are in
+[docs/tenancy.md](docs/tenancy.md). Without `SEYALI_PUBLIC_HOST` the console serves one organization as before;
+unsetting it is the kill switch.
+
+These steps set it up on a host without root, where the console already runs as a systemd user service behind
+Caddy and Tailscale for the internal host. The internal host does not change.
+
+### 1. Firebase
+
+In the Firebase console, in the project ParaFrames already has:
+
+1. **Project settings › Your apps › Add app › Web.** Note `apiKey`, `authDomain` (`<project>.firebaseapp.com`) and
+   `projectId`. No Firebase Hosting is needed.
+2. **Authentication › Sign-in method.** Turn on **Email/Password** with **Email link (passwordless sign-in)** and
+   leave the password half off. Turn on **Google**. Turn on **Apple** with the Services ID, Apple Team ID, Key ID and
+   private key from step 2; Firebase shows the return URL, `https://<project>.firebaseapp.com/__/auth/handler`.
+3. **Authentication › Settings › Authorized domains.** Add `seyali.canoe-ai.com`. Remove `localhost` once you are
+   done testing.
+4. **Authentication › Settings › User account linking.** Keep "Link accounts that use the same email".
+5. **Authentication › Templates › Email address sign-in.** Set the sender name to Seyali.
+6. In Google Cloud, **APIs & Services › Credentials**, restrict the browser key to the website
+   `https://seyali.canoe-ai.com/*` and to the Identity Toolkit and Token Service APIs. The console sends invites
+   with the same key and that referrer.
+
+### 2. Apple
+
+At developer.apple.com, **Certificates, Identifiers & Profiles**:
+
+1. **Identifiers › App IDs.** Turn on **Sign in with Apple** for the iPhone app's App ID (its bundle id).
+2. **Identifiers › Services IDs.** Add one for the web, for example `com.paraframes.seyali.web`, turn on **Sign in
+   with Apple**, choose the App ID above as primary, and under **Configure** add the domain
+   `<project>.firebaseapp.com` and the return URL `https://<project>.firebaseapp.com/__/auth/handler`. Set
+   **Server-to-Server Notification Endpoint** to `https://seyali.canoe-ai.com/v1/apple/notifications`.
+3. **Keys.** Add a key with **Sign in with Apple** for the App ID, and download the `.p8` once. Firebase needs it,
+   its Key ID, and your Team ID.
+4. **Services › Sign in with Apple for Email Communication.** Add `noreply@<project>.firebaseapp.com` (or the
+   sender in your Firebase email template) so sign-in links reach private relay addresses.
+
+`SEYALI_APPLE_CLIENT_IDS` lists the Services ID and the App ID: the audiences Apple's notifications carry.
+
+### 3. The console
+
+Add to the console service's environment file (for example `~/.config/seyali/console.env`, read with
+`EnvironmentFile=` in its unit), then restart it:
+
+```bash
+SEYALI_PUBLIC_HOST=seyali.canoe-ai.com
+SEYALI_INTERNAL_HOST=seyali-admin.internal.paraframes.org
+SEYALI_TRUST_CLOUDFLARE=1
+SEYALI_FIREBASE_PROJECT_ID=<projectId>
+SEYALI_FIREBASE_API_KEY=<apiKey>
+SEYALI_FIREBASE_AUTH_DOMAIN=<project>.firebaseapp.com
+SEYALI_APPLE_CLIENT_IDS=com.paraframes.seyali.web,<the iPhone app's bundle id>
+HOST=127.0.0.1
+PORT=8787
+```
+
+Keep `HOST=127.0.0.1`: Caddy and `cloudflared` both reach the console on loopback, and nothing else should.
+
+The first start migrates: it copies the database to `<SEYALI_ADMIN_DB>.pre-tenancy-<timestamp>.bak`, logs where,
+creates `seyali-platform.db` and the `seyali-orgs` folder next to it, and makes ParaFrames the internal
+organization. The console's own database is not changed, and every key, session and desktop sign-in keeps working.
+Check it:
+
+```bash
+journalctl --user -u <console unit> | grep 'Tenancy migration'
+set -a; . ~/.config/seyali/console.env; set +a
+node bin/seyali-admin.ts orgs list
+node bin/seyali-admin.ts platform staff add you@paraframes.org
+```
+
+`orgs list` shows `org_seyali internal enterprise active` and the member count. `platform staff add` gives a
+member of the internal organization `platform.manage`, for the **Customers**, **Platform models** and **Platform
+audit** pages. Back up `seyali-platform.db` and `seyali-orgs/` with the main database from now on.
+
+### 4. Caddy
+
+No change. Caddy keeps serving the internal host over Tailscale. It must pass the original `Host` header, which
+`reverse_proxy` does unless a `header_up Host` line changes it: the console answers 421 to any host name it does not
+serve.
+
+### 5. Cloudflare Tunnel
+
+`canoe-ai.com` must be a zone in the Cloudflare account. Install `cloudflared` for your user, and create the tunnel:
+
+```bash
+mkdir -p ~/.local/bin
+curl -fsSLo ~/.local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+chmod +x ~/.local/bin/cloudflared
+cloudflared tunnel login
+cloudflared tunnel create seyali
+cloudflared tunnel route dns seyali seyali.canoe-ai.com
+```
+
+`tunnel login` opens a browser to pick the zone and saves `~/.cloudflared/cert.pem`; `tunnel create` writes
+`~/.cloudflared/<tunnel id>.json`. Write `~/.cloudflared/seyali.yml`:
+
+```yaml
+tunnel: <tunnel id>
+credentials-file: /home/<user>/.cloudflared/<tunnel id>.json
+ingress:
+  - hostname: seyali.canoe-ai.com
+    service: http://127.0.0.1:8787
+    originRequest:
+      connectTimeout: 10s
+      keepAliveTimeout: 90s
+  - service: http_status:404
+```
+
+Leave `httpHostHeader` unset, so `cloudflared` passes `Host: seyali.canoe-ai.com` through: the console picks the
+public host by it. The last rule answers 404 to any other host name. Run it as a user service,
+`~/.config/systemd/user/cloudflared-seyali.service`:
+
+```ini
+[Unit]
+Description=Cloudflare Tunnel for seyali.canoe-ai.com
+After=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/cloudflared --no-autoupdate tunnel --config %h/.cloudflared/seyali.yml run
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+```
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now cloudflared-seyali
+loginctl enable-linger "$USER"
+```
+
+`enable-linger` keeps user services running after you log out; if the host refuses it, an administrator runs it
+once for your user. In the Cloudflare dashboard, set **SSL/TLS** to Full (the tunnel is encrypted end to end) and
+leave caching at its defaults: the console's responses are not cached.
+
+### 6. Check it
+
+```bash
+curl -s https://seyali.canoe-ai.com/healthz
+curl -s -o /dev/null -w '%{http_code}\n' https://seyali.canoe-ai.com/staff/api/orgs
+```
+
+The first answers `{"ok":true}`, the second `404`. Then sign up at `https://seyali.canoe-ai.com/account/sign-in`
+with an email link, Google and Apple, create a personal workspace, and sign in from the desktop app with the
+console URL `https://seyali.canoe-ai.com`. The new organization appears under **Customers** on the internal host.
+Apple's notifications show as `apple.*` entries in **Platform audit**.
+
+To turn customers off, remove `SEYALI_PUBLIC_HOST` and restart the console; stop the tunnel with
+`systemctl --user stop cloudflared-seyali`.
+
 ## Tests
 
 ```bash
@@ -943,6 +1102,10 @@ project with the client to a running console, scans it in the sandbox with the t
 that nothing is left on the console's disk, in memory or in the database, that results expire, the access, size and
 one-at-a-time limits, and that a no-network sandbox refuses sockets. It needs `SEYALI_SANDBOX_TOOLBOX` naming a
 toolbox prepared with the security scanners hook, and is skipped otherwise.
+`test/tenancy.test.ts`, `test/tenancy-matrix.test.ts`, `test/account.test.ts`, `test/apple.test.ts` and
+`test/cloudflare.test.ts` cover organizations and the two hosts: the migration of a database with a row in every
+table, the route matrix across two organizations, Firebase and Apple tokens signed with keys made in the test,
+and the keepalives and limits Cloudflare needs.
 `test/electron-runner.test.ts` drives the desktop app's own session runner (`apps/desktop/electron`) against the
 console; it needs the desktop's runner packages built, which `npm run test:electron-runner` does first, and is
 skipped by `test` when they are not.

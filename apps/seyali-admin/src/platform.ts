@@ -5,14 +5,15 @@ import { z } from "zod"
 import { openDb, runMigrations, transaction, type Db } from "./db.ts"
 import { ORG_ID } from "./den.ts"
 import { audit } from "./events.ts"
-import { createMember, getMember, listMembers, signOutEverywhere, type Member } from "./identity.ts"
+import { createMember, getMember, listMembers, removeMember, revokeEveryKey, signOutEverywhere, type Member } from "./identity.ts"
 import { newId } from "./ids.ts"
 import { many, one, parseJson } from "./json.ts"
 import { PlanName, planRules } from "./plans.ts"
 import { listProviders } from "./providers.ts"
 import { readSettings, updateSettings, type Settings } from "./settings.ts"
-import { bindTenant, ORG_KINDS, type OrgKind, type Tenant } from "./tenant.ts"
+import { bindTenant, CLOUDFLARE_BODY_BYTES, ORG_KINDS, type OrgKind, type Tenant } from "./tenant.ts"
 
+export const ORG_STAMP = "organization_id"
 export const ORG_STATUSES = ["active", "suspended", "deleted"] as const
 export const PURGE_AFTER_MS = 30 * 86_400_000
 
@@ -35,6 +36,9 @@ export const UserRow = z.object({
   email: z.string(),
   email_verified_at: z.number().nullable(),
   firebase_uid: z.string().nullable(),
+  apple_sub: z.string().nullable(),
+  apple_mail: z.enum(["enabled", "disabled"]).nullable(),
+  apple_mail_at: z.number().nullable(),
   created_at: z.number(),
   deleted_at: z.number().nullable(),
   purge_after: z.number().nullable(),
@@ -139,6 +143,18 @@ const PLATFORM_MIGRATIONS: readonly string[] = [
     PRIMARY KEY (bucket, window_start)
   );
   `,
+  `
+  ALTER TABLE users ADD COLUMN apple_sub TEXT;
+  ALTER TABLE users ADD COLUMN apple_mail TEXT CHECK (apple_mail IN ('enabled', 'disabled'));
+  ALTER TABLE users ADD COLUMN apple_mail_at INTEGER;
+  CREATE UNIQUE INDEX users_apple_sub ON users (apple_sub) WHERE apple_sub IS NOT NULL;
+
+  CREATE TABLE apple_events (
+    id TEXT PRIMARY KEY,
+    type TEXT NOT NULL,
+    received_at INTEGER NOT NULL
+  );
+  `,
 ]
 
 export class PlatformError extends Error {
@@ -149,7 +165,6 @@ export class PlatformError extends Error {
   }
 }
 
-export const CLOUDFLARE_BODY_BYTES = 95_000_000
 export const ALWAYS_LOCKED_SETTINGS = ["sso", "trustedProxyHops", "mobileApp", "sandbox", "vettedAccess", "slack"] as const
 export const OUTBOUND_SETTINGS = ["dlp", "siem", "collaboration"] as const
 
@@ -227,7 +242,7 @@ export function openPlatform(config: PlatformConfig) {
       if (verifiedAt !== null && existing.email_verified_at === null) platformDb.prepare("UPDATE users SET email_verified_at = ? WHERE id = ?").run(verifiedAt, existing.id)
       return findUserByEmail(normalized) ?? existing
     }
-    const user: User = { id: newId("usr"), email: normalized, email_verified_at: verifiedAt, firebase_uid: null, created_at: clock(), deleted_at: null, purge_after: null }
+    const user: User = { id: newId("usr"), email: normalized, email_verified_at: verifiedAt, firebase_uid: null, apple_sub: null, apple_mail: null, apple_mail_at: null, created_at: clock(), deleted_at: null, purge_after: null }
     platformDb.prepare("INSERT INTO users (id, email, email_verified_at, firebase_uid, created_at) VALUES (?, ?, ?, ?, ?)").run(user.id, user.email, user.email_verified_at, null, user.created_at)
     return user
   }
@@ -241,6 +256,13 @@ export function openPlatform(config: PlatformConfig) {
   const byFirebase = (uid: string) => one(UserRow, platformDb.prepare("SELECT * FROM users WHERE firebase_uid = ?").get(uid))
   const linkFirebase = (userId: string, uid: string, verifiedAt: number) =>
     void platformDb.prepare("UPDATE users SET firebase_uid = ?, email_verified_at = coalesce(email_verified_at, ?) WHERE id = ?").run(uid, verifiedAt, userId)
+  const byApple = (sub: string) => one(UserRow, platformDb.prepare("SELECT * FROM users WHERE apple_sub = ?").get(sub))
+  const linkApple = (userId: string, sub: string) =>
+    void platformDb.prepare("UPDATE users SET apple_sub = ? WHERE id = ? AND apple_sub IS NULL AND NOT EXISTS (SELECT 1 FROM users WHERE apple_sub = ?)").run(sub, userId, sub)
+  const setAppleMail = (userId: string, state: "enabled" | "disabled", at: number) =>
+    platformDb.prepare("UPDATE users SET apple_mail = ?, apple_mail_at = ? WHERE id = ? AND (apple_mail_at IS NULL OR apple_mail_at < ?)").run(state, at, userId, at).changes > 0
+  const firstAppleEvent = (id: string, type: string) =>
+    platformDb.prepare("INSERT OR IGNORE INTO apple_events (id, type, received_at) VALUES (?, ?, ?)").run(id, type, clock()).changes > 0
   const startAccountSession = (userId: string, hash: string, authTime: number, lifetimeMs: number) =>
     void platformDb.prepare("INSERT INTO account_sessions (hash, user_id, auth_time, created_at, expires_at) VALUES (?, ?, ?, ?, ?)").run(hash, userId, authTime, clock(), clock() + lifetimeMs)
   const accountSession = (hash: string) => {
@@ -250,13 +272,13 @@ export function openPlatform(config: PlatformConfig) {
     return user && user.deleted_at === null ? { session, user } : undefined
   }
   const endAccountSession = (hash: string) => void platformDb.prepare("DELETE FROM account_sessions WHERE hash = ?").run(hash)
-  const markUserDeleted = (userId: string) => {
+  const markUserDeleted = (userId: string, actor: string, reason: string) => {
     const at = clock()
     transaction(platformDb, () => {
       platformDb.prepare("UPDATE users SET deleted_at = ?, purge_after = ? WHERE id = ?").run(at, at + PURGE_AFTER_MS, userId)
       platformDb.prepare("DELETE FROM account_sessions WHERE user_id = ?").run(userId)
     })
-    audit(platformDb, { actor: "system", action: "user.deleted", target: userId, detail: { purgeAfter: at + PURGE_AFTER_MS } })
+    audit(platformDb, { actor, action: "user.deleted", target: userId, detail: { reason, purgeAfter: at + PURGE_AFTER_MS } })
   }
   const memberships = (userId: string) => many(MembershipRow, platformDb.prepare("SELECT * FROM memberships WHERE user_id = ? ORDER BY created_at").all(userId))
   const membershipOf = (orgId: string, memberId: string) =>
@@ -300,6 +322,12 @@ export function openPlatform(config: PlatformConfig) {
     if (cached) return cached
     if (orgsDir) mkdirSync(orgsDir, { recursive: true, mode: 0o700 })
     const db = openDb(orgPath(id))
+    const stamp = one(z.object({ value: z.string() }), db.prepare("SELECT value FROM settings WHERE key = ?").get(ORG_STAMP))
+    if (!stamp) db.prepare("INSERT INTO settings (key, value) VALUES (?, ?)").run(ORG_STAMP, id)
+    else if (stamp.value !== id) {
+      db.close()
+      throw new PlatformError(409, `${orgPath(id)} holds organization ${stamp.value}, not ${id}. Refusing to serve it.`)
+    }
     bindTenant(db, tenantFor(org))
     open.set(id, db)
     return db
@@ -421,8 +449,45 @@ export function openPlatform(config: PlatformConfig) {
     }
     platformDb.prepare("DELETE FROM credential_routes WHERE expires_at IS NOT NULL AND expires_at < ?").run(at - 86_400_000)
     platformDb.prepare("DELETE FROM rate_limits WHERE window_start < ?").run(at - 86_400_000)
+    platformDb.prepare("DELETE FROM apple_events WHERE received_at < ?").run(at - PURGE_AFTER_MS)
     platformDb.prepare("DELETE FROM account_sessions WHERE expires_at < ?").run(at)
     return { organizations: due.length, users: users.length }
+  }
+
+  const deleteAccount = (userId: string, input: { actor: string; force: boolean; reason: string }) => {
+    const user = getUser(userId)
+    if (!user || user.deleted_at !== null) return { deleted: false, organizations: [] }
+    type Step = { org: Organization; db: Db; member: Member; action: "delete" | "leave" | "hold" }
+    const steps: Step[] = []
+    for (const membership of memberships(userId)) {
+      const org = row(membership.org_id)
+      if (!org || org.kind === "internal" || org.purged_at !== null || org.status === "deleted") continue
+      const db = orgDb(org.id)
+      const member = db ? getMember(db, membership.member_id) : undefined
+      if (!db || !member) continue
+      const others = listMembers(db).filter((person) => person.id !== member.id)
+      const soleOwner = member.role === "owner" && others.length > 0 && !others.some((person) => person.role === "owner" && person.status === "active")
+      if (soleOwner && !input.force)
+        throw new PlatformError(409, `You are the only owner of ${org.name}. Make someone else an owner, or delete the organization, first.`)
+      steps.push({ org, db, member, action: org.kind === "personal" || others.length === 0 ? "delete" : soleOwner ? "hold" : "leave" })
+    }
+    for (const step of steps) {
+      if (step.action === "delete") {
+        softDelete(step.org.id, input.actor)
+        continue
+      }
+      revokeEveryKey(step.db, step.member.id)
+      if (step.action === "leave") {
+        removeMember(step.db, step.member.id, step.member)
+        audit(step.db, { actor: input.actor, action: "member.left", target: step.member.email, detail: { reason: input.reason } })
+        continue
+      }
+      step.db.prepare("UPDATE members SET status = 'suspended' WHERE id = ?").run(step.member.id)
+      audit(step.db, { actor: input.actor, action: "member.suspended", target: step.member.email, detail: { reason: input.reason, soleOwner: true } })
+      audit(platformDb, { actor: input.actor, action: "account.sole_owner_left", target: step.org.id, detail: { reason: input.reason, user: userId } })
+    }
+    markUserDeleted(userId, input.actor, input.reason)
+    return { deleted: true, organizations: steps.map((step) => ({ id: step.org.id, action: step.action })) }
   }
 
   const routeOf = (hash: string, secret: string): string | undefined => {
@@ -477,7 +542,9 @@ export function openPlatform(config: PlatformConfig) {
     purgeDue,
     onPurge: (hook: (orgId: string) => void) => void purgeHooks.push(hook),
     routeOf,
-    users: { findByEmail: findUserByEmail, get: getUser, ensure: ensureUser, memberships, membershipOf, byFirebase, linkFirebase, markDeleted: markUserDeleted },
+    users: { findByEmail: findUserByEmail, get: getUser, ensure: ensureUser, memberships, membershipOf, byFirebase, linkFirebase, byApple, linkApple, setAppleMail, markDeleted: markUserDeleted },
+    appleEvents: { first: firstAppleEvent },
+    deleteAccount,
     accounts: { start: startAccountSession, find: accountSession, end: endAccountSession },
     hit,
     audit: (input: { actor: string; action: string; target?: string; detail?: Record<string, unknown>; ip?: string }) => audit(platformDb, input),

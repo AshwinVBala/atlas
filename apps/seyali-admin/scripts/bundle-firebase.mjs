@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { build } from "esbuild"
+import { build, version as esbuildVersion } from "esbuild"
 
 const VERSION = "13.5.1"
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -12,7 +12,8 @@ if (!from) {
   process.stderr.write(`Install firebase@${VERSION} in an empty folder (npm install --ignore-scripts firebase@${VERSION}), then run: node scripts/bundle-firebase.mjs <that folder>\n`)
   process.exit(1)
 }
-const installed = JSON.parse(await readFile(path.join(from, "node_modules/firebase/package.json"), "utf8")).version
+const manifest = JSON.parse(await readFile(path.join(from, "node_modules/firebase/package.json"), "utf8"))
+const installed = manifest.version
 if (installed !== VERSION) {
   process.stderr.write(`Found firebase ${installed}; this bundle is pinned to ${VERSION}. Change VERSION here on purpose to update it.\n`)
   process.exit(1)
@@ -35,5 +36,5 @@ await build({
   outfile: target,
 })
 const digest = createHash("sha256").update(await readFile(target)).digest("hex")
-await writeFile(path.join(here, "../src/ui/vendor/firebase-auth.json"), `${JSON.stringify({ package: "firebase", version: VERSION, sha256: digest }, null, 2)}\n`)
+await writeFile(path.join(here, "../src/ui/vendor/firebase-auth.json"), `${JSON.stringify({ package: "firebase", version: VERSION, license: manifest.license, modules: ["firebase/app", "firebase/auth"], esbuild: esbuildVersion, sha256: digest }, null, 2)}\n`)
 process.stdout.write(`Bundled firebase ${VERSION} into ${target} (sha256 ${digest})\n`)

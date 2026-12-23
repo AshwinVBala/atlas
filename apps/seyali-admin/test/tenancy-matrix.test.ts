@@ -1,6 +1,9 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { accountRoutes } from "../src/account-api.ts"
+import { appleRoutes } from "../src/apple.ts"
 import { issueKey } from "../src/identity.ts"
+import { PUBLIC_HOST_ROUTES, type PlatformAppOptions } from "../src/platform-app.ts"
 import { staffRoutes } from "../src/staff-api.ts"
 import { applicationForm, credentialsFor, dump, platformSetup, PUBLIC_HOST, type CustomerSetup, type PlatformSetup } from "./platform-helpers.ts"
 
@@ -316,6 +319,36 @@ POST /api/v1/mobile-app/test
 GET /auth/login
 GET /auth/callback
 POST /auth/logout`
+const ACCOUNT_ROUTES = `GET /account/sign-in
+GET /account/ui/sign-in.js
+GET /account/ui/firebase-auth.js
+POST /account/api/session
+GET /account/api/me
+POST /account/api/organizations
+POST /account/api/enter
+POST /account/api/sign-out
+POST /account/api/delete-account
+GET /account/api/export
+POST /account/api/org/invites
+DELETE /account/api/org
+GET /account/api/org/export`
+const APPLE_ROUTES = "POST /v1/apple/notifications"
+const PLATFORM_ROUTES = `GET /healthz
+ALL /staff/*
+ALL /account/*
+POST /v1/apple/notifications
+GET /ui/:file
+GET /api/runtime-config
+GET /auth/login
+POST /auth/logout
+ALL /auth/*
+ALL *`
+
+const publicExtras: Partial<PlatformAppOptions> = {
+  account: (platform, runtimeFor) => accountRoutes(platform, runtimeFor, { firebase: { projectId: "matrix", apiKey: "k", authDomain: "auth.example" }, certs: async () => ({}) }),
+  apple: (platform) => appleRoutes(platform, { clientIds: ["com.example.matrix"], keys: async () => undefined }),
+}
+
 for (const line of CUSTOMER_ROUTES.split("\n")) ROUTE_CLASSES[line] = "customer"
 for (const line of INTERNAL_ONLY_ROUTES.split("\n")) ROUTE_CLASSES[line] = "internal-only"
 
@@ -387,11 +420,18 @@ test("every route an organization's app registers is classified, and staff-only 
   assert.deepEqual(leaked, [], "internal-only routes must not be registered on a customer organization's app")
   const missing = Object.entries(ROUTE_CLASSES).filter(([key, kind]) => kind === "customer" && !customerRoutes.some((route) => `${route.method} ${route.path}` === key)).map(([key]) => key)
   assert.deepEqual(missing, [], "a classified customer route went away: remove it from ROUTE_CLASSES")
+  const account = publicExtras.account?.(t.platform, t.built.runtimeFor)
+  assert.ok(account)
+  assert.deepEqual(routesOf(account).map((route) => `${route.method} ${route.path}`).sort(), ACCOUNT_ROUTES.split("\n").sort(), "classify each new account route in ACCOUNT_ROUTES")
+  const apple = publicExtras.apple?.(t.platform)
+  assert.ok(apple)
+  assert.deepEqual(routesOf(apple).map((route) => `${route.method} ${route.path}`), [APPLE_ROUTES])
+  assert.deepEqual([...PUBLIC_HOST_ROUTES], PLATFORM_ROUTES.split("\n"), "the platform app's own routes are classified")
   t.platform.close()
 })
 
 test("cross-tenant matrix: org A's credentials never read, list, change or delete org B's objects on any route", async () => {
-  const t = platformSetup()
+  const t = platformSetup({ extra: publicExtras })
   const a = t.customer("orga")
   const b = t.customer("orgb")
   await seed(t, a)
@@ -436,9 +476,21 @@ test("cross-tenant matrix: org A's credentials never read, list, change or delet
     }
   }
 
+  for (const line of ACCOUNT_ROUTES.split("\n")) {
+    const [method = "GET", path = "/"] = line.split(" ")
+    for (const credentials of [{ cookie: fresh().session }, { bearer: fresh().admin }]) {
+      const response = await t.request(PUBLIC_HOST, method, path, { ...credentials, headers: { "x-seyali-csrf": "1" }, body: { ...foreignBody(ids[0] ?? ""), orgId: b.org.id, email: `probe@${a.domain}`, kind: "team", name: "Probe" } })
+      const body = await readBody(response)
+      requests++
+      for (const marker of forbidden) if (body.includes(marker)) leaks.push(`${method} ${path} -> ${response.status} contains ${marker}`)
+      if (response.status >= 500) failures.push(`${method} ${path} -> ${response.status}`)
+    }
+  }
+
   assert.deepEqual(leaks, [], "org B's data reached org A")
   assert.deepEqual(failures, [], "a probe with another organization's id broke a route")
   assert.deepEqual(dump(b.db), before, "org B's database did not change while org A probed it")
+  assert.equal(t.platform.row(b.org.id)?.status, "active", "org A deleting itself left org B alone")
   assert.deepEqual([...foreignSuccess].sort(), [...FOREIGN_IDS_ANSWERED_WITHOUT_EFFECT].sort(), "a route answered 2xx for another organization's id")
   assert.ok(requests > 1_000, `${requests} requests`)
   t.platform.close()

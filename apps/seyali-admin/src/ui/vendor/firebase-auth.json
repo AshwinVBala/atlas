@@ -1,5 +1,11 @@
 {
   "package": "firebase",
   "version": "13.5.1",
+  "license": "Apache-2.0",
+  "modules": [
+    "firebase/app",
+    "firebase/auth"
+  ],
+  "esbuild": "0.25.12",
   "sha256": "a6ba8d3e709640130bed9b5f9240cf727f911754083c7ec51341f61188ed44f1"
 }

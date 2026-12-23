@@ -1,21 +1,45 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs"
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import { DatabaseSync } from "node:sqlite"
 import { audit, listAudit } from "../src/events.ts"
-import { openDb } from "../src/db.ts"
+import { migrate, openDb } from "../src/db.ts"
 import { ORG_ID } from "../src/den.ts"
 import { addGroupMember, assignRole, createGroup, createMember, issueKey, listMembers } from "../src/identity.ts"
 import { hashSecret } from "../src/ids.ts"
 import { orgsCommand, platformCommand, staffMembers } from "../src/platform-cli.ts"
-import { openPlatform, PURGE_AFTER_MS } from "../src/platform.ts"
+import { openPlatform, PlatformError, PURGE_AFTER_MS } from "../src/platform.ts"
 import { writePolicy } from "../src/policy.ts"
 import { createProvider } from "../src/providers.ts"
 import { readSettings, updateSettings } from "../src/settings.ts"
 import { fakeNetwork, UPSTREAM } from "./helpers.ts"
 import { applicationForm, dump, INTERNAL_HOST, platformSetup, PUBLIC_HOST, get, items } from "./platform-helpers.ts"
+
+const PRE_TENANCY_SCHEMA_VERSION = 13
+
+function fillEveryTable(db: DatabaseSync) {
+  db.exec("PRAGMA foreign_keys = OFF")
+  const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map((row) => String(row.name))
+  for (const table of tables) {
+    if (Number(db.prepare(`SELECT count(*) AS n FROM "${table}"`).get()?.n)) continue
+    const columns = db.prepare(`PRAGMA table_info("${table}")`).all()
+    const values = new Map(columns.map((column) => [String(column.name), /INT|REAL/i.test(String(column.type)) ? 1 : `${table}-${String(column.name)}-legacy`]))
+    for (let attempt = 0; attempt < 10; attempt++) {
+      try {
+        db.prepare(`INSERT INTO "${table}" (${[...values.keys()].map((name) => `"${name}"`).join(", ")}) VALUES (${[...values.keys()].map(() => "?").join(", ")})`).run(...values.values())
+        break
+      } catch (error) {
+        const check = /CHECK constraint failed: (\w+) IN \('([^']+)'/.exec(String(error))
+        if (!check?.[1] || !check[2]) throw error
+        values.set(check[1], check[2])
+      }
+    }
+  }
+  db.exec("PRAGMA foreign_keys = ON")
+  return tables.filter((table) => !Number(db.prepare(`SELECT count(*) AS n FROM "${table}"`).get()?.n))
+}
 
 function temp() {
   return mkdtempSync(path.join(tmpdir(), "seyali-tenancy-"))
@@ -44,7 +68,12 @@ function quiet<T>(work: () => T): { result: T; out: string } {
 test("tenancy migration backs up a database shaped like today's, keeps every row, and old keys, sessions and desktop sign-ins keep working", async () => {
   const dir = temp()
   const file = path.join(dir, "seyali-admin.db")
+  const raw = new DatabaseSync(file)
+  raw.exec("PRAGMA foreign_keys = ON")
+  migrate(raw, PRE_TENANCY_SCHEMA_VERSION)
+  raw.close()
   const legacy = openDb(file)
+  assert.equal(legacy.prepare("SELECT version FROM schema_version").get()?.version, PRE_TENANCY_SCHEMA_VERSION, "the console's own schema needs no migration for tenancy")
   updateSettings(legacy, { orgName: "ParaFrames", domains: ["paraframes.example"], vettedAccess: { restrictedModels: ["seyali-cyber"] } })
   createProvider(legacy, { name: "Upstream", kind: "openai", baseURL: UPSTREAM, apiKey: "upstream-secret" })
   const owner = createMember(legacy, { email: "owner@paraframes.example", role: "owner" }, [])
@@ -59,6 +88,7 @@ test("tenancy migration backs up a database shaped like today's, keeps every row
   const grant = "sgr_legacy-grant-from-before-the-migration"
   legacy.prepare("INSERT INTO desktop_grants (hash, member_id, created_at, expires_at) VALUES (?, ?, ?, ?)").run(hashSecret(grant), analyst.id, Date.now(), Date.now() + 300_000)
   audit(legacy, { actor: owner.email, action: "organization.bootstrapped", target: owner.email })
+  assert.deepEqual(fillEveryTable(legacy), [], "every table has a representative row")
   legacy.close()
 
   const before = dump(openDb(file))
@@ -74,7 +104,9 @@ test("tenancy migration backs up a database shaped like today's, keeps every row
   assert.equal(backup.prepare("SELECT count(*) AS n FROM keys").get()?.n, 3)
   backup.close()
 
-  assert.deepEqual(dump(internalDb), before, "every row of the internal organization is as it was")
+  const after = dump(internalDb)
+  assert.deepEqual(Object.keys(after), Object.keys(before), "no table was added to or removed from the internal database")
+  for (const table of Object.keys(before)) assert.deepEqual(after[table], before[table], `${table} is as it was`)
   const orgs = platform.list()
   assert.deepEqual(orgs.map((org) => [org.id, org.kind, org.status]), [[ORG_ID, "internal", "active"]])
   const users = listMembers(internalDb).map((member) => platform.users.findByEmail(member.email))
@@ -94,7 +126,9 @@ test("tenancy migration backs up a database shaped like today's, keeps every row
   assert.equal(get(exchanged.body, "organization", "id"), ORG_ID, "the desktop app sees the same organization id")
   const reply = await again.internalCall("POST", "/v1/chat/completions", { bearer: personalKey, body: { model: "qwen-coder", messages: [{ role: "user", content: "keep nothing" }] } })
   assert.equal(reply.status, 200, reply.text)
-  assert.equal(internalDb.prepare("SELECT count(*) AS n FROM transcripts").get()?.n, 0, "the cybersecurity group keeps zero data retention")
+  assert.equal(reply.status, 200)
+  assert.equal(internalDb.prepare("SELECT count(*) AS n FROM transcripts WHERE member_id = ?").get(analyst.id)?.n, 0, "the cybersecurity group keeps zero data retention")
+  assert.equal(internalDb.prepare("SELECT count(*) AS n FROM usage WHERE member_id = ?").get(analyst.id)?.n, 1, "and its usage is still counted")
   assert.equal(readSettings(internalDb).vettedAccess.internalGroups[0]?.groupIds[0], cyber.id)
   again.platform.close()
   internalDb.close()
@@ -274,6 +308,25 @@ test("the platform and orgs commands manage staff and customer organizations", a
   assert.match(listing, new RegExp(`${ORG_ID}\\tinternal\\tenterprise\\tactive\\t2 members`))
   assert.match(listing, new RegExp(`${id}\\tcustomer\\tenterprise\\tdeleted`))
   assert.equal(owner.role, "owner")
+  db.close()
+  rmSync(dir, { recursive: true, force: true })
+})
+
+test("each organization's database is stamped with its id, and a file in the wrong place is refused", () => {
+  const dir = temp()
+  const file = path.join(dir, "seyali-admin.db")
+  const db = openDb(file)
+  createMember(db, { email: "owner@paraframes.example", role: "owner" }, [])
+  const open = () => openPlatform({ internalDb: db, internalPath: file, publicHost: PUBLIC_HOST, internalHost: INTERNAL_HOST, orgsDir: path.join(dir, "orgs"), log: () => undefined })
+  const first = open()
+  const a = first.createOrganization({ name: "A", kind: "customer", plan: "team", owner: { email: "owner@a.example" }, actor: "test" })
+  const b = first.createOrganization({ name: "B", kind: "customer", plan: "team", owner: { email: "owner@b.example" }, actor: "test" })
+  first.close()
+  copyFileSync(path.join(dir, "orgs", `${a.org.id}.db`), path.join(dir, "orgs", `${b.org.id}.db`))
+  const second = open()
+  assert.ok(second.orgDb(a.org.id), "a correctly stamped file opens")
+  assert.throws(() => second.orgDb(b.org.id), (error: unknown) => error instanceof PlatformError && error.status === 409 && error.message.includes(a.org.id))
+  second.close()
   db.close()
   rmSync(dir, { recursive: true, force: true })
 })

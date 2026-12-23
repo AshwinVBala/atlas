@@ -57,7 +57,7 @@ import { SESSION_COOKIE } from "./sso.ts"
 import { systemResolver, type TxtResolver } from "./cyber-access.ts"
 import { cyberReviewRoutes, vettedAccessRoutes } from "./cyber-api.ts"
 import { planRules } from "./plans.ts"
-import { isCustomerOrg, outboundAllowed, tenantOf } from "./tenant.ts"
+import { isCustomerOrg, orgIdOf, outboundAllowed, tenantOf } from "./tenant.ts"
 
 type Env = { Bindings: NodeBindings; Variables: { auth: Authenticated; ip: string } }
 
@@ -134,7 +134,8 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
 
   app.get("/me", (c) => {
     const { member } = c.get("auth")
-    return c.json({ member, permissions: [...permissionsOf(db, member)] })
+    const tenant = tenantOf(db)
+    return c.json({ member, permissions: [...permissionsOf(db, member)], organization: { id: orgIdOf(db), kind: tenant?.kind ?? "internal", plan: tenant?.plan() ?? null } })
   })
 
   const customer = isCustomerOrg(db)

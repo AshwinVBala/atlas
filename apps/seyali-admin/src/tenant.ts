@@ -39,6 +39,12 @@ export function isCustomerOrg(db: Db) {
   return kind === "customer" || kind === "personal"
 }
 
+export const CLOUDFLARE_BODY_BYTES = 95_000_000
+
+export function requestBodyCeiling(db: Db) {
+  return isCustomerOrg(db) ? CLOUDFLARE_BODY_BYTES : Number.POSITIVE_INFINITY
+}
+
 export function outboundAllowed(db: Db) {
   const tenant = tenants.get(db)
   return !tenant || tenant.kind === "internal" || planRules(tenant.plan()).ownProviders

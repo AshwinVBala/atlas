@@ -32,7 +32,7 @@ function el(tag, attrs = {}, ...children) {
 }
 
 function show(...children) {
-  root.replaceChildren(el("h1", {}, "Sign in to Seyali"), ...children)
+  root.replaceChildren(el("h1", {}, "Sign in to Seyali"), ...children.filter((child) => child !== null && child !== undefined))
 }
 
 function problem(message) {
@@ -93,7 +93,8 @@ async function chooser(account, message) {
     el("h2", {}, "Start an organization"),
     account.canCreatePersonal ? el("div", { class: "row" }, el("button", { onclick: act(async () => chooser(await call("POST", "/account/api/organizations", { kind: "personal" }))) }, "Create a personal workspace")) : null,
     el("div", { class: "row" }, teamName, el("button", { onclick: act(async () => chooser(await call("POST", "/account/api/organizations", { kind: "team", name: teamName.value }))) }, "Create a team organization")),
-    el("p", { class: "muted" }, "New organizations start on the Free plan."),
+    el("p", { class: "muted" }, "A personal workspace starts on the Free plan, and a team organization on the Team plan."),
+    el("p", {}, el("a", { href: "/account/api/export", download: "seyali-account.json" }, "Download my data")),
     el("details", {}, el("summary", { class: "muted" }, "Delete my account"),
       el("p", { class: "muted" }, "Your personal workspace and any organization where you are the only person are deleted. You leave the others. Everything is purged after 30 days. Type your email address to confirm."),
       el("div", { class: "row" }, confirmEmail, el("button", { class: "danger", onclick: act(async () => {

@@ -49,7 +49,8 @@ export function createApp(db: Db, options: AppOptions = {}) {
 }
 
 export async function serveUiFile(c: Context) {
-  const file = UI_FILES[c.req.param("file") ?? ""]
+  const name = c.req.param("file") ?? c.req.path.replace(/^\/ui\//, "")
+  const file = Object.hasOwn(UI_FILES, name) ? UI_FILES[name] : undefined
   if (!file) return c.notFound()
   return c.body(await readFile(file.path, "utf8"), 200, { "content-type": file.type, "cache-control": "no-cache" })
 }

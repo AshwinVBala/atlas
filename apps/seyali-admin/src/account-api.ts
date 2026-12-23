@@ -17,19 +17,18 @@ import {
   IdentityError,
   issueKey,
   listGroups,
+  listKeys,
   listMembers,
   listRoles,
   memberGroupIds,
   permissionsOf,
-  removeMember,
-  signOutEverywhere,
   type Authenticated,
 } from "./identity.ts"
 import { hashSecret } from "./ids.ts"
 import { many } from "./json.ts"
-import { PLAN_RULES } from "./plans.ts"
+import { PLAN_RULES, SIGN_UP_PLAN } from "./plans.ts"
 import type { OrgRuntime } from "./platform-app.ts"
-import { PlatformError, refusal, type Organization, type Platform, type User } from "./platform.ts"
+import { PlatformError, PURGE_AFTER_MS, refusal, type Organization, type Platform, type User } from "./platform.ts"
 import { readOwnSettings, readSettings, redactSettings } from "./settings.ts"
 import { SESSION_COOKIE } from "./sso.ts"
 
@@ -121,6 +120,11 @@ export function accountRoutes(platform: Platform, runtimeFor: Runtimes, options:
     return c.json({ error: "Internal error" }, 500)
   })
 
+  app.use("/api/*", async (c, next) => {
+    if (c.req.method !== "GET" && c.req.header("x-seyali-csrf") !== "1") return c.json({ error: "Missing x-seyali-csrf header" }, 403)
+    await next()
+  })
+
   const ipOf = (c: Context<Env>) => c.env?.clientIp ?? c.env?.incoming?.socket?.remoteAddress ?? ""
   const limited = (c: Context<Env>, bucket: string, limit: number, windowMs: number) =>
     platform.hit(bucket, limit, windowMs) ? null : c.json({ error: "Too many attempts. Wait a few minutes and try again." }, 429)
@@ -141,7 +145,7 @@ export function accountRoutes(platform: Platform, runtimeFor: Runtimes, options:
       organizations.push({ id: org.id, name: org.name, kind: org.kind, plan: org.plan, planLabel: PLAN_RULES[org.plan].label, status: org.status, statusReason: org.status_reason, role: member.role })
     }
     const personal = organizations.some((org) => org.kind === "personal" && org.role === "owner")
-    return { user: { email: user.email }, organizations, canCreatePersonal: !personal }
+    return { user: { email: user.email, appleRelayMail: user.apple_mail }, organizations, canCreatePersonal: !personal }
   }
 
   const orgAuth = async (c: Context<Env>): Promise<{ org: Organization; runtime: OrgRuntime; auth: Authenticated } | Response> => {
@@ -185,6 +189,7 @@ export function accountRoutes(platform: Platform, runtimeFor: Runtimes, options:
       return c.json({ error: "This email address belongs to another sign-in. Use the way you signed in before." }, 409)
     const user = byEmail ?? platform.users.ensure(identity.email, platform.now())
     if (user.firebase_uid === null) platform.users.linkFirebase(user.id, identity.uid, platform.now())
+    if (identity.appleSub) platform.users.linkApple(user.id, identity.appleSub)
     const secret = `sac_${randomBytes(32).toString("base64url")}`
     platform.accounts.start(user.id, hashSecret(secret), identity.authTime, ACCOUNT_LIFETIME_MS)
     setCookie(c, ACCOUNT_COOKIE, secret, { httpOnly: true, secure, sameSite: "Lax", path: "/account", maxAge: ACCOUNT_LIFETIME_MS / 1000 })
@@ -210,7 +215,7 @@ export function accountRoutes(platform: Platform, runtimeFor: Runtimes, options:
     const { org } = platform.createOrganization({
       name: input.kind === "personal" ? `${found.user.email} personal` : (input.name ?? ""),
       kind: input.kind === "personal" ? "personal" : "customer",
-      plan: "free",
+      plan: SIGN_UP_PLAN[input.kind],
       owner: { email: found.user.email },
       actor: found.user.email,
     })
@@ -220,6 +225,8 @@ export function accountRoutes(platform: Platform, runtimeFor: Runtimes, options:
   app.post("/api/enter", async (c) => {
     const found = account(c)
     if (!found) return c.json({ error: "Sign in first" }, 401)
+    const tooMany = limited(c, `enter-user:${found.user.id}`, 60, 10 * MINUTE)
+    if (tooMany) return tooMany
     const input = z.object({ orgId: z.string().min(1).max(100), returnTo: z.string().max(2_000).optional() }).parse(await c.req.json())
     const membership = platform.users.memberships(found.user.id).find((item) => item.org_id === input.orgId)
     const org = membership ? platform.row(membership.org_id) : undefined
@@ -252,32 +259,20 @@ export function accountRoutes(platform: Platform, runtimeFor: Runtimes, options:
     if (found.session.auth_time < platform.now() - FRESH_SIGN_IN_MS) return c.json({ error: "Sign in again to delete your account" }, 403)
     const input = z.object({ confirm: z.string().trim().toLowerCase() }).parse(await c.req.json())
     if (input.confirm !== found.user.email) return c.json({ error: "Type your email address to confirm" }, 400)
-    const plan: { org: Organization; db: Db; memberId: string; alone: boolean }[] = []
-    for (const membership of platform.users.memberships(found.user.id)) {
-      const org = platform.row(membership.org_id)
-      const runtime = org && org.kind !== "internal" && org.status !== "deleted" ? await runtimeFor(org.id) : undefined
-      const member = runtime ? getMember(runtime.db, membership.member_id) : undefined
-      if (!org || !runtime || !member) continue
-      const others = listMembers(runtime.db).filter((person) => person.id !== member.id)
-      const otherOwners = others.filter((person) => person.role === "owner" && person.status === "active")
-      if (member.role === "owner" && others.length && !otherOwners.length)
-        return c.json({ error: `You are the only owner of ${org.name}. Make someone else an owner, or delete the organization, first.` }, 409)
-      plan.push({ org, db: runtime.db, memberId: member.id, alone: others.length === 0 })
-    }
-    for (const step of plan) {
-      if (step.org.kind === "personal" || step.alone) platform.softDelete(step.org.id, found.user.email)
-      else {
-        const member = getMember(step.db, step.memberId)
-        if (!member) continue
-        signOutEverywhere(step.db, member.id)
-        removeMember(step.db, member.id, member)
-        audit(step.db, { actor: member.email, action: "member.left", target: member.email, detail: { reason: "account deleted" } })
-      }
-    }
-    platform.users.markDeleted(found.user.id)
+    const result = platform.deleteAccount(found.user.id, { actor: found.user.email, force: false, reason: "account deleted" })
     deleteCookie(c, ACCOUNT_COOKIE, { path: "/account" })
     deleteCookie(c, SESSION_COOKIE, { path: "/" })
-    return c.json({ deleted: true, purgeAfter: platform.now() + 30 * DAY })
+    return c.json({ deleted: result.deleted, purgeAfter: platform.now() + PURGE_AFTER_MS })
+  })
+
+  app.get("/api/export", async (c) => {
+    const found = account(c)
+    if (!found) return c.json({ error: "Sign in first" }, 401)
+    const tooMany = limited(c, `export-user:${found.user.id}`, 10, DAY)
+    if (tooMany) return tooMany
+    platform.audit({ actor: found.user.email, action: "account.exported", target: found.user.id, ip: ipOf(c) })
+    c.header("content-disposition", `attachment; filename="seyali-account.json"`)
+    return c.json(await exportAccount(platform, runtimeFor, found.user))
   })
 
   app.post("/api/org/invites", async (c) => {
@@ -319,6 +314,40 @@ export function accountRoutes(platform: Platform, runtimeFor: Runtimes, options:
   return app
 }
 
+export async function exportAccount(platform: Platform, runtimeFor: Runtimes, user: User) {
+  const organizations = []
+  for (const membership of platform.users.memberships(user.id)) {
+    const org = platform.row(membership.org_id)
+    if (!org || org.kind === "internal" || org.purged_at !== null) continue
+    const runtime = await runtimeFor(org.id)
+    const member = runtime ? getMember(runtime.db, membership.member_id) : undefined
+    if (!runtime || !member) continue
+    organizations.push({
+      id: org.id,
+      name: org.name,
+      kind: org.kind,
+      plan: org.plan,
+      status: org.status,
+      member: { id: member.id, email: member.email, name: member.name, role: member.role, status: member.status, joinedAt: member.created_at },
+      groups: memberGroupIds(runtime.db, member.id),
+      keys: listKeys(runtime.db, member.id).map((key) => ({ name: key.name, kind: key.kind, createdAt: key.created_at, expiresAt: key.expires_at, revokedAt: key.revoked_at, lastUsedAt: key.last_used_at })),
+      usage: many(UsageExportRow, runtime.db.prepare("SELECT id, ts, member_id, model, client, input_tokens, output_tokens, cost_usd, status, verdict FROM usage WHERE member_id = ? ORDER BY ts").all(member.id)),
+    })
+  }
+  return {
+    exportedAt: new Date(platform.now()).toISOString(),
+    user: {
+      id: user.id,
+      email: user.email,
+      emailVerifiedAt: user.email_verified_at,
+      createdAt: user.created_at,
+      signIn: { firebase: user.firebase_uid !== null, apple: user.apple_sub !== null },
+      appleRelayMail: user.apple_mail,
+    },
+    organizations,
+  }
+}
+
 export function exportOrganization(org: Organization, db: Db) {
   const events = []
   let after = 0
@@ -346,7 +375,7 @@ async function sendSignInLink(firebase: FirebaseConfig, email: string, continueU
   try {
     const response = await fetcher(`https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=${encodeURIComponent(firebase.apiKey)}`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", referer: `${new URL(continueUrl).origin}/` },
       body: JSON.stringify({ requestType: "EMAIL_SIGNIN", email, continueUrl, canHandleCodeInApp: true }),
       signal: AbortSignal.timeout(10_000),
     })

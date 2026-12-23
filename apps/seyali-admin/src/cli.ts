@@ -21,7 +21,7 @@ import { defaultScanRoot } from "./security-scans.ts"
 import { readSettings } from "./settings.ts"
 import { sharedLimiter, startCloudWorker, type WorkerLimiter } from "./worker.ts"
 import { createPlatformApp } from "./platform-app.ts"
-import { accountFromEnv, ORGS_USAGE, orgsCommand, PLATFORM_USAGE, platformCommand, platformFromEnv } from "./platform-cli.ts"
+import { accountFromEnv, appleFromEnv, ORGS_USAGE, orgsCommand, PLATFORM_USAGE, platformCommand, platformFromEnv } from "./platform-cli.ts"
 import type { Services } from "./remote-sessions-api.ts"
 import { rmSync } from "node:fs"
 import { startSlackBot } from "./slack.ts"
@@ -43,7 +43,8 @@ ${ORGS_USAGE}
 Environment: SEYALI_ADMIN_DB (default ./seyali-admin.db), HOST (default 127.0.0.1), PORT (default 8787)
 Customers: SEYALI_PUBLIC_HOST (unset keeps one organization), SEYALI_INTERNAL_HOST, SEYALI_PLATFORM_DB (default seyali-platform.db next to
   the database), SEYALI_ORGS_DIR (default seyali-orgs next to the database), SEYALI_TRUST_CLOUDFLARE=1 (read CF-Connecting-IP from loopback),
-  SEYALI_FIREBASE_PROJECT_ID, SEYALI_FIREBASE_API_KEY, SEYALI_FIREBASE_AUTH_DOMAIN (customer sign-in)
+  SEYALI_FIREBASE_PROJECT_ID, SEYALI_FIREBASE_API_KEY, SEYALI_FIREBASE_AUTH_DOMAIN (customer sign-in),
+  SEYALI_APPLE_CLIENT_IDS (Services ID and App ID for Sign in with Apple notifications, comma-separated)
 Cloud worker (optional): SEYALI_WORKER_BIN (the seyali CLI), SEYALI_WORKER_ROOT (a private, writable folder),
   SEYALI_WORKER_CONCURRENCY (default 2), SEYALI_WORKER_CONSOLE_URL (default: the console's public address)
 Cloud handoff: SEYALI_HANDOFF_ROOT (default <SEYALI_WORKER_ROOT>/handoff, else seyali-handoff next to the database),
@@ -242,7 +243,7 @@ async function run(db: Db, dbPath: string) {
     return created
   }
   const built = platform
-    ? createPlatformApp(platform, { services, internalServices: services, orgServices, trustCloudflare: process.env.SEYALI_TRUST_CLOUDFLARE === "1", account: accountFromEnv() })
+    ? createPlatformApp(platform, { services, internalServices: services, orgServices, trustCloudflare: process.env.SEYALI_TRUST_CLOUDFLARE === "1", account: accountFromEnv(), apple: appleFromEnv() })
     : null
   const app = built ? built.app : createApp(db, { services })
   await services.handoff.start()

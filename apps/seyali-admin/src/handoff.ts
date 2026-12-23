@@ -81,6 +81,7 @@ import { newId, now } from "./ids.ts"
 import { isRecord, parseJson, text } from "./json.ts"
 import type { RemoteSessionHub } from "./remote-sessions.ts"
 import { readSettings } from "./settings.ts"
+import { requestBodyCeiling } from "./tenant.ts"
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -252,6 +253,7 @@ export function createHandoffService(db: Db, hub: RemoteSessionHub, options: Han
   const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref())
 
   const settings = () => readSettings(db).handoff
+  const sessionMaxBytes = () => Math.min(SESSION_MAX_BYTES, requestBodyCeiling(db))
   const consoleUrl = () => options.consoleUrl?.replace(/\/+$/, "") || publicUrl(readSettings(db))
   const cloudReason = () => {
     if (!settings().enabled) return "organization_off"
@@ -967,7 +969,7 @@ export function createHandoffService(db: Db, hub: RemoteSessionHub, options: Han
       organization: { enabled: limits.enabled },
       computer: { enabled: computerEnabled(db, runner.runnerId) },
       cloud: { available: reason === null, reason: reason ? { code: reason, message: REASONS[reason] ?? reason } : null },
-      limits: { maxFolderBytes: limits.maxFolderBytes, maxFileBytes: limits.maxFileBytes, maxFiles: MAX_FILES, maxSessionBytes: SESSION_MAX_BYTES },
+      limits: { maxFolderBytes: limits.maxFolderBytes, maxFileBytes: limits.maxFileBytes, maxFiles: MAX_FILES, maxSessionBytes: sessionMaxBytes() },
       offlineMoveMs: OFFLINE_MOVE_MS,
       retentionMs: RETENTION_MS,
       defaultIgnores: ["node_modules/", ".build/", "DerivedData/", "dist/", "build/", ".venv/", "__pycache__/", ".DS_Store"],
@@ -1071,6 +1073,8 @@ export function createHandoffService(db: Db, hub: RemoteSessionHub, options: Han
       }
       for (const entry of input.files)
         if (entry.kind === "file" && entry.size > limits.maxFileBytes) throw tooLarge([{ path: entry.path, size: entry.size }], limits.maxFileBytes)
+      if (input.session.size > sessionMaxBytes())
+        throw new HandoffError(413, "session_too_large", `This session's history is over the ${formatBytes(sessionMaxBytes())} one upload can carry. Start a new session to move work to the cloud.`)
       const nested = underLink(input.files)
       if (nested.length) throw new HandoffError(400, "invalid_request", `${nested[0]?.path ?? "A path"} is inside a path the manifest lists as a symbolic link.`)
       const row = ensureHandoff(runner, input.workspaceId, input.sessionId, input.folderName, input.sessionStatus)

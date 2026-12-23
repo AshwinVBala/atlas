@@ -121,6 +121,7 @@ async function render() {
     const me = await api("GET", "/me")
     state.me = me.member
     state.permissions = new Set(me.permissions)
+    state.organization = me.organization ?? null
   } catch (error) {
     if (error.status === 401 || error.status === 403) return signIn(error.message)
     throw error
@@ -681,7 +682,26 @@ async function issueSecret(path, body) {
   dialog.showModal()
 }
 
+function customerDataSection() {
+  if (!state.organization || state.organization.kind === "internal") return null
+  return el("div", {},
+    el("h2", {}, "Your organization's data"),
+    can("compliance.export")
+      ? el("p", {}, el("a", { href: "/account/api/org/export", download: "seyali-organization.json" }, "Download everything as JSON"), el("span", { class: "muted" }, ": members, groups, roles, settings, policies, audit log and usage."))
+      : null,
+    state.me.role === "owner"
+      ? el("details", {}, el("summary", { class: "muted" }, "Delete this organization"),
+          el("p", { class: "muted" }, "Everyone is signed out now. ParaFrames purges the organization's data after 30 days; until then, support can restore it."),
+          el("button", { class: "danger", onclick: () => confirm("Delete this organization? Everyone is signed out now.") && act(async () => {
+            await request("/account", "DELETE", "/api/org")
+            location.assign("/account/sign-in")
+          }) }, "Delete this organization"))
+      : null,
+  )
+}
+
 async function data(main) {
+  add(main, customerDataSection())
   const s = await api("GET", "/settings")
   const editable = can("retention.manage")
   const zero = el("input", { type: "checkbox", checked: s.zeroDataRetention })
@@ -1338,11 +1358,12 @@ function grantsTable(grants, showApplication, call) {
 }
 
 const PLAN_LABELS = { free: "Free", plus: "Plus", pro: "Pro", team: "Team", enterprise: "Enterprise" }
+const PERSONAL_PLANS = ["free", "plus", "pro"]
+const TEAM_PLANS = ["free", "team", "enterprise"]
 const ORG_STATUS = { active: ["Active", "ok"], suspended: ["Suspended", "bad"], deleted: ["Deleted", "bad"] }
 
 async function customersPage(main) {
   const { organizations } = await staffApi("GET", "/orgs")
-  const plans = Object.keys(PLAN_LABELS)
   add(main,
     el("p", { class: "muted" }, "Every organization on the platform. A suspended organization's people are refused with the reason you give. A deleted one is purged after 30 days."),
     el("div", { class: "scroll" }, el("table", {},
@@ -1354,13 +1375,13 @@ async function customersPage(main) {
           el("td", {}, o.name || el("span", { class: "muted" }, "purged"), el("div", { class: "muted" }, o.id)),
           el("td", {}, internal ? "ParaFrames" : o.kind === "personal" ? "Personal" : "Team"),
           el("td", {}, internal || gone ? o.planLabel : el("select", { onchange: (event) => act(() => staffApi("PUT", `/orgs/${o.id}/plan`, { plan: event.target.value }), "Plan changed") },
-            plans.map((plan) => el("option", { value: plan, selected: plan === o.plan }, PLAN_LABELS[plan])))),
+            (o.kind === "personal" ? PERSONAL_PLANS : TEAM_PLANS).map((plan) => el("option", { value: plan, selected: plan === o.plan }, PLAN_LABELS[plan])))),
           el("td", { class: "num" }, o.members),
           el("td", {}, day(o.createdAt)),
           el("td", {}, el("span", { class: `chip ${ORG_STATUS[o.status][1]}` }, ORG_STATUS[o.status][0]),
             o.statusReason ? el("div", { class: "muted" }, o.statusReason) : null,
             o.purgeAfter && !o.purgedAt ? el("div", { class: "muted" }, `Purged on ${day(o.purgeAfter)}`) : null),
-          el("td", { class: "row" },
+          el("td", {}, el("div", { class: "row" },
             internal || o.purgedAt ? null
               : o.status === "deleted" ? el("button", { onclick: () => act(() => staffApi("POST", `/orgs/${o.id}/restore`), "Restored") }, "Restore")
               : [
@@ -1369,7 +1390,7 @@ async function customersPage(main) {
                     : el("button", { onclick: () => { const reason = prompt(`Why are you suspending ${o.name}? Its people see this reason.`); if (reason) void act(() => staffApi("POST", `/orgs/${o.id}/suspend`, { reason }), "Suspended") } }, "Suspend"),
                   el("button", { class: "danger", onclick: () => confirm(`Delete ${o.name}? Its people are signed out now and its data is purged in 30 days.`) && act(() => staffApi("DELETE", `/orgs/${o.id}`), "Deleted") }, "Delete"),
                 ],
-          ),
+          )),
         )
       }),
     )),
@@ -1388,7 +1409,7 @@ async function customersPage(main) {
 async function platformModelsPage(main) {
   const { providers } = await staffApi("GET", "/providers")
   add(main,
-    el("p", { class: "muted" }, "Model providers offered to customer organizations through Seyali Guard. Customers see the models, never these addresses or keys. Each plan offers the models its rules in plans.ts allow. ParaFrames' own providers are on the Model providers page."),
+    el("p", { class: "muted" }, "Model providers offered to customer organizations through Seyali Guard. Customers see the models, never these addresses or keys. Each plan offers only the models its rules allow. ParaFrames' own providers are on the Model providers page."),
     el("table", {},
       el("tr", {}, ["Provider", "Endpoint", "Prefix", "Models", "State", ""].map((h) => el("th", {}, h))),
       providers.map((p) => el("tr", {},

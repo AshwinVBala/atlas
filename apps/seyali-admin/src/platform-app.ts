@@ -1,6 +1,7 @@
 import type { Context } from "hono"
 import { Hono } from "hono"
 import { deleteCookie, getCookie } from "hono/cookie"
+import { APPLE_NOTIFICATIONS_PATH } from "./apple.ts"
 import { createApp, securityHeaders, serveUiFile, type AppOptions } from "./app.ts"
 import type { Db } from "./db.ts"
 import { DEN_API_PATH, ORG_ID } from "./den.ts"
@@ -22,7 +23,21 @@ export interface PlatformAppOptions extends AppOptions {
   orgServices?: (orgId: string, db: Db) => Promise<Services>
   trustCloudflare?: boolean
   account?: (platform: Platform, runtimeFor: (orgId: string) => Promise<OrgRuntime | undefined>) => Hono<{ Bindings: NodeBindings }>
+  apple?: (platform: Platform) => Hono<{ Bindings: NodeBindings }>
 }
+
+export const PUBLIC_HOST_ROUTES = [
+  "GET /healthz",
+  "ALL /staff/*",
+  "ALL /account/*",
+  `POST ${APPLE_NOTIFICATIONS_PATH}`,
+  "GET /ui/:file",
+  "GET /api/runtime-config",
+  "GET /auth/login",
+  "POST /auth/logout",
+  "ALL /auth/*",
+  "ALL *",
+] as const
 
 export const ACCOUNT_PATH = "/account"
 const EXCHANGE_PATH = `${DEN_API_PATH}/v1/auth/desktop-handoff/exchange`
@@ -97,6 +112,7 @@ export function createPlatformApp(platform: Platform, options: PlatformAppOption
 
   const staff = staffRoutes(platform, options)
   const account = options.account?.(platform, runtimeFor)
+  const apple = options.apple?.(platform)
   const trustCloudflare = options.trustCloudflare === true
 
   const app = new Hono<{ Bindings: NodeBindings }>()
@@ -107,14 +123,16 @@ export function createPlatformApp(platform: Platform, options: PlatformAppOption
     if (!audience) return c.text("This console does not serve that host name", 421)
     const path = c.req.path
     if (audience === "internal") {
+      if (trustCloudflare && c.req.header("cf-ray")) return c.text("This console does not serve that host name", 421)
       if (under(path, STAFF_API)) return staff.fetch(rebase(c.req.raw, STAFF_API), c.env)
-      if (isStaffPath(path) || under(path, ACCOUNT_PATH)) return c.notFound()
+      if (isStaffPath(path) || under(path, ACCOUNT_PATH) || path === APPLE_NOTIFICATIONS_PATH) return c.notFound()
       return internal.app.fetch(c.req.raw, c.env)
     }
 
     const env: NodeBindings = { incoming: c.env?.incoming, clientIp: publicClientIp(c, trustCloudflare), keepalive: true }
     if (isStaffPath(path)) return c.notFound()
     if (under(path, ACCOUNT_PATH)) return account ? account.fetch(c.req.raw, env) : c.notFound()
+    if (path === APPLE_NOTIFICATIONS_PATH) return apple && c.req.method === "POST" ? apple.fetch(c.req.raw, env) : c.notFound()
     if (path.startsWith("/ui/")) return serveUiFile(c)
     if (path === "/api/runtime-config") return c.json({ denApiUrl: DEN_API_PATH })
     if (path === "/auth/login") return c.redirect(`${ACCOUNT_PATH}/sign-in?${new URLSearchParams({ return_to: c.req.query("return_to") ?? "/" })}`)
