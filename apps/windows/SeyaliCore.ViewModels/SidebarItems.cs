@@ -11,11 +11,12 @@ public sealed record SidebarWorkspace(string Path, string Name, uint Color, bool
     public string Help => IsMissing ? $"{Path} is no longer there. Locate it or remove it from the sidebar." : Path;
 }
 
-public sealed record SidebarSession(EngineSession Value, string WorkspacePath, bool IsSelected, string Age, bool IsBusy, bool InCloud, bool NeedsApproval) : SidebarItem("s:" + Value.Id)
+public sealed record SidebarSession(EngineSession Value, string WorkspacePath, bool IsSelected, string Age, bool IsBusy, bool InCloud, bool NeedsApproval,
+    string? CloudLabel = null) : SidebarItem("s:" + Value.Id)
 {
     public string Title => Value.DisplayTitle;
 
-    public string Help => NeedsApproval ? $"{Title}: waiting for your approval" : InCloud ? $"{Title}: running in the cloud" : Title;
+    public string Help => NeedsApproval ? $"{Title}: waiting for your approval" : InCloud ? $"{Title}: {(CloudLabel ?? "Running in the cloud").ToLowerInvariant()}" : Title;
 }
 
 public sealed record SidebarEmpty(string WorkspacePath) : SidebarItem("e:" + WorkspacePath);

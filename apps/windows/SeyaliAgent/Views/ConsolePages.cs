@@ -334,7 +334,7 @@ public sealed partial class AutomationForm : UserControl
     }
 }
 
-/// <summary>Settings: its own navigation in place of the sidebar, with Preferences, Account and Usage (S2 rows).</summary>
+/// <summary>Settings: its own navigation in place of the sidebar, with Preferences, Account, Usage, iPhone, Cloud and Imported setup (S2 rows).</summary>
 public sealed partial class SettingsView : PanelPage
 {
     private readonly ScrollViewer page = new() { Padding = new Thickness(24) };
@@ -348,7 +348,7 @@ public sealed partial class SettingsView : PanelPage
         split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(220) });
         split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var nav = new StackPanel { Spacing = 2, Padding = new Thickness(8) };
-        foreach (var (target, title, glyph) in new[] { (SettingsPage.Preferences, "Preferences", "\uE9E9"), (SettingsPage.Account, "Account", "\uE77B"), (SettingsPage.Usage, "Usage", "\uE9D9") })
+        foreach (var (target, title, glyph) in Pages)
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
             row.Children.Add(Ui.Icon(glyph));
@@ -363,6 +363,7 @@ public sealed partial class SettingsView : PanelPage
         split.Children.Add(page);
         Body.Child = split;
         model.Usage.PropertyChanged += (_, _) => Render();
+        WatchRemote();
         model.PropertyChanged += (_, e) => { if (e.PropertyName is nameof(AppViewModel.EngineState) or nameof(AppViewModel.Account)) Render(); };
         Loaded += async (_, _) =>
         {
@@ -424,6 +425,15 @@ public sealed partial class SettingsView : PanelPage
                         totals.Children.Add(Row(total.ModelId, $"{total.Tokens.ToString("N0", CultureInfo.CurrentCulture)} tokens", Ui.Text(total.CostMicroUsd is { } cost ? Money.FormatMicroUsd(cost) : "No price", "SeyaliMutedText")));
                     stack.Children.Add(new Border { Style = Ui.Style("SeyaliCard"), Child = totals });
                 }
+                break;
+            case SettingsPage.Phone:
+                RenderPhone(stack);
+                break;
+            case SettingsPage.Cloud:
+                RenderCloud(stack);
+                break;
+            case SettingsPage.ImportedSetup:
+                RenderImportedSetup(stack);
                 break;
         }
         page.Content = stack;

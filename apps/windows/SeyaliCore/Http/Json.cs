@@ -26,7 +26,14 @@ public static class Json
     {
         if (node is not JsonValue v) return null;
         if (v.GetValueKind() != JsonValueKind.Number) return null;
-        return v.TryGetValue<double>(out var d) ? d : null;
+        // A parsed number reads as any type; one built in code reads only as the type it was built with.
+        if (v.TryGetValue<double>(out var d)) return d;
+        if (v.TryGetValue<long>(out var l)) return l;
+        if (v.TryGetValue<int>(out var i)) return i;
+        if (v.TryGetValue<ulong>(out var u)) return u;
+        if (v.TryGetValue<decimal>(out var m)) return (double)m;
+        if (v.TryGetValue<float>(out var f)) return f;
+        return null;
     }
 
     public static long? AsLong(this JsonNode? node)

@@ -29,6 +29,12 @@ public enum SettingsPage
     Preferences,
     Account,
     Usage,
+    /// <summary>What the person's iPhone may reach on this PC.</summary>
+    Phone,
+    /// <summary>Cloud handoff: sessions continue in the cloud while this PC is away.</summary>
+    Cloud,
+    /// <summary>What the open folder brings from other coding agents.</summary>
+    ImportedSetup,
 }
 
 /// <summary>The signed-in member, the console client, the engine and the feature view models. Ported from the Mac app's <c>AppModel</c>.</summary>
@@ -52,6 +58,21 @@ public sealed partial class AppViewModel : ObservableObject
         Artifacts = new ArtifactsViewModel(this);
         Automations = new AutomationsViewModel(this);
         Usage = new UsageViewModel(this);
+        Remote = new RemoteAccessViewModel(env, Engine, Chat, () => ModelOptions);
+        Handoff = new HandoffViewModel(env, Engine, Chat, Remote);
+        Imports = new ImportedSetupViewModel(Engine);
+        Engine.Changed += () =>
+        {
+            Remote.EngineChanged();
+            if (Engine.IsRunning) _ = Imports.RefreshAsync(Chat.Folder);
+        };
+        Imports.Changed += () => _ = Chat.RefreshCommandsAsync();
+        Remote.SignedOutDetected += () => _ = FinishSignOutAsync(revoke: false, "Your sign-in has ended. Sign in again.");
+        Chat.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ChatViewModel.Folder)) _ = Imports.RefreshAsync(Chat.Folder);
+        };
+        BeforeQuit.Add(Handoff.MoveForQuitAsync);
         ConsoleAddressText = env.Settings.ConsoleAddressText;
     }
 
@@ -61,6 +82,12 @@ public sealed partial class AppViewModel : ObservableObject
     public ArtifactsViewModel Artifacts { get; }
     public AutomationsViewModel Automations { get; }
     public UsageViewModel Usage { get; }
+    /// <summary>This PC as a computer the person's iPhone can reach.</summary>
+    public RemoteAccessViewModel Remote { get; }
+    /// <summary>Sessions that continue in the cloud while this PC is away, and come back.</summary>
+    public HandoffViewModel Handoff { get; }
+    /// <summary>What the open folder brings from Claude Code, Codex, Cursor and GitHub Copilot.</summary>
+    public ImportedSetupViewModel Imports { get; }
     /// <summary>Told each time the engine's state changes, so the remote runner and cloud handoff follow it.</summary>
     public event Action? EngineReady;
     /// <summary>Told after sign-in and before sign-out, for the remote runner and cloud handoff.</summary>
@@ -179,6 +206,8 @@ public sealed partial class AppViewModel : ObservableObject
         Chat.Attach(() => ModelOptions);
         await Chat.LoadWorkspacesAsync();
         StartEngine(console, token);
+        Handoff.SignedIn(console, Account?.Organization.Id ?? "", Account?.User.Id ?? "");
+        Remote.SignedIn(console, token, Account?.Organization.Id ?? "");
         SignedIn?.Invoke(console, token, Account);
         await RefreshAccountAsync();
     }
@@ -353,6 +382,9 @@ public sealed partial class AppViewModel : ObservableObject
             }
         }
         SigningOut?.Invoke();
+        Handoff.SignedOut();
+        Remote.SignedOut();
+        Imports.Reset();
         if (env.Settings.SignedInConsole is { } signedIn) env.Secrets.Delete(ConsoleAddress.Origin(signedIn));
         env.Settings.SignedInConsole = null;
         env.Settings.Account = null;
@@ -372,7 +404,11 @@ public sealed partial class AppViewModel : ObservableObject
     }
 
     /// <summary>The app is closing: stop the engine. Cloud handoff runs before this, see the handoff view model.</summary>
-    public void Shutdown() => Engine.Shutdown();
+    public void Shutdown()
+    {
+        Remote.Shutdown();
+        Engine.Shutdown();
+    }
 
     partial void OnAccountChanged(SavedAccount? value)
     {

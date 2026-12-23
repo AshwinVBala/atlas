@@ -164,7 +164,7 @@ public sealed class AppSettings(ISettingsStore store)
         get
         {
             if (Store.Get(RunnerIdKey).AsString() is { Length: >= 8 } saved) return saved;
-            var made = "runner-" + Guid.NewGuid().ToString("N");
+            var made = Remote.RunnerRegistration.NewRunnerId();
             Store.Set(RunnerIdKey, made);
             return made;
         }

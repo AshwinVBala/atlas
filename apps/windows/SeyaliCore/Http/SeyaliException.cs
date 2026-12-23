@@ -146,11 +146,22 @@ public sealed class ConsoleRetry
 }
 
 /// <summary>A transport that waits out a restarting console for requests that repeat safely and sends the rest once.</summary>
-public sealed class ConsoleRetryingTransport(IHttpTransport inner, ConsoleRetry? retry = null) : IHttpTransport
+public sealed class ConsoleRetryingTransport(IHttpTransport inner, ConsoleRetry? retry = null) : IHttpTransport, IFileUploadTransport
 {
     public IHttpTransport Inner { get; } = inner;
     public ConsoleRetry Retry { get; } = retry ?? ConsoleRetry.Standard;
 
     public Task<HttpReply> SendAsync(HttpRequest request, CancellationToken cancellationToken = default) =>
         ConsoleRetry.Repeatable(request) ? Retry.SendAsync(request, Inner, null, cancellationToken) : Inner.SendAsync(request, cancellationToken);
+
+    /// <summary>Sends a file body; a restarting console is waited out the same way, opening the file again each time.</summary>
+    public Task<HttpReply> SendFileAsync(HttpRequest request, string file, CancellationToken cancellationToken = default) =>
+        Inner is IFileUploadTransport uploads
+            ? Retry.SendAsync(request, new FileSender(uploads, file), null, cancellationToken)
+            : Retry.SendAsync(request with { Body = File.ReadAllBytes(file) }, Inner, null, cancellationToken);
+
+    private sealed class FileSender(IFileUploadTransport uploads, string file) : IHttpTransport
+    {
+        public Task<HttpReply> SendAsync(HttpRequest request, CancellationToken cancellationToken = default) => uploads.SendFileAsync(request, file, cancellationToken);
+    }
 }

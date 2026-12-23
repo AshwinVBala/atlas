@@ -5,7 +5,7 @@ using SeyaliCore.Http;
 namespace SeyaliCore.Engine;
 
 /// <summary>The engine's v2 HTTP API (<c>seyali serve</c>), with HTTP Basic auth as user <c>opencode</c> and the launch password.</summary>
-public sealed class EngineClient
+public sealed partial class EngineClient
 {
     public const string Username = "opencode";
 

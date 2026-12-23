@@ -76,7 +76,7 @@ public sealed partial class MainWindow : Window
         if (model is null || closingAfterHandoff) return;
         args.Cancel = true;
         closingAfterHandoff = true;
-        if (Page.Content is ShellView shell) shell.ShowLeaving();
+        if (model.Handoff.ShouldMoveOnQuit && Page.Content is ShellView shell) shell.ShowLeaving();
         await model.QuitAsync();
         model.Shutdown();
         Close();

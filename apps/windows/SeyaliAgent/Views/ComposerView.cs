@@ -126,6 +126,8 @@ public sealed partial class ComposerView : UserControl
             case nameof(ChatViewModel.FocusRequest): editor.Focus(FocusState.Programmatic); break;
         }
         if (e.PropertyName is nameof(ChatViewModel.CanSend) or nameof(ChatViewModel.SendMode) or nameof(ChatViewModel.ModelPillLabel) or nameof(ChatViewModel.SendHelp)) RenderBar();
+        // A session the cloud holds shows the cloud card here instead (T5).
+        if (e.PropertyName == nameof(ChatViewModel.SelectedHeldInCloud)) Visibility = Chat?.SelectedHeldInCloud == true ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void SyncText()

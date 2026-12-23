@@ -4,6 +4,7 @@ import path from "node:path"
 import { serve } from "../../seyali-admin/node_modules/@hono/node-server/dist/index.mjs"
 import { issueKey } from "../../seyali-admin/src/identity.ts"
 import { isRecord, record } from "../../seyali-admin/src/json.ts"
+import { writePolicy } from "../../seyali-admin/src/policy.ts"
 import { updateSettings } from "../../seyali-admin/src/settings.ts"
 import { automationSetup, UPSTREAM } from "../../seyali-admin/test/helpers.ts"
 
@@ -48,6 +49,7 @@ const t = automationSetup(
     : {},
 )
 updateSettings(t.db, { sso: { issuer: "https://accounts.google.com", clientId: "id", clientSecret: "secret", publicUrl: origin } })
+writePolicy(t.db, "agent", { type: "org" }, { mcp: { allowedServers: ["echo"] } })
 
 t.network.handlers.push((url, _init, body) => {
   if (url !== `${UPSTREAM}/chat/completions`) return undefined

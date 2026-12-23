@@ -36,6 +36,8 @@ public sealed record AppEnvironment
     public string? ExtraCertificatesFile { get; init; }
     public string AppVersion { get; init; } = "0.1.0";
     public string UserName { get; init; } = Environment.UserName;
+    /// <summary>The PC's name, as Windows shows it, for the phone's list of computers.</summary>
+    public string ComputerName { get; init; } = Environment.MachineName;
     /// <summary>The console's transport; tests inject one, the app sends over HTTPS with retries.</summary>
     public Func<IHttpTransport>? ConsoleTransport { get; init; }
     /// <summary>The handler for the engine's event stream: no proxy and no cookies.</summary>

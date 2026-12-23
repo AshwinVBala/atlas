@@ -29,7 +29,13 @@ public interface IHttpTransport
     Task<HttpReply> SendAsync(HttpRequest request, CancellationToken cancellationToken = default);
 }
 
-public sealed class HttpClientTransport : IHttpTransport, IDisposable
+/// <summary>A transport that can send a request body straight from a file, so a 100 MB upload is not held in memory.</summary>
+public interface IFileUploadTransport
+{
+    Task<HttpReply> SendFileAsync(HttpRequest request, string file, CancellationToken cancellationToken = default);
+}
+
+public sealed class HttpClientTransport : IHttpTransport, IFileUploadTransport, IDisposable
 {
     private readonly HttpClient client;
 
@@ -48,6 +54,20 @@ public sealed class HttpClientTransport : IHttpTransport, IDisposable
     public async Task<HttpReply> SendAsync(HttpRequest request, CancellationToken cancellationToken = default)
     {
         using var message = ToMessage(request);
+        using var response = await client.SendAsync(message, cancellationToken).ConfigureAwait(false);
+        var body = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+        return new HttpReply((int)response.StatusCode, body, Headers(response));
+    }
+
+    public async Task<HttpReply> SendFileAsync(HttpRequest request, string file, CancellationToken cancellationToken = default)
+    {
+        using var message = ToMessage(request);
+        await using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, useAsync: true);
+        var content = new StreamContent(stream, 1 << 20);
+        foreach (var header in message.Content?.Headers ?? Enumerable.Empty<KeyValuePair<string, IEnumerable<string>>>())
+            content.Headers.TryAddWithoutValidation(header.Key, header.Value);
+        content.Headers.ContentLength = stream.Length;
+        message.Content = content;
         using var response = await client.SendAsync(message, cancellationToken).ConfigureAwait(false);
         var body = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
         return new HttpReply((int)response.StatusCode, body, Headers(response));

@@ -70,6 +70,8 @@ public sealed partial class ChatViewModel : ObservableObject
     public event Action<EngineSession, string?>? SessionDeleted;
     /// <summary>True while a session belongs to the cloud: this PC must not prompt it.</summary>
     public Func<string, bool> IsHeldInCloud { get; set; } = _ => false;
+    /// <summary>Where a session the cloud holds is, in words, for the sidebar: "Running in the cloud".</summary>
+    public Func<string, string?> CloudLabel { get; set; } = _ => null;
     public Func<EngineModelRef?, string?> ModelLabel { get; set; } = model => model?.Id;
 
     public IReadOnlyList<string> Workspaces => WorkspaceList.Paths;
@@ -919,7 +921,7 @@ public sealed partial class ChatViewModel : ObservableObject
             if (sessions.Count == 0 && sessionsByWorkspace.ContainsKey(path)) rows.Add(new SidebarEmpty(path));
             foreach (var session in sessions)
                 rows.Add(new SidebarSession(session, path, session.Id == SelectedSessionID, ChatTurn.RelativeAge(session.Time.Updated, now),
-                    session.IsBusy, IsHeldInCloud(session.Id), waiting.Contains(session.Id)));
+                    session.IsBusy, IsHeldInCloud(session.Id), waiting.Contains(session.Id), CloudLabel(session.Id)));
         }
         if (rows.SequenceEqual(SidebarItems)) return;
         for (var index = 0; index < rows.Count; index++)

@@ -215,7 +215,10 @@ public sealed class WindowsDialogs(MainWindow window) : IDialogs
         return files.Select(file => file.Path).Where(path => !string.IsNullOrEmpty(path)).ToList();
     }
 
-    public void ShowInExplorer(string path) => Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { path }, UseShellExecute = false });
+    /// <summary>Opens a folder in File Explorer, or the folder of a file with the file selected.</summary>
+    public void ShowInExplorer(string path) => Process.Start(File.Exists(path)
+        ? new ProcessStartInfo("explorer.exe") { Arguments = $"/select,\"{path}\"", UseShellExecute = false }
+        : new ProcessStartInfo("explorer.exe") { ArgumentList = { path }, UseShellExecute = false });
 
     public void OpenUrl(Uri url) => _ = Windows.System.Launcher.LaunchUriAsync(url);
 

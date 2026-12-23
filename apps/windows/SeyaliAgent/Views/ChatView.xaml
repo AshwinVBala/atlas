@@ -95,6 +95,9 @@
                 <StackPanel>
                     <local:NoticeBar x:Name="EngineNotice" Text="{x:Bind Model.EngineProblem, Mode=OneWay}" ActionTitle="Restart" />
                     <local:NoticeBar x:Name="ChatNotice" Text="{x:Bind Chat.Notice, Mode=OneWay}" CanDismiss="True" />
+                    <!-- P9: tools found in another agent's setup run only after the person says yes. -->
+                    <local:ImportedToolsPrompt App="{x:Bind Model}" />
+                    <local:HandoffReturnBanner App="{x:Bind Model}" />
                 </StackPanel>
                 <!-- Home: "What do you need done?", the composer and four suggestions. -->
                 <ScrollViewer Grid.Row="1" Visibility="{x:Bind Chat.ShowsConversation, Mode=OneWay, Converter={StaticResource VisibleUnless}}">
@@ -150,6 +153,7 @@
                     </ListView>
                     <StackPanel Grid.Row="1" MaxWidth="800" Padding="24,4,24,16" Spacing="8">
                         <local:PermissionCard Chat="{x:Bind Chat}" />
+                        <local:CloudSessionCard App="{x:Bind Model}" />
                         <local:ComposerView Chat="{x:Bind Chat}" App="{x:Bind Model}" MinLines="2" />
                     </StackPanel>
                 </Grid>

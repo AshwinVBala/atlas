@@ -74,6 +74,7 @@ public partial class App : Application
         window = new MainWindow();
         var environment = WindowsEnvironment.Create(window);
         Model = new AppViewModel(environment);
+        SystemWatcher.Watch(Model, window.DispatcherQueue);
         window.Attach(Model);
         window.Activate();
         pendingLink = LinkFrom(AppInstance.GetCurrent().GetActivatedEventArgs());
