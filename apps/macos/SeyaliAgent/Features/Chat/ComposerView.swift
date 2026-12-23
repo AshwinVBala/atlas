@@ -29,11 +29,6 @@ struct ComposerCard: View {
                 .lineLimit(minLines...12)
                 .focused($focused)
                 .onSubmit { submit() }
-                .onKeyPress(.return, phases: .down) { press in
-                    guard press.modifiers.contains(.shift) else { return .ignored }
-                    NSApp.sendAction(#selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)), to: nil, from: nil)
-                    return .handled
-                }
                 .padding(.horizontal, Theme.Space.lg)
                 .padding(.top, hasImages ? 10 : 14)
                 .padding(.bottom, Theme.Space.sm)
@@ -74,13 +69,21 @@ struct ComposerCard: View {
         }
     }
 
-    /// ⌘V with a copied image attaches it; anything else pastes into the text as usual.
+    /// Keys the text field would otherwise take first: ⌘V with a copied image attaches it (anything else pastes as
+    /// usual), and Shift-Return starts a new line at the cursor instead of sending. The field's text editor handles
+    /// Return before SwiftUI's key handlers run, so this has to happen before the event reaches it.
     private func installPasteMonitor() {
         guard pasteMonitor == nil else { return }
         let chat = model.chat
         pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            let command = event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
-            guard command, event.charactersIgnoringModifiers == "v" else { return event }
+            let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if modifiers == .shift, event.keyCode == 36 || event.keyCode == 76 {
+                let focused = MainActor.assumeIsolated { chat.composerFocused }
+                guard focused, let editor = event.window?.firstResponder as? NSTextView else { return event }
+                editor.insertNewlineIgnoringFieldEditor(nil)
+                return nil
+            }
+            guard modifiers == .command, event.charactersIgnoringModifiers == "v" else { return event }
             let attached = MainActor.assumeIsolated { chat.composerFocused && chat.pasteImages(from: .general) }
             return attached ? nil : event
         }
