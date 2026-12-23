@@ -105,6 +105,10 @@ or `n`, so Guard drops the first four and refuses `n` above 1, as it refuses aud
 turns is not sent back to OpenAI. OpenAI's errors reach the client with their status. Every other provider receives
 the Chat Completions request as sent.
 
+Some self-hosted servers refuse request fields they don't support, such as `reasoning_effort` or `temperature`,
+with an error that doesn't say which. **Refused fields** on a provider lists optional fields Guard leaves out of
+every request to that provider only. Leaving out `stream_options` stops token counts for streamed replies.
+
 Upgrading from a console with a single model endpoint turns it into the first provider, key included.
 
 **Images.** The table of models on **Model providers** has an **Accepts images** switch for each model. It starts on

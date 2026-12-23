@@ -172,7 +172,7 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
   })
   app.patch("/providers/:id", can("owners.manage"), async (c) => {
     const provider = updateProvider(db, c.req.param("id"), await c.req.json())
-    log(c, "provider.updated", provider.name, { id: provider.id, enabled: provider.enabled, imageInput: provider.imageInput })
+    log(c, "provider.updated", provider.name, { id: provider.id, enabled: provider.enabled, imageInput: provider.imageInput, omitFields: provider.omitFields })
     void warmCatalog(db, fetcher).catch(() => undefined)
     return c.json({ provider: redactProvider(provider) })
   })

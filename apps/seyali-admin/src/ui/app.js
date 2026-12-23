@@ -687,7 +687,8 @@ async function providers(main) {
         el("td", {}, p.kind === "vertex" ? "Vertex AI" : "OpenAI-compatible"),
         el("td", { class: "muted" }, p.kind === "vertex" ? `${p.vertex.project} · ${p.vertex.location}` : p.baseURL),
         el("td", {}, p.prefix ? `${p.prefix}/` : ""),
-        el("td", {}, p.models.length ? p.models.join(", ") : el("span", { class: "muted" }, "listed by the provider")),
+        el("td", {}, p.models.length ? p.models.join(", ") : el("span", { class: "muted" }, "listed by the provider"),
+          p.omitFields.length ? el("div", { class: "muted" }, `Leaves out: ${p.omitFields.join(", ")}`) : null),
         el("td", {}, p.enabled ? el("span", { class: "chip ok" }, "on") : el("span", { class: "chip" }, "off")),
         el("td", { class: "row" },
           el("button", { onclick: () => act(async () => {
@@ -695,6 +696,7 @@ async function providers(main) {
             toast(result.ok ? `${p.name}: ${result.models.length} models` : `${p.name}: ${result.message}`, !result.ok)
           }) }, "Test"),
           editable ? el("button", { onclick: () => act(() => api("PATCH", `/providers/${p.id}`, { enabled: !p.enabled }), p.enabled ? "Provider turned off" : "Provider turned on") }, p.enabled ? "Turn off" : "Turn on") : null,
+          editable ? el("button", { onclick: () => setOmitFields(p) }, "Refused fields") : null,
           editable ? el("button", { class: "danger", onclick: () => confirm(`Remove ${p.name}?`) && act(() => api("DELETE", `/providers/${p.id}`), "Provider removed") }, "Remove") : null,
         ),
       )),
@@ -746,6 +748,13 @@ async function providers(main) {
       models: lines(modelList.value),
     }), "Provider added") }, "Add provider"),
   )
+}
+
+function setOmitFields(provider) {
+  const answer = prompt(`Request fields ${provider.name} refuses, which Guard leaves out of every request to it (comma-separated). Leaving out stream_options stops token counts for streamed replies. Allowed: reasoning_effort, temperature, top_p, parallel_tool_calls, tool_choice, stream_options, max_tokens, max_completion_tokens, seed, stop, presence_penalty, frequency_penalty, logprobs, top_logprobs, response_format, user, verbosity`, provider.omitFields.join(", "))
+  if (answer === null) return
+  const omitFields = answer.split(",").map((item) => item.trim()).filter(Boolean)
+  return act(() => api("PATCH", `/providers/${provider.id}`, { omitFields }), omitFields.length ? `${provider.name} leaves out ${omitFields.join(", ")}` : `${provider.name} gets every field`)
 }
 
 function setImageInput(list, model, images) {

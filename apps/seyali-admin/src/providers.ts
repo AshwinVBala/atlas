@@ -23,6 +23,26 @@ const VertexSchema = z.object({
   serviceAccount: z.string().min(1),
 })
 
+export const OMITTABLE_FIELDS = [
+  "reasoning_effort",
+  "temperature",
+  "top_p",
+  "parallel_tool_calls",
+  "tool_choice",
+  "stream_options",
+  "max_tokens",
+  "max_completion_tokens",
+  "seed",
+  "stop",
+  "presence_penalty",
+  "frequency_penalty",
+  "logprobs",
+  "top_logprobs",
+  "response_format",
+  "user",
+  "verbosity",
+] as const
+
 export const ProviderSchema = z
   .object({
     name: z.string().trim().min(1).max(80),
@@ -33,6 +53,7 @@ export const ProviderSchema = z
     prefix: z.string().trim().toLowerCase().regex(prefixPattern, "Use lowercase letters, digits, dots, dashes or underscores").nullable().default(null),
     models: z.array(z.string().trim().min(1).max(200)).max(500).default([]),
     imageInput: z.record(z.string().trim().min(1).max(200), z.boolean()).default({}),
+    omitFields: z.array(z.enum(OMITTABLE_FIELDS)).max(OMITTABLE_FIELDS.length).default([]),
     enabled: z.boolean().default(true),
   })
   .superRefine((provider, context) => {
@@ -152,6 +173,7 @@ function configOf(provider: Provider): ProviderConfig {
     prefix: provider.prefix,
     models: provider.models,
     imageInput: provider.imageInput,
+    omitFields: provider.omitFields,
     enabled: provider.enabled,
   }
 }
@@ -191,8 +213,10 @@ export function usesOpenAIResponses(provider: Provider) {
 export type UpstreamRequest = { api: "responses" | "chat"; url: string; body: Record<string, unknown> }
 
 export function upstreamRequest(provider: Provider, body: Record<string, unknown>, model: string): UpstreamRequest {
-  if (usesOpenAIResponses(provider)) return { api: "responses", url: `${providerBase(provider)}/responses`, body: toResponsesRequest(body, model) }
-  return { api: "chat", url: `${providerBase(provider)}/chat/completions`, body: { ...body, model } }
+  const omitted = new Set<string>(provider.omitFields)
+  const sent = omitted.size ? Object.fromEntries(Object.entries(body).filter(([key]) => !omitted.has(key))) : body
+  if (usesOpenAIResponses(provider)) return { api: "responses", url: `${providerBase(provider)}/responses`, body: toResponsesRequest(sent, model) }
+  return { api: "chat", url: `${providerBase(provider)}/chat/completions`, body: { ...sent, model } }
 }
 
 const tokens = new Map<string, { token: string; expiresAt: number }>()

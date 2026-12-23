@@ -169,3 +169,22 @@ test("a list older than a minute is served at once and refreshed behind, and a f
   const asked = t.network.calls.filter((call) => call.url === `${OPENAI}/models`).length
   assert.ok(asked >= 2, "the stale list was refreshed in the background")
 })
+
+test("a provider can leave out request fields it refuses, and only that provider", async () => {
+  const t = setup()
+  vendors(t)
+  const created = (await (await t.admin("POST", "/providers", { name: "Cyber", kind: "openai", baseURL: OPENAI, apiKey: "sk-cyber", prefix: "cyber", models: ["gpt-5"] })).json()) as { provider: { id: string } }
+  const patched = await t.admin("PATCH", `/providers/${created.provider.id}`, { omitFields: ["reasoning_effort", "temperature"] })
+  assert.equal(patched.status, 200)
+  assert.equal((await t.admin("PATCH", `/providers/${created.provider.id}`, { omitFields: ["model"] })).status, 400, "only optional request fields can be left out")
+  const dev = t.member("dev@paraframes.org")
+  const request = { messages: [{ role: "user", content: "hi" }], reasoning_effort: "medium", temperature: 0.2, max_tokens: 20, tools: [] }
+
+  assert.equal((await t.guard(dev.key, "/chat/completions", { model: "cyber/gpt-5", ...request })).status, 200)
+  const sent = t.network.calls.findLast((item) => item.url === `${OPENAI}/chat/completions`)?.body as Record<string, unknown>
+  assert.deepEqual(["reasoning_effort" in sent, "temperature" in sent, sent.max_tokens, sent.model], [false, false, 20, "gpt-5"])
+
+  await t.guard(dev.key, "/chat/completions", { model: "qwen-coder", ...request })
+  const other = t.network.calls.findLast((item) => item.url.endsWith("/chat/completions") && item.url !== `${OPENAI}/chat/completions`)?.body as Record<string, unknown>
+  assert.deepEqual([other.reasoning_effort, other.temperature], ["medium", 0.2], "other providers get the request as sent")
+})
