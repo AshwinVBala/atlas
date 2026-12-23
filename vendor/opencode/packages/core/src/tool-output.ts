@@ -12,6 +12,13 @@ import { State } from "./state.js"
 
 export const MAX_LINES = 2_000
 export const MAX_BYTES = 50 * 1024 // 50 KiB
+/**
+ * Share of a model's prompt window one tool result may fill, so a single read or search cannot fill a small window by
+ * itself and the model still sees the result before compaction. It binds only for windows under 64k tokens; larger
+ * ones keep `MAX_BYTES`.
+ */
+export const WINDOW_SHARE = 0.2
+const BYTES_PER_TOKEN = 4
 export const RETENTION = Duration.days(7)
 export const DIRECTORY = "tool-output"
 
@@ -28,8 +35,16 @@ export type Editor = {
   configure: (limits: Partial<Limits>) => void
 }
 
+/** The most bytes one tool result may hold for a model whose prompt holds `window` tokens. Unlimited when unknown. */
+export const windowBytes = (window: number | undefined) =>
+  window !== undefined && window > 0 ? Math.floor(window * WINDOW_SHARE) * BYTES_PER_TOKEN : Number.POSITIVE_INFINITY
+
 export interface Interface extends State.Transformable<Editor> {
-  readonly truncate: (result: Result) => Effect.Effect<Result>
+  /**
+   * Cuts a result past the configured limits, or past `windowBytes(window)` when the model's prompt `window` is given,
+   * and saves the whole output to a file. A result its tool already bounded is cut only to fit the window.
+   */
+  readonly truncate: (result: Result, window?: number) => Effect.Effect<Result>
   /** Writes bytes the model cannot receive inline to a retained file and returns its path. */
   readonly save: (bytes: Uint8Array, extension: string) => Effect.Effect<string>
   readonly cleanup: () => Effect.Effect<void>
@@ -80,8 +95,9 @@ const layer = Layer.effect(
       }),
     })
 
-    const truncate = Effect.fnUntraced(function* (result: Result) {
-      if (result.metadata?.truncated !== undefined) return result
+    const truncate = Effect.fnUntraced(function* (result: Result, window?: number) {
+      const fits = windowBytes(window)
+      if (result.metadata?.truncated !== undefined && fits === Number.POSITIVE_INFINITY) return result
       const content = result.content
       // A line break joins text parts unless the text before already ends in one.
       const text = content.reduce(
@@ -93,9 +109,12 @@ const layer = Layer.effect(
               : `${joined}\n${item.text}`,
         "",
       )
-      const limits = state.get()
+      const bytes = Buffer.byteLength(text, "utf-8")
+      if (result.metadata?.truncated !== undefined && bytes <= fits) return result
+      const configured = state.get()
+      const limits = { maxLines: configured.maxLines, maxBytes: Math.min(configured.maxBytes, fits) }
       const totalLines = countLines(text)
-      if (totalLines <= limits.maxLines && Buffer.byteLength(text, "utf-8") <= limits.maxBytes)
+      if (totalLines <= limits.maxLines && bytes <= limits.maxBytes)
         return { ...result, metadata: { ...result.metadata, truncated: false } }
 
       // Cut once, at the line or byte limit, whichever comes first, so a line too long for the space left shows its

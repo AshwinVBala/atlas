@@ -109,6 +109,15 @@ Some self-hosted servers refuse request fields they don't support, such as `reas
 with an error that doesn't say which. **Refused fields** on a provider lists optional fields Guard leaves out of
 every request to that provider only. Leaving out `stream_options` stops token counts for streamed replies.
 
+**Model limits.** The table of models has **Context** and **Max output** for each model, in tokens, kept with the
+provider under the model's own name (`modelLimits`, such as `{"seyali-cyber": {"context": 16384, "output": 1024}}`).
+Empty means unknown. The context window is at least 1,024 tokens and the output limit is less than it. Guard's
+`/v1/models` publishes them as `context_window` and `max_output_tokens`, and the desktop provider list as the model's
+`limit`, so Seyali Agent sizes its requests, output limit and compaction to the model. Guard also enforces the output
+limit on every request to that model: a larger `max_tokens` or `max_completion_tokens` is lowered to it, and a request
+that names none gets `max_tokens` set to it, or `max_completion_tokens` when the provider refuses `max_tokens`. For
+OpenAI's Responses API the limit goes out as `max_output_tokens`. See [docs/model-limits.md](docs/model-limits.md).
+
 Upgrading from a console with a single model endpoint turns it into the first provider, key included.
 
 **Images.** The table of models on **Model providers** has an **Accepts images** switch for each model. It starts on

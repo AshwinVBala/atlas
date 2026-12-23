@@ -142,6 +142,12 @@ export interface DiscoveredModel {
   readonly name?: string
   /** What the model reads, from the endpoint's `input_modalities` (e.g. `["text", "image"]`). Unset when not said. */
   readonly input?: readonly string[]
+  /**
+   * The model's context window and most output in tokens, from the endpoint's `context_window` and
+   * `max_output_tokens` (the Seyali Admin Console's names), or the `context_length`, `max_model_len` and
+   * `max_completion_tokens` other servers use. Holds only what the endpoint says; unset when it says neither.
+   */
+  readonly limit?: { readonly context?: number; readonly output?: number }
 }
 
 const MODALITIES = new Set(["text", "image", "audio", "video", "pdf"])
@@ -150,6 +156,24 @@ function inputModalities(item: object): readonly string[] | undefined {
   if (!("input_modalities" in item) || !Array.isArray(item.input_modalities)) return undefined
   const input = item.input_modalities.filter((value: unknown): value is string => typeof value === "string" && MODALITIES.has(value))
   return input.includes("text") ? [...new Set(input)] : undefined
+}
+
+const CONTEXT_FIELDS = ["context_window", "context_length", "max_model_len"]
+const OUTPUT_FIELDS = ["max_output_tokens", "max_completion_tokens"]
+
+function tokens(item: object, fields: readonly string[]) {
+  for (const field of fields) {
+    const value: unknown = (item as Record<string, unknown>)[field]
+    if (typeof value === "number" && Number.isInteger(value) && value > 0) return value
+  }
+  return undefined
+}
+
+function limitOf(item: object): DiscoveredModel["limit"] {
+  const context = tokens(item, CONTEXT_FIELDS)
+  const output = tokens(item, OUTPUT_FIELDS)
+  if (context === undefined && output === undefined) return undefined
+  return { ...(context ? { context } : {}), ...(output ? { output } : {}) }
 }
 
 /**
@@ -179,7 +203,8 @@ export async function discoverModels(
       if (typeof item !== "object" || item === null || !("id" in item) || typeof item.id !== "string") return []
       const name = "name" in item && typeof item.name === "string" && item.name.trim() ? item.name : undefined
       const input = inputModalities(item)
-      return [{ id: item.id, ...(name ? { name } : {}), ...(input ? { input } : {}) }]
+      const limit = limitOf(item)
+      return [{ id: item.id, ...(name ? { name } : {}), ...(input ? { input } : {}), ...(limit ? { limit } : {}) }]
     })
   } catch {
     return []
@@ -191,7 +216,8 @@ export async function discoverModels(
  * `modelApiKey`) and the comma-separated `PARAFRAMES_MODELS`, or else the `discovered` models. It ranks
  * below every config file, so `~/.config/seyali/opencode.json` can add or rename models. Undefined without a base URL.
  * A discovered model whose endpoint says what it reads gets those input capabilities, so the engine replaces an image
- * with a note for a model that cannot see it instead of sending it.
+ * with a note for a model that cannot see it instead of sending it. One whose endpoint gives its context window or most
+ * output gets that limit, so requests, their output limit and compaction fit the model.
  */
 export function providerDocument(
   env: NodeJS.ProcessEnv = process.env,
@@ -205,7 +231,11 @@ export function providerDocument(
   const models = Object.fromEntries(
     (named.length ? named : discovered).map((model) => [
       model.id,
-      { name: model.name ?? model.id, ...(model.input ? { capabilities: { input: model.input } } : {}) },
+      {
+        name: model.name ?? model.id,
+        ...(model.input ? { capabilities: { input: model.input } } : {}),
+        ...(model.limit ? { limit: model.limit } : {}),
+      },
     ]),
   )
   return JSON.stringify({

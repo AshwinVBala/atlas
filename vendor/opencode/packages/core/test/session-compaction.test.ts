@@ -947,6 +947,67 @@ it.effect("compaction keeps no tail when the newest message alone exceeds keep",
   }),
 )
 
+it.effect("a 16k window with a 1k reply limit compacts into a request, reply and tail that fit it", () =>
+  Effect.gen(function* () {
+    requests = []
+    const session = yield* insertSession(Session.ID.make("ses_small_window"))
+    const small = { context: 16_384, output: 1_024 }
+    const context = (messages: readonly SessionMessage.Info[]) => ({
+      ...loaded(session, messages),
+      model: { ...resolved, limit: small },
+    })
+    // 15% of the window stays free: the ceiling is 13,927 tokens. The newest exchange is about 3.8k tokens.
+    const recent = `Recent ${"x".repeat(15_000)}`
+    const messages = [
+      textUser(`Earlier ${"y".repeat(20_000)}`),
+      measured("Earlier answer", 6_000),
+      textUser(recent),
+      measured("Recent answer", 13_900),
+    ]
+    yield* storeMessages(session.id, messages)
+    const compaction = yield* SessionCompaction.Service
+    expect(yield* compaction.compact({ reason: "auto", context: context(messages) })).toEqual({ status: "completed" })
+
+    expect(requests).toHaveLength(1)
+    // The reply stays within the model's output limit, and the whole conversation, which leaves no room for a
+    // conversation longer than its estimate, is not sent: only the history before the kept tail.
+    expect(requests[0]?.maxTokens).toBeLessThanOrEqual(1_024)
+    const sent = JSON.stringify(requests[0]?.messages)
+    expect(sent).toContain("Earlier yyyy")
+    expect(sent).not.toContain("Recent xxxx")
+    expect(Token.estimate(sent)).toBeLessThan(13_927)
+
+    // The tail kept beside the summary is at most a quarter of the window, so the next request starts well below the
+    // ceiling instead of compacting again at once.
+    const stored = (yield* (yield* SessionStore.Service).context(session.id))[0]
+    if (stored?.type !== "compaction" || stored.status !== "completed") return yield* Effect.die("compaction missing")
+    const kept = SessionRecentText.kept(stored)
+    expect(kept).toContain("Recent xxxx")
+    expect(Token.estimate(kept)).toBeLessThanOrEqual(4_096)
+  }),
+)
+
+it.effect("a small window keeps no tail when the newest message alone is over a quarter of it", () =>
+  Effect.gen(function* () {
+    requests = []
+    const session = yield* insertSession(Session.ID.make("ses_small_window_large_tail"))
+    const messages = [
+      textUser("Earlier question"),
+      measured("Earlier answer", 2_000),
+      textUser(`Latest ${"x".repeat(20_000)}`),
+      measured("Latest answer", 14_000),
+    ]
+    yield* storeMessages(session.id, messages)
+    const compaction = yield* SessionCompaction.Service
+    const context = { ...loaded(session, messages), model: { ...resolved, limit: { context: 16_384, output: 1_024 } } }
+    expect(yield* compaction.compact({ reason: "auto", context })).toEqual({ status: "completed" })
+    const stored = (yield* (yield* SessionStore.Service).context(session.id))[0]
+    if (stored?.type !== "compaction" || stored.status !== "completed") return yield* Effect.die("compaction missing")
+    expect(Token.estimate(SessionRecentText.kept(stored))).toBeLessThanOrEqual(4_096)
+    expect(SessionRecentText.kept(stored)).not.toContain("Latest xxxx")
+  }),
+)
+
 it.effect("compaction lowers the output limit when it sends a request it could not shrink", () =>
   Effect.gen(function* () {
     requests = []

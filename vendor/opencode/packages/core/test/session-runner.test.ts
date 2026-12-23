@@ -3753,8 +3753,9 @@ describe("SessionRunnerLLM", () => {
     yield* s.llm.push(...Array.from({ length: 16 }, (_, index) => TestLLM.text(`Answer ${index}`, `answer-${index}`)))
     yield* Effect.forEach(
       Array.from({ length: 16 }, (_, index) => index),
-      (index) => s.runPrompt(`Request ${index}: ${"x".repeat(8_000)}`),
+      (index) => s.runPrompt(`Request ${index}: ${"x".repeat(6_000)}`),
     )
+    // A 7k window keeps at most a quarter of it beside the summary: the newest exchange.
     s.currentModel = testModel("smaller-history", { context: 7_000, output: 1_000 })
     s.requests.length = 0
     yield* s.llm.push(TestLLM.text("## Objective\n- Recovered", "summary"))
@@ -3765,7 +3766,8 @@ describe("SessionRunnerLLM", () => {
     expect(s.requests).toHaveLength(1)
     expect(userTexts(s.requests[0])[0]).toContain("older exchanges omitted")
     expect(userTexts(s.requests[0])[0]).not.toContain("Request 0:")
-    // The newest exchanges are the retained tail, so shrinking drops only exchanges before them.
+    // The newest exchange is the retained tail, so shrinking drops only exchanges before it.
+    expect(userTexts(s.requests[0])[0]).toContain("Request 14:")
     expect(userTexts(s.requests[0])[0]).not.toContain("Request 15:")
     expect((yield* s.messages).find((message) => message.id === compaction.id)).toMatchObject({
       status: "completed",
@@ -3868,10 +3870,11 @@ describe("SessionRunnerLLM", () => {
 
     const context = yield* store.context(sessionID)
     expect(context.map((message) => message.type)).toEqual(["compaction", "assistant"])
+    // A 4k window keeps the newest 1k tokens beside the summary, which reach back into the earlier answer.
     expect(context[0]).toMatchObject({
       type: "compaction",
       summary: "## Objective\n- Preserve the task",
-      metadata: { recent: `[User]: ${"Recent exact request ".repeat(180)}` },
+      metadata: { recent: `[Assistant]: Earlier answer\n\n[User]: ${"Recent exact request ".repeat(180)}` },
     })
     // Only a reference to the kept messages is stored; history rebuilds their text.
     const db = (yield* Database.Service).db
@@ -3884,8 +3887,8 @@ describe("SessionRunnerLLM", () => {
     const kept = yield* db
       .select()
       .from(SessionMessageTable)
-      .where(sql`${SessionMessageTable.session_id} = ${sessionID} and ${SessionMessageTable.type} = 'user'`)
-      .orderBy(desc(SessionMessageTable.seq))
+      .where(sql`${SessionMessageTable.session_id} = ${sessionID} and ${SessionMessageTable.type} = 'assistant'`)
+      .orderBy(asc(SessionMessageTable.seq))
       .get()
       .pipe(Effect.orDie)
     expect(stored?.data).toMatchObject({ metadata: { keepID: kept?.id } })

@@ -703,18 +703,25 @@ async function providers(main) {
     ),
     failures.length ? el("p", { class: "muted" }, failures.map((f) => `${f.provider}: ${f.message}`).join(" · ")) : null,
     el("h2", {}, "Models the providers offer"),
-    el("p", { class: "muted" }, "Before access rules. Who may use each model is set in Agent & models. Accepts images decides whether Seyali Agent sends pictures people attach to that model; it starts on for OpenAI's gpt-4o, gpt-4.1, gpt-5 and gpt-6 models and off for the rest. Turn it on only for models that read images."),
+    el("p", { class: "muted" }, "Before access rules. Who may use each model is set in Agent & models. Accepts images decides whether Seyali Agent sends pictures people attach to that model; it starts on for OpenAI's gpt-4o, gpt-4.1, gpt-5 and gpt-6 models and off for the rest. Turn it on only for models that read images. Context and Max output are the model's limits in tokens, which Seyali Agent plans its requests around; Guard lowers any request for more output than Max output to it, and asks for Max output when a request names no limit. Leave them empty when unknown."),
     models.length
       ? el("table", {},
-          el("tr", {}, ["Model", "Provider", "Accepts images"].map((h) => el("th", {}, h))),
-          models.map((m) => el("tr", {},
-            el("td", {}, m.id),
-            el("td", {}, m.provider),
-            el("td", {}, el("label", { class: "row" },
-              el("input", { type: "checkbox", checked: m.images, disabled: !editable, onchange: (event) => setImageInput(list, m, event.target.checked) }),
-              m.imagesSetByAdmin ? "set by an owner" : el("span", { class: "muted" }, "default"),
-            )),
-          )),
+          el("tr", {}, ["Model", "Provider", "Accepts images", "Context", "Max output"].map((h) => el("th", {}, h))),
+          models.map((m) => {
+            const limit = (value, min) => el("input", { type: "number", min, step: 1, value: value ?? "", placeholder: "unknown", disabled: !editable, onchange: () => setModelLimits(list, m, context.value, output.value) })
+            const context = limit(m.context, 1024)
+            const output = limit(m.output, 1)
+            return el("tr", {},
+              el("td", {}, m.id),
+              el("td", {}, m.provider),
+              el("td", {}, el("label", { class: "row" },
+                el("input", { type: "checkbox", checked: m.images, disabled: !editable, onchange: (event) => setImageInput(list, m, event.target.checked) }),
+                m.imagesSetByAdmin ? "set by an owner" : el("span", { class: "muted" }, "default"),
+              )),
+              el("td", {}, context),
+              el("td", {}, output),
+            )
+          }),
         )
       : el("p", { class: "muted" }, "None yet. Add a provider below."),
   )
@@ -755,6 +762,17 @@ function setOmitFields(provider) {
   if (answer === null) return
   const omitFields = answer.split(",").map((item) => item.trim()).filter(Boolean)
   return act(() => api("PATCH", `/providers/${provider.id}`, { omitFields }), omitFields.length ? `${provider.name} leaves out ${omitFields.join(", ")}` : `${provider.name} gets every field`)
+}
+
+function setModelLimits(list, model, context, output) {
+  const provider = list.find((p) => p.id === model.providerId)
+  if (!provider) return
+  const tokens = (value) => value.trim() === "" ? null : Number(value)
+  const limits = { context: tokens(context), output: tokens(output) }
+  const others = Object.fromEntries(Object.entries(provider.modelLimits).filter(([upstream]) => upstream !== model.upstream))
+  const modelLimits = limits.context === null && limits.output === null ? others : { ...others, [model.upstream]: limits }
+  const said = [limits.context === null ? null : `${limits.context} context`, limits.output === null ? null : `at most ${limits.output} output`].filter(Boolean).join(", ")
+  return act(() => api("PATCH", `/providers/${provider.id}`, { modelLimits }), said ? `${model.id}: ${said}` : `${model.id}: limits unknown`)
 }
 
 function setImageInput(list, model, images) {

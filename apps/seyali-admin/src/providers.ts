@@ -43,6 +43,13 @@ export const OMITTABLE_FIELDS = [
   "verbosity",
 ] as const
 
+export const ModelLimitsSchema = z.object({
+  context: z.number().int().min(1024).nullable().default(null),
+  output: z.number().int().min(1).nullable().default(null),
+})
+
+export type ModelLimits = z.infer<typeof ModelLimitsSchema>
+
 export const ProviderSchema = z
   .object({
     name: z.string().trim().min(1).max(80),
@@ -53,6 +60,7 @@ export const ProviderSchema = z
     prefix: z.string().trim().toLowerCase().regex(prefixPattern, "Use lowercase letters, digits, dots, dashes or underscores").nullable().default(null),
     models: z.array(z.string().trim().min(1).max(200)).max(500).default([]),
     imageInput: z.record(z.string().trim().min(1).max(200), z.boolean()).default({}),
+    modelLimits: z.record(z.string().trim().min(1).max(200), ModelLimitsSchema).default({}),
     omitFields: z.array(z.enum(OMITTABLE_FIELDS)).max(OMITTABLE_FIELDS.length).default([]),
     enabled: z.boolean().default(true),
   })
@@ -63,6 +71,10 @@ export const ProviderSchema = z
       else if (!ServiceAccountSchema.safeParse(safeJson(provider.vertex.serviceAccount)).success)
         context.addIssue({ code: "custom", path: ["vertex", "serviceAccount"], message: "Paste the service account's JSON key" })
       if (!provider.models.length) context.addIssue({ code: "custom", path: ["models"], message: "List the Vertex AI models to offer, such as google/gemini-2.5-pro" })
+    }
+    for (const [model, limits] of Object.entries(provider.modelLimits)) {
+      if (limits.context !== null && limits.output !== null && limits.output >= limits.context)
+        context.addIssue({ code: "custom", path: ["modelLimits", model, "output"], message: `Max output for ${model} must be less than its context window` })
     }
   })
 
@@ -80,6 +92,7 @@ export interface CatalogEntry {
   provider: Provider
   images: boolean
   imagesSetByAdmin: boolean
+  limits: ModelLimits
 }
 
 const IMAGE_MODEL_PATTERN = /^(gpt-4o|gpt-4\.1|gpt-5|gpt-6)/
@@ -103,6 +116,20 @@ function entryOf(provider: Provider, upstream: string): CatalogEntry {
     provider,
     images: acceptsImages(provider, upstream),
     imagesSetByAdmin: provider.imageInput[upstream] !== undefined,
+    limits: provider.modelLimits[upstream] ?? { context: null, output: null },
+  }
+}
+
+export function engineLimit(entry: CatalogEntry) {
+  const { context, output } = entry.limits
+  if (context === null && output === null) return {}
+  return { limit: { ...(context === null ? {} : { context }), ...(output === null ? {} : { output }) } }
+}
+
+export function publishedLimits(entry: CatalogEntry) {
+  return {
+    ...(entry.limits.context === null ? {} : { context_window: entry.limits.context }),
+    ...(entry.limits.output === null ? {} : { max_output_tokens: entry.limits.output }),
   }
 }
 
@@ -173,6 +200,7 @@ function configOf(provider: Provider): ProviderConfig {
     prefix: provider.prefix,
     models: provider.models,
     imageInput: provider.imageInput,
+    modelLimits: provider.modelLimits,
     omitFields: provider.omitFields,
     enabled: provider.enabled,
   }
@@ -212,9 +240,25 @@ export function usesOpenAIResponses(provider: Provider) {
 
 export type UpstreamRequest = { api: "responses" | "chat"; url: string; body: Record<string, unknown> }
 
+const OUTPUT_FIELDS = ["max_tokens", "max_completion_tokens"] as const
+
+function cappedOutput(body: Record<string, unknown>, sent: Record<string, unknown>, cap: number | null, omitted: Set<string>) {
+  if (cap === null) return sent
+  const asked = OUTPUT_FIELDS.flatMap((field) => {
+    const value = body[field]
+    return typeof value === "number" && value > 0 ? [value] : []
+  })
+  const allowed = Math.min(cap, ...asked)
+  const kept = OUTPUT_FIELDS.filter((field) => !omitted.has(field))
+  const present = kept.filter((field) => typeof sent[field] === "number")
+  const fields = present.length ? present : kept.slice(0, 1)
+  return { ...sent, ...Object.fromEntries(fields.map((field) => [field, allowed])) }
+}
+
 export function upstreamRequest(provider: Provider, body: Record<string, unknown>, model: string): UpstreamRequest {
   const omitted = new Set<string>(provider.omitFields)
-  const sent = omitted.size ? Object.fromEntries(Object.entries(body).filter(([key]) => !omitted.has(key))) : body
+  const filtered = omitted.size ? Object.fromEntries(Object.entries(body).filter(([key]) => !omitted.has(key))) : body
+  const sent = cappedOutput(body, filtered, provider.modelLimits[model]?.output ?? null, omitted)
   if (usesOpenAIResponses(provider)) return { api: "responses", url: `${providerBase(provider)}/responses`, body: toResponsesRequest(sent, model) }
   return { api: "chat", url: `${providerBase(provider)}/chat/completions`, body: { ...sent, model } }
 }

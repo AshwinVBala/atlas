@@ -224,6 +224,39 @@ describe("Paraframes model discovery", () => {
     expect(configured["older"]?.capabilities).toBeUndefined()
   })
 
+  test("keeps each model's context window and output limit, so requests and compaction fit the model", async () => {
+    const models = await Paraframes.discoverModels(
+      env,
+      answering(200, {
+        object: "list",
+        data: [
+          { id: "seyali-cyber", context_window: 16_384, max_output_tokens: 1_024 },
+          { id: "vllm", max_model_len: 32_768 },
+          { id: "router", context_length: 128_000, max_completion_tokens: 8_192 },
+          { id: "output-only", max_output_tokens: 2_048 },
+          { id: "odd", context_window: "16k", max_output_tokens: -1 },
+          { id: "fraction", context_window: 1.5 },
+          { id: "older" },
+        ],
+      }),
+    )
+    expect(models).toEqual([
+      { id: "seyali-cyber", limit: { context: 16_384, output: 1_024 } },
+      { id: "vllm", limit: { context: 32_768 } },
+      { id: "router", limit: { context: 128_000, output: 8_192 } },
+      { id: "output-only", limit: { output: 2_048 } },
+      { id: "odd" },
+      { id: "fraction" },
+      { id: "older" },
+    ])
+    const info = decode(JSON.parse(Paraframes.providerDocument(env, models) ?? "{}"))
+    const configured = info.providers?.paraframes?.models ?? {}
+    expect(configured["seyali-cyber"]?.limit).toMatchObject({ context: 16_384, output: 1_024 })
+    expect(configured["output-only"]?.limit).toMatchObject({ output: 2_048 })
+    expect(configured["output-only"]?.limit?.context).toBeUndefined()
+    expect(configured["older"]?.limit).toBeUndefined()
+  })
+
   test("lists nothing for a revoked key, a foreign host, or when the models are named", async () => {
     const never = (async () => {
       throw new Error("must not be called")
@@ -410,6 +443,27 @@ describe("Paraframes host allowlist in the policy plugin", () => {
       const paraframes = Provider.ID.make("paraframes")
       expect((yield* models.get(paraframes, Model.ID.make("gpt-5")))?.capabilities.input).toEqual(["text", "image"])
       expect((yield* models.get(paraframes, Model.ID.make("qwen3-coder")))?.capabilities.input).toEqual(["text"])
+    }),
+  )
+
+  it.effect("gives discovered models the context window and output limit the console reports", () =>
+    Effect.gen(function* () {
+      const models = yield* Model.Service
+      const plugin = yield* Plugin.Service
+      const host = yield* PluginHost.make(plugin, "test")
+      const text = Paraframes.providerDocument({ PARAFRAMES_MODEL_BASE_URL: "https://ai.example.com/v1" }, [
+        { id: "seyali-cyber", limit: { context: 16_384, output: 1_024 } },
+        { id: "output-only", limit: { output: 2_048 } },
+        { id: "qwen3-coder" },
+      ])
+      const entries = [baseline(), new Document({ type: "document", info: decode(JSON.parse(text ?? "{}")) })]
+      yield* ConfigProviderPlugin.Plugin.effect(host).pipe(Effect.provide(Config.testLayer(entries)))
+      const paraframes = Provider.ID.make("paraframes")
+      const limit = (id: string) => models.get(paraframes, Model.ID.make(id)).pipe(Effect.map((model) => model?.limit))
+      expect(yield* limit("seyali-cyber")).toEqual({ context: 16_384, output: 1_024 })
+      // What the console leaves unknown keeps the engine's default.
+      expect(yield* limit("output-only")).toEqual({ context: 200_000, output: 2_048 })
+      expect(yield* limit("qwen3-coder")).toEqual({ context: 200_000, output: 32_000 })
     }),
   )
 

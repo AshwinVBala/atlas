@@ -17,6 +17,7 @@ import { Snapshot } from "../../snapshot.js"
 import { Tool } from "../../tool.js"
 import { ToolOutput } from "../../tool-output.js"
 import { QuestionTool } from "../../tool/plugin/question.js"
+import { SessionCompaction } from "../compaction.js"
 import { StepFailedError } from "../error.js"
 import { SessionEvent } from "../event.js"
 import { SessionMessage } from "../message.js"
@@ -164,7 +165,9 @@ export const make = Effect.gen(function* () {
             cancel,
             fiber: yield* Effect.uninterruptibleMask((restore) =>
               restore(executeTool(event, cancel)).pipe(
-                Effect.flatMap(toolOutput.truncate),
+                Effect.flatMap((result) =>
+                  toolOutput.truncate(result, SessionCompaction.inputWindow(input.model.limit)),
+                ),
                 Effect.flatMap((outcome) => {
                   if (input.endsTurnTool !== undefined && event.name === input.endsTurnTool) endsTurn = true
                   return publisher.toolExecution(event.id, event.name, outcome)

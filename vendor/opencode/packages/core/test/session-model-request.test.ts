@@ -1,9 +1,22 @@
 import { describe, expect, test } from "bun:test"
 import path from "node:path"
 import { Message, ToolMessage, ToolResultPart, Media, UserMessage, TextPart } from "@opencode/ai/effect"
-import { boundMedia, unsupportedParts } from "@opencode/core/session/model-request"
+import { boundMedia, outputLimit, unsupportedParts } from "@opencode/core/session/model-request"
 
 const capabilities = (input: string[]) => ({ tools: true, input, output: ["text"] })
+
+describe("SessionModelRequest.outputLimit", () => {
+  test("asks a model for no more than its own output limit, which a server may enforce on its own", () => {
+    const small = { context: 16_384, output: 1_024 }
+    expect(outputLimit(small)).toBe(1_024)
+    expect(outputLimit(small, { measured: 5_000, estimated: 0 }, 0.01)).toBe(1_024)
+    // At the compaction ceiling the reply still gets its whole limit: 15% of the window is kept free for it.
+    expect(outputLimit(small, { measured: 13_927, estimated: 0 }, 0.01)).toBe(1_024)
+    expect(outputLimit({ context: 16_384, output: 512 }, { measured: 15_000, estimated: 0 })).toBe(512)
+    // A model whose limits are unknown gets the 32k fallback.
+    expect(outputLimit({ context: 200_000, output: 0 })).toBe(32_000)
+  })
+})
 
 describe("SessionModelRequest.unsupportedParts", () => {
   test("replaces unsupported user media with a visible error", () => {

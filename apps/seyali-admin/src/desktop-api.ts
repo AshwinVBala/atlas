@@ -33,7 +33,7 @@ import { hashSecret, now } from "./ids.ts"
 import { many, one } from "./json.ts"
 import { memberUsage, usageLimitStatus } from "./member-usage.ts"
 import { effectiveModelAccess } from "./policy.ts"
-import { catalog, inputModalities } from "./providers.ts"
+import { catalog, engineLimit, inputModalities } from "./providers.ts"
 import { HandoffError } from "./handoff.ts"
 import { handoffErrorResponse } from "./handoff-api.ts"
 import { RemoteSessionError } from "./remote-sessions.ts"
@@ -473,7 +473,7 @@ async function llmProvider(db: Db, c: Context<DenEnv>, fetcher: typeof fetch) {
   const models = (await usableEntries(db, member, fetcher)).map((entry) => ({
     id: entry.id,
     name: entry.id,
-    config: { id: entry.id, name: entry.id, tool_call: true, attachment: entry.images, modalities: { input: inputModalities(entry), output: ["text"] } },
+    config: { id: entry.id, name: entry.id, tool_call: true, attachment: entry.images, modalities: { input: inputModalities(entry), output: ["text"] }, ...engineLimit(entry) },
   }))
   const origin = publicUrl(settings) ?? new URL(c.req.url).origin
   return {

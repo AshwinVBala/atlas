@@ -278,6 +278,35 @@ describe("ToolOutput", () => {
     ),
   )
 
+  it.live("holds one result to a fifth of a small model's window, even one its tool already bounded", () =>
+    withStore((output, fs) =>
+      Effect.gen(function* () {
+        // A 16k window takes about 13 KB of one tool result; a 64k window or larger keeps the 50 KiB limit.
+        expect(ToolOutput.windowBytes(16_384)).toBe(13_104)
+        expect(ToolOutput.windowBytes(64_000)).toBe(ToolOutput.MAX_BYTES)
+        expect(ToolOutput.windowBytes(0)).toBe(Number.POSITIVE_INFINITY)
+        expect(ToolOutput.windowBytes(undefined)).toBe(Number.POSITIVE_INFINITY)
+
+        const text = Array.from({ length: 400 }, (_, index) => `${index + 1}: ${"x".repeat(95)}`).join("\n")
+        const paged = { content: [{ type: "text" as const, text }], metadata: { truncated: false, source: "read" } }
+        expect(yield* output.truncate(paged)).toBe(paged)
+        expect(yield* output.truncate(paged, 200_000)).toBe(paged)
+
+        const cut = yield* output.truncate(paged, 16_384)
+        expect(cut.metadata).toMatchObject({ truncated: true, source: "read" })
+        const shown = cut.content.flatMap((item) => (item.type === "text" ? [item.text] : [])).join("\n")
+        expect(Buffer.byteLength(shown)).toBeLessThan(13_104 + 200)
+        expect(shown).toContain("[showing lines 1-")
+        const outputPath = cut.metadata?.outputPath
+        expect(typeof outputPath).toBe("string")
+        if (typeof outputPath === "string") expect(yield* fs.readFileString(outputPath)).toBe(text)
+
+        const plain = yield* output.truncate({ content: [{ type: "text", text }] }, 16_384)
+        expect(plain.metadata).toMatchObject({ truncated: true })
+      }),
+    ),
+  )
+
   it.live("marks results that fit without changing their content", () =>
     withStore((output) =>
       Effect.gen(function* () {

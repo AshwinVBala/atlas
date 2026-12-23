@@ -160,7 +160,7 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
   app.get("/providers/catalog", can("models.manage"), async (c) => {
     const { entries, failures } = await catalog(db, fetcher)
     return c.json({
-      models: entries.map((entry) => ({ id: entry.id, provider: entry.provider.name, providerId: entry.provider.id, upstream: entry.upstream, images: entry.images, imagesSetByAdmin: entry.imagesSetByAdmin })),
+      models: entries.map((entry) => ({ id: entry.id, provider: entry.provider.name, providerId: entry.provider.id, upstream: entry.upstream, images: entry.images, imagesSetByAdmin: entry.imagesSetByAdmin, context: entry.limits.context, output: entry.limits.output })),
       failures,
     })
   })
@@ -172,7 +172,7 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
   })
   app.patch("/providers/:id", can("owners.manage"), async (c) => {
     const provider = updateProvider(db, c.req.param("id"), await c.req.json())
-    log(c, "provider.updated", provider.name, { id: provider.id, enabled: provider.enabled, imageInput: provider.imageInput, omitFields: provider.omitFields })
+    log(c, "provider.updated", provider.name, { id: provider.id, enabled: provider.enabled, imageInput: provider.imageInput, modelLimits: provider.modelLimits, omitFields: provider.omitFields })
     void warmCatalog(db, fetcher).catch(() => undefined)
     return c.json({ provider: redactProvider(provider) })
   })

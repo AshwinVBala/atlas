@@ -9,7 +9,7 @@ import { effectiveModelAccess, resolveEffort } from "./policy.ts"
 import { budgetStates, describeBudget, recordUsage, type UsageRecord } from "./spend.ts"
 import { storeTranscript } from "./compliance.ts"
 import { ipAllowed, readSettings, type Settings } from "./settings.ts"
-import { catalog, inputModalities, listProviders, ProviderError, providerHeaders, route, upstreamRequest, type UpstreamRequest } from "./providers.ts"
+import { catalog, inputModalities, listProviders, ProviderError, providerHeaders, publishedLimits, route, upstreamRequest, type UpstreamRequest } from "./providers.ts"
 import { chatErrorBody, chatStreamFromResponses, fromResponsesResponse, ResponsesTranslationError } from "./openai-responses.ts"
 import { isRecord, parseJson, record, records, text, type Json } from "./json.ts"
 import { clientIp, type NodeBindings } from "./http.ts"
@@ -50,7 +50,7 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
     const access = effectiveModelAccess(db, auth.member)
     const data = entries
       .filter((entry) => access.allowed(entry.id).ok)
-      .map((entry) => ({ id: entry.id, object: "model", owned_by: entry.provider.name, input_modalities: inputModalities(entry) }))
+      .map((entry) => ({ id: entry.id, object: "model", owned_by: entry.provider.name, input_modalities: inputModalities(entry), ...publishedLimits(entry) }))
     return c.json({ object: "list", data })
   })
 

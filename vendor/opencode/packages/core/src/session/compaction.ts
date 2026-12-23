@@ -45,7 +45,7 @@ export type Settings = {
   auto: boolean
   /** Room kept free below the model's limits before compacting: a share such as "20%", or tokens. Unset keeps 15%, and at least 16k, free. */
   buffer?: number | string
-  /** Tokens of recent conversation kept verbatim beside the summary. */
+  /** Tokens of recent conversation kept verbatim beside the summary; a window under 60k keeps at most a quarter of it. */
   keep: number
   /** Summarize in the background as the context nears the threshold, so automatic compaction can swap it in. */
   background: boolean
@@ -172,6 +172,12 @@ const CACHE_MARGIN = 30_000
  * next cycle keeps room; a longer tail makes compaction summarize from scratch instead.
  */
 const PRECOMPUTED_TAIL_SHARE = 0.4
+/**
+ * The most of the window the text kept verbatim beside a summary may take. It binds only under a 60k window, where the
+ * configured `keep` would leave the summary, the tail and the request's system prompt and tools no room to work: a 16k
+ * window keeps 4k, so the next request starts well below the ceiling instead of compacting again at once.
+ */
+const KEEP_SHARE = 0.25
 /** Failed background summaries after which no new one starts until the next compaction. */
 const PRECOMPUTE_MAX_FAILURES = 2
 
@@ -337,8 +343,8 @@ export const layer = Layer.effect(
       const compaction = swapped
         ? Effect.succeed(swapped)
         : native
-          ? compactNatively(selected, budget, settings.keep)
-          : summarize(selected, budget, settings.keep)
+          ? compactNatively(selected, budget, keepFor(context.model.limit, settings.keep))
+          : summarize(selected, budget, keepFor(context.model.limit, settings.keep))
       return yield* compaction.pipe(
         Effect.matchEffect({
           // A window replays only on the model it is stamped with. One a hook supplied for a summary was not written by
@@ -406,10 +412,15 @@ export const layer = Layer.effect(
 
       const model = yield* selectModel(context, settings.buffer, false)
       const usage: SessionUsage.Recorded[] = []
-      const fiber = yield* summarize({ reason: "auto", context: model.context }, model.cap, settings.keep, {
-        messages: context.messages.slice(0, anchorIndex),
-        usage: (recorded) => usage.push(recorded),
-      }).pipe(
+      const fiber = yield* summarize(
+        { reason: "auto", context: model.context },
+        model.cap,
+        keepFor(context.model.limit, settings.keep),
+        {
+          messages: context.messages.slice(0, anchorIndex),
+          usage: (recorded) => usage.push(recorded),
+        },
+      ).pipe(
         Effect.tapCause((cause) =>
           Cause.hasInterruptsOnly(cause)
             ? Effect.void
@@ -560,8 +571,8 @@ export const layer = Layer.effect(
       // Automatic compaction starts past the ceiling, so the whole conversation is sent unchanged while the window can
       // still fit the summary. Below that, the history before the tail is sent instead, as before: unchanged when it fits,
       // which still reuses the cache for that shorter prefix, and as text otherwise. Dropping exchanges to make room
-      // for the tail would leave them in neither the summary nor the tail. Where 15% of the window is under
-      // `RESERVE_MIN`, the ceiling equals `summaryRoom`, so automatic compaction always takes this fallback.
+      // for the tail would leave them in neither the summary nor the tail. Where the ceiling equals `summaryRoom`, as
+      // on a window under twice `RESERVE_MIN`, automatic compaction always takes this fallback.
       const fit =
         trigger.reason === "overflow"
           ? budget
@@ -1037,6 +1048,12 @@ const tailTokens = (context: SessionContext.Loaded, index: number) =>
 
 const tailLimit = (budget: number) => Math.floor(budget * PRECOMPUTED_TAIL_SHARE)
 
+/** `keep`, lowered to `KEEP_SHARE` of a small window. */
+const keepFor = (limit: SessionContext.Loaded["model"]["limit"], keep: number) => {
+  const window = inputWindow(limit)
+  return window > 0 ? Math.min(keep, Math.floor(window * KEEP_SHARE)) : keep
+}
+
 export const promptTokens = (tokens: { input: number; cache: { read: number; write: number } }) =>
   tokens.input + tokens.cache.read + tokens.cache.write
 
@@ -1234,10 +1251,17 @@ export const calculateCeiling = (limit: SessionContext.Loaded["model"]["limit"],
 
 /**
  * The largest summary request that leaves `RESERVE_MIN` of the window for the summary, or less when the request
- * cannot generate that much. Zero for an unknown window.
+ * cannot generate that much. Zero for an unknown window. A window too small to give up `RESERVE_MIN` keeps
+ * `RESERVE_SHARE` free as the ceiling does: its reply limit can be a few hundred tokens, which leaves no margin for a
+ * conversation that runs longer than its estimate, and servers that cap the prompt at the window less the reply limit
+ * reject it.
  */
-const summaryRoom = (limit: SessionContext.Loaded["model"]["limit"], output = RESERVE_MIN) =>
-  Math.max(0, inputWindow(limit) - Math.min(RESERVE_MIN, output))
+const summaryRoom = (limit: SessionContext.Loaded["model"]["limit"], output = RESERVE_MIN) => {
+  const window = inputWindow(limit)
+  if (window > 0 && window < 2 * RESERVE_MIN)
+    return window - Math.max(Math.floor(window * RESERVE_SHARE), Math.min(RESERVE_MIN, output))
+  return Math.max(0, window - Math.min(RESERVE_MIN, output))
+}
 
 /**
  * The largest prompt the model takes, or 0 when unknown. Unknown limits are reported as 0, and an unknown input limit

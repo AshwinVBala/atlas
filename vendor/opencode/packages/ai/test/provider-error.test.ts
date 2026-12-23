@@ -36,6 +36,7 @@ describe("provider error classification", () => {
       "This text request is too large for the model's configured input limit.",
       "[400003] Input tokens exceed the model context limit.",
       "The number of input tokens exceeds the model's context limit.",
+      "Chat exceeds the model input budget",
       // LiteLLM's own check, before it calls the model.
       "litellm.ContextWindowExceededError: litellm.BadRequestError: litellm._pre_call_checks: Context Window exceeded for given call. No models have context window large enough for this call.",
     ]
