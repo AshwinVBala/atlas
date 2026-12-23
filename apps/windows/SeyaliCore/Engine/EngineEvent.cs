@@ -47,4 +47,9 @@ public sealed record EngineEvent(string Id, string Type, JsonNode Data, string? 
 
     /// <summary>Events after which the model list may have changed.</summary>
     public bool ChangesModels => ModelTypes.Contains(Type);
+
+    private static readonly HashSet<string> ComposerCatalogTypes = ["command.updated", "skill.updated", "agent.updated", "reference.updated", "location.shutdown"];
+
+    /// <summary>Events after which what the <c>/</c> and <c>@</c> menus offer may have changed.</summary>
+    public bool ChangesComposerCatalog => ComposerCatalogTypes.Contains(Type);
 }

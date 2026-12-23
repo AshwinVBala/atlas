@@ -161,17 +161,3 @@ public sealed class ChatTurn
         return $"{(int)Math.Round(hours / 24.0, MidpointRounding.AwayFromZero)}d";
     }
 }
-
-/// <summary>A <c>/name arguments</c> message for an engine command. Text that names no known command stays a message.</summary>
-public sealed record SlashCommand(string Name, string Arguments)
-{
-    public static SlashCommand? Parse(string text, IReadOnlySet<string> known)
-    {
-        var trimmed = text.Trim();
-        if (!trimmed.StartsWith('/')) return null;
-        var body = trimmed[1..];
-        var name = new string(body.TakeWhile(c => !char.IsWhiteSpace(c)).ToArray());
-        if (name.Length == 0 || !known.Contains(name)) return null;
-        return new SlashCommand(name, body[name.Length..].Trim());
-    }
-}

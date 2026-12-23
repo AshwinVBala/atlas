@@ -71,11 +71,12 @@ final class ImportedSetupTests: XCTestCase {
 
     func testRunsSlashCommandsTheEngineKnows() async throws {
         let known: Set<String> = ["fix-issue", "review"]
-        XCTAssertEqual(SlashCommand.parse("/fix-issue 123 urgent", known: known), SlashCommand(name: "fix-issue", arguments: "123 urgent"))
-        XCTAssertEqual(SlashCommand.parse("  /review\n", known: known), SlashCommand(name: "review", arguments: ""))
-        XCTAssertNil(SlashCommand.parse("/unknown thing", known: known))
-        XCTAssertNil(SlashCommand.parse("fix-issue 1", known: known))
-        XCTAssertNil(SlashCommand.parse("/usr/bin/env is a path", known: known))
+        func sent(_ text: String) -> ComposerSubmission { ComposerDraft(text: text).submission(known: known, directory: "/p") }
+        XCTAssertEqual(sent("/fix-issue 123 urgent"), .command(name: "fix-issue", arguments: EnginePrompt(text: "123 urgent")))
+        XCTAssertEqual(sent("  /review\n"), .command(name: "review", arguments: EnginePrompt(text: "")))
+        XCTAssertEqual(sent("/unknown thing"), .prompt(EnginePrompt(text: "/unknown thing")))
+        XCTAssertEqual(sent("fix-issue 1"), .prompt(EnginePrompt(text: "fix-issue 1")))
+        XCTAssertEqual(sent("/usr/bin/env is a path"), .prompt(EnginePrompt(text: "/usr/bin/env is a path")))
 
         let transport = FakeTransport()
         transport.enqueue(json: "{\"location\":{\"directory\":\"/p\"},\"data\":[{\"name\":\"fix-issue\",\"description\":\"Fix an issue\"},{\"name\":\"review\"}]}")

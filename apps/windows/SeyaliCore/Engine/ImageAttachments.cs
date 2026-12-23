@@ -151,8 +151,12 @@ public sealed record ComposerImage(string Name, string Mime, byte[] Data, int Wi
     public EnginePromptFile PromptFile => new(ImageAttachments.DataUrl(Mime, Data), Name);
 }
 
-/// <summary>One file of <c>POST /api/session/:id/prompt</c>: a <c>data:</c> or <c>file:</c> URL and its name.</summary>
-public sealed record EnginePromptFile([property: JsonPropertyName("uri")] string Uri, [property: JsonPropertyName("name")] string? Name);
+/// <summary>One file of <c>POST /api/session/:id/prompt</c>: a <c>data:</c> or <c>file:</c> URL, its name, and for a file mentioned in the text, where (<c>@src/auth.ts</c>).</summary>
+public sealed record EnginePromptFile([property: JsonPropertyName("uri")] string Uri, [property: JsonPropertyName("name")] string? Name,
+    [property: JsonPropertyName("mention")] EnginePromptMention? Mention = null)
+{
+    public JsonObject ToJson() => EnginePrompt.WithMention(new JsonObject { ["uri"] = Uri, ["name"] = Name }, Mention);
+}
 
 /// <summary>A file on a message in the transcript. On this PC it carries the bytes; from the phone's relay only what it is.</summary>
 public sealed record TranscriptAttachment(string Id, string Mime, string? Name, long? ByteCount, byte[]? Data)

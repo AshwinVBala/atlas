@@ -72,12 +72,12 @@ public struct EngineClient: Sendable {
     /// Queues a user message and starts the agent. Returns once it is queued; progress arrives on the event stream.
     /// `files` are inline `data:` URLs (images); the engine re-checks their type and size.
     public func prompt(sessionID: String, text: String, files: [EnginePromptFile] = []) async throws {
-        struct Body: Encodable {
-            var text: String
-            var files: [EnginePromptFile]?
-        }
-        let body = Body(text: text, files: files.isEmpty ? nil : files)
-        _ = try await transport.checked(try request("POST", "/api/session/\(segment(sessionID))/prompt", body: body))
+        try await prompt(sessionID: sessionID, EnginePrompt(text: text, files: files))
+    }
+
+    /// Queues a message with the files, agents and skills its text mentions (`@src/auth.ts`, `@explore`).
+    public func prompt(sessionID: String, _ prompt: EnginePrompt) async throws {
+        _ = try await transport.checked(try request("POST", "/api/session/\(segment(sessionID))/prompt", body: prompt))
     }
 
     /// Changes the model from the session's next model call on.
@@ -149,11 +149,24 @@ public struct EngineClient: Sendable {
 
     /// Runs a command in the session. Like `prompt`, it returns once the command's message is queued.
     public func runCommand(sessionID: String, name: String, arguments: String) async throws {
+        try await runCommand(sessionID: sessionID, name: name, arguments: EnginePrompt(text: arguments))
+    }
+
+    /// Runs a command whose arguments mention files, agents or skills; the mentions are measured in the arguments.
+    public func runCommand(sessionID: String, name: String, arguments: EnginePrompt) async throws {
         struct Body: Encodable {
             var name: String
-            var text: String
+            var prompt: EnginePrompt
+
+            func encode(to encoder: Encoder) throws {
+                try prompt.encode(to: encoder)
+                var container = encoder.container(keyedBy: Key.self)
+                try container.encode(name, forKey: .name)
+            }
+
+            enum Key: String, CodingKey { case name }
         }
-        _ = try await transport.checked(try request("POST", "/api/session/\(segment(sessionID))/command", body: Body(name: name, text: arguments)))
+        _ = try await transport.checked(try request("POST", "/api/session/\(segment(sessionID))/command", body: Body(name: name, prompt: arguments)))
     }
 
     // MARK: Events

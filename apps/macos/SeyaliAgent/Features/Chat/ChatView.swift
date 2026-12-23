@@ -110,6 +110,7 @@ struct DockedComposer: View {
                     }
                 }
                 ComposerCard(minLines: 2)
+                    .zIndex(1)
             }
         }
         .frame(maxWidth: Theme.Layout.readingWidth + 40)
@@ -138,7 +139,8 @@ struct HomeView: View {
                     .font(Typography.title)
                     .tracking(-0.3)
                     .foregroundStyle(Theme.foreground)
-                ComposerCard(minLines: 3)
+                ComposerCard(minLines: 3, menuBelow: true)
+                    .zIndex(1)
                 suggestionGrid
             }
             .frame(maxWidth: Theme.Layout.composerWidth)

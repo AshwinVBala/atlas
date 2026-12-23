@@ -1,0 +1,35 @@
+{
+ "location": {
+  "directory": "/Users/dev/Projects/demo"
+ },
+ "data": [
+  {
+   "id": "opencode",
+   "name": "OpenCode",
+   "description": "Use this skill for any question about OpenCode itself, including how OpenCode works, using or configuring it, migrating from V1 to V2, troubleshooting it, developing plugins or integrations, using the OpenCode SDK, clients, server, or API, and contributing to the OpenCode codebase. Also use it for OpenCode agents, commands, skills, tools, permissions, MCP servers, providers, models, themes, keybinds, formatters, the CLI, TUI, desktop app, and web app.",
+   "path": "skill://opencode/SKILL.md",
+   "content": "# OpenCode\n\nThis is an index of core OpenCode concepts. Before answering a question or\nediting config, fetch the linked page at <https://opencode.ai/docs/> and "
+  },
+  {
+   "id": "report",
+   "name": "Report",
+   "description": "Use when the user wants to report an opencode issue or bug. Collect standard diagnostics, add user-specific reproduction context, and publish the issue with GitHub CLI.",
+   "path": "skill://report/SKILL.md",
+   "content": "<!--\n  Built-in skill. Name and description are registered in code at\n  packages/core/src/plugin/skill.ts. The body below becomes the skill's\n  content.\n-->\n\n# "
+  },
+  {
+   "id": "browser",
+   "name": "Browser",
+   "description": "Use the in-app browser: open and read pages, click and fill forms, take screenshots, check console and network logs, and profile performance and memory. Load it before your first browser tool call.",
+   "path": "skill://browser/SKILL.md",
+   "content": "# In-app browser\n\nThe browser tools drive a Chromium browser inside the user's OpenCode desktop app. Its tabs show beside the conversation, so the user sees wha"
+  },
+  {
+   "id": "brand-voice",
+   "name": "brand-voice",
+   "description": "Write in the company voice",
+   "path": "/Users/dev/Projects/demo/.claude/skills/brand-voice/SKILL.md",
+   "content": "Always write warmly and briefly. SKILL-MARKER-42\n"
+  }
+ ]
+}

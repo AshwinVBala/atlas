@@ -229,10 +229,11 @@ public sealed class EngineTests
     public void SlashCommandsOnlyForKnownCommands()
     {
         var known = new HashSet<string> { "review", "fix" };
-        Assert.Equal(new SlashCommand("review", "the auth module"), SlashCommand.Parse("  /review   the auth module ", known));
-        Assert.Equal(new SlashCommand("fix", ""), SlashCommand.Parse("/fix", known));
-        Assert.Null(SlashCommand.Parse("/unknown thing", known));
-        Assert.Null(SlashCommand.Parse("review", known));
-        Assert.Null(SlashCommand.Parse("/", known));
+        ComposerSubmission Sent(string text) => new ComposerDraft(text).Submission(known, "/p");
+        Assert.Equal(new ComposerSubmission(new EnginePrompt("the auth module"), "review"), Sent("  /review   the auth module "));
+        Assert.Equal(new ComposerSubmission(new EnginePrompt(""), "fix"), Sent("/fix"));
+        Assert.Equal(new ComposerSubmission(new EnginePrompt("/unknown thing")), Sent("/unknown thing"));
+        Assert.Equal(new ComposerSubmission(new EnginePrompt("review")), Sent("review"));
+        Assert.Equal(new ComposerSubmission(new EnginePrompt("/")), Sent("/"));
     }
 }

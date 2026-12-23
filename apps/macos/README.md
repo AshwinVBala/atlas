@@ -72,6 +72,9 @@ apps/macos/
 
    `LiveEngineTests` runs against a real `seyali serve` when `SEYALI_TEST_ENGINE_URL`,
    `SEYALI_TEST_ENGINE_PASSWORD` and `SEYALI_TEST_DIRECTORY` are set, and is skipped otherwise.
+   `LiveComposerTests` drives the `/` and `@` menus against the same engine when `SEYALI_TEST_COMPOSER_DIRECTORY` (a
+   folder with the command, skill, subagent and reference its comment lists) and `SEYALI_TEST_MODEL_REQUESTS` (the
+   model stand-in's request log, as for `LiveEngineImageTests`) are set too.
    `RunnerLiveConsoleTests` runs the remote-session runner against a real console when `SEYALI_TEST_CONSOLE_URL`
    (for example `http://127.0.0.1:8799`) and `SEYALI_TEST_CONSOLE_KEY` (a member's personal key) are set: it acts as
    the phone, starts a session on a fake engine, approves a request, sends, stops, reads and attaches. To get a
@@ -164,6 +167,14 @@ pages and nothing else.
 - **Composer.** A rounded card: attached images, the text, `+` to attach images, add a folder or switch workspace, the
   model pill and one round send or stop button. Return sends, Shift-Return or Option-Return starts a new line,
   Command-period stops.
+- **`/` and `@` menus.** `/` typed as the first character lists the engine's commands (with where an imported one came
+  from, such as "from Claude Code"), the skills the chosen model is offered, and the app's own `/new` and `/model`
+  (left out when an engine command has the name). `@` typed at the start of a word lists subagents, references and the
+  files and folders the engine finds in the session's folder. Typing filters; Up and Down move, Return or Tab chooses,
+  Escape closes, and the pointer works too. Return sends only while no menu is open. A command becomes `/name ` with
+  its description under the text until Return runs it; a skill, file, folder, agent or reference becomes a token such
+  as `@src/auth.ts` that Backspace removes whole. Pasted text never opens a menu. The menu sits above the composer,
+  or below it on the home screen.
 - **Model picker.** A popover with a search field and the models grouped by maker: the organization's own models
   under its name first, then each vendor named before the `/` of a model id (`openai/gpt-6-luna` is under OpenAI).
 - **Settings.** Command-comma opens Settings inside the window, with "Back to app", Preferences (console address,
@@ -268,7 +279,9 @@ All calls go to the engine's v2 API with `Authorization: Basic opencode:<passwor
 | New session | `POST /api/session` with `{title, model: {providerID, id}, location: {directory}}` |
 | Rename, delete | `PATCH /api/session/:id` with `{title}`, `DELETE /api/session/:id` |
 | Messages | `GET /api/session/:id/message?order=desc&limit=200` (shown oldest first) |
-| Send | `POST /api/session/:id/prompt` with `{text, files?}`; each file is `{uri: "data:<mime>;base64,...", name}` |
+| Send | `POST /api/session/:id/prompt` with `{text, files?, agents?, skills?}`; an image is `{uri: "data:<mime>;base64,...", name}`, a mentioned file or folder `{uri: "file:///<folder>/src/auth.ts", name: "src/auth.ts", mention: {start, end, text: "@src/auth.ts"}}`, an agent `{name, mention}`, a skill `{id, mention}`. Offsets count UTF-16 code units of `text` |
+| Run a command | `POST /api/session/:id/command` with `{name, text, files?, agents?, skills?}`; `text` is the arguments and mentions are measured in it |
+| Menus | `GET /api/command`, `/api/skill`, `/api/agent`, `/api/reference` and `/api/experimental/config/imported` with `location[directory]=<folder>`, and `GET /api/fs/find?location[directory]=<folder>&query=<typed>&limit=50` 100 ms after the last keystroke, a newer search cancelling an older one |
 | Change model | `POST /api/session/:id/model` with `{model}` |
 | Stop | `POST /api/session/:id/interrupt` |
 | Permission requests | `GET /api/session/:id/permission`, then `POST /api/session/:id/permission/:requestID/reply` with `{decision: "once" \| "always" \| "reject"}` |
@@ -477,9 +490,9 @@ Compared with the Electron app, these are not implemented:
 - The built-in browser panel and computer use.
 - Library management: sharing skills, agents and commands, and publishing from chat.
 - Connector setup and per-person connector keys.
-- Skills authoring and slash commands.
+- Skills authoring.
 - Sharing artifacts with people or groups, copying their organization link, and deleting them.
-- File and folder attachments, file mentions and dictation in the composer (images are supported).
+- Dictation in the composer.
 - Questions the agent asks with forms, shell mode, compaction controls, session forking and reverting changes.
 - Reasoning effort (model variants) in the model picker.
 - Settings beyond Preferences, Account and Usage.

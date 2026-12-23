@@ -4,13 +4,17 @@ import SeyaliCore
 
 /// The Windows app's composer: a rounded card with attached images, the text, the `+` menu, the model pill and one
 /// round send or stop button (T5). Return sends, Shift-Return or Option-Return starts a new line. Images come from
-/// the `+` menu, a drop on the card, or ⌘V.
+/// the `+` menu, a drop on the card, or ⌘V. `/` first opens the commands and skills menu, `@` the files, folders,
+/// agents and references menu (S7): above the card, or below it when `menuBelow` (the home screen, where the card
+/// sits near the top).
 struct ComposerCard: View {
     @Environment(AppModel.self) private var model
     let minLines: Int
+    var menuBelow = false
     @FocusState private var focused: Bool
     @State private var dropTargeted = false
     @State private var pasteMonitor: Any?
+    @State private var selectionObserver: NSObjectProtocol?
 
     var body: some View {
         @Bindable var chat = model.chat
@@ -42,6 +46,11 @@ struct ComposerCard: View {
                     .padding(.horizontal, Theme.Space.lg)
                     .padding(.bottom, Theme.Space.sm)
             }
+            if let command = chat.draftCommand {
+                CommandHintLine(command: command, source: chat.composerCatalog.source(ofCommand: command.name))
+                    .padding(.horizontal, Theme.Space.lg)
+                    .padding(.bottom, Theme.Space.sm)
+            }
             HStack(spacing: Theme.Space.xs) {
                 ComposerFolderButton()
                 ModelPill()
@@ -53,6 +62,14 @@ struct ComposerCard: View {
         }
         .background(shape.fill(Theme.surface))
         .overlay(shape.strokeBorder(dropTargeted ? Theme.ring : focused ? Theme.border : Theme.hairline, lineWidth: dropTargeted ? 2 : 1))
+        .overlay(alignment: menuBelow ? .bottom : .top) {
+            if chat.menu.isOpen && focused {
+                ComposerSuggestionMenu()
+                    .alignmentGuide(menuBelow ? .bottom : .top) { dimensions in
+                        menuBelow ? dimensions[.top] - 6 : dimensions[.bottom] + 6
+                    }
+            }
+        }
         .onDrop(of: [.fileURL, .image], isTargeted: $dropTargeted) { providers in
             model.chat.attach(providers: providers)
         }
@@ -63,35 +80,104 @@ struct ComposerCard: View {
         .onDisappear { removePasteMonitor() }
         .onChange(of: focused) { _, now in
             model.chat.composerFocused = now
+            if !now { model.chat.closeMenu() }
         }
         .onChange(of: model.chat.focusRequest) { _, _ in
             focused = true
         }
+        .onChange(of: model.chat.draft) { _, _ in
+            reportCaret(ComposerCard.composerEditor())
+        }
+        .onChange(of: model.chat.caretRequest) { _, request in
+            // The field takes the new text on this update; place the caret once it has.
+            DispatchQueue.main.async {
+                guard let editor = ComposerCard.composerEditor(), editor.string == model.chat.composer.text else { return }
+                let length = (editor.string as NSString).length
+                editor.setSelectedRange(NSRange(location: min(request.position, length), length: 0))
+            }
+        }
     }
 
-    /// Keys the text field would otherwise take first: ⌘V with a copied image attaches it (anything else pastes as
-    /// usual), and Shift-Return starts a new line at the cursor instead of sending. The field's text editor handles
-    /// Return before SwiftUI's key handlers run, so this has to happen before the event reaches it.
+    /// The text view editing the composer while it has the keyboard.
+    @MainActor
+    static func composerEditor() -> NSTextView? {
+        NSApplication.shared.keyWindow?.firstResponder as? NSTextView
+    }
+
+    private func reportCaret(_ editor: NSTextView?) {
+        let chat = model.chat
+        guard chat.composerFocused, let editor = editor else { return }
+        let selection = editor.selectedRange()
+        chat.composerCaretMoved(to: selection.location + selection.length, text: editor.string)
+    }
+
+    /// Keys the text field would otherwise take first. The field's text editor handles Return, arrows and Tab before
+    /// SwiftUI's key handlers run (`onKeyPress` never sees Return here), so this has to happen before the event
+    /// reaches it. The caret is followed through the editor's selection changes, so the menus see clicks and arrows.
     private func installPasteMonitor() {
         guard pasteMonitor == nil else { return }
         let chat = model.chat
         pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            if modifiers == .shift, event.keyCode == 36 || event.keyCode == 76 {
-                let focused = MainActor.assumeIsolated { chat.composerFocused }
-                guard focused, let editor = event.window?.firstResponder as? NSTextView else { return event }
-                editor.insertNewlineIgnoringFieldEditor(nil)
-                return nil
-            }
-            guard modifiers == .command, event.charactersIgnoringModifiers == "v" else { return event }
-            let attached = MainActor.assumeIsolated { chat.composerFocused && chat.pasteImages(from: .general) }
-            return attached ? nil : event
+            MainActor.assumeIsolated { ComposerCard.handle(event, chat: chat) }
         }
+        selectionObserver = NotificationCenter.default.addObserver(forName: NSTextView.didChangeSelectionNotification, object: nil,
+                                                                   queue: .main) { [chat] note in
+            MainActor.assumeIsolated {
+                guard chat.composerFocused, let editor = note.object as? NSTextView,
+                      editor === ComposerCard.composerEditor() else { return }
+                let selection = editor.selectedRange()
+                chat.composerCaretMoved(to: selection.location + selection.length, text: editor.string)
+            }
+        }
+    }
+
+    /// With the menu open: Up and Down move, Return and Tab choose, Esc closes. Shift-Return always starts a new line
+    /// at the cursor. Backspace or Delete next to a token selects all of it first, so it goes as a whole. ⌘V with a
+    /// copied image attaches it; anything else pastes as usual.
+    @MainActor
+    static func handle(_ event: NSEvent, chat: ChatModel) -> NSEvent? {
+        let modifiers = event.modifierFlags.intersection([.shift, .control, .option, .command])
+        let code = event.keyCode
+        if modifiers == .command, event.charactersIgnoringModifiers == "v" {
+            return chat.composerFocused && chat.pasteImages(from: .general) ? nil : event
+        }
+        guard chat.composerFocused, let editor = event.window?.firstResponder as? NSTextView else { return event }
+        if chat.menu.isOpen && modifiers.isEmpty {
+            switch code {
+            case 125:
+                chat.moveMenuHighlight(1)
+                return nil
+            case 126:
+                chat.moveMenuHighlight(-1)
+                return nil
+            case 36, 76, 48:
+                chat.acceptMenuSelection()
+                return nil
+            case 53:
+                chat.closeMenu()
+                return nil
+            default:
+                break
+            }
+        }
+        if modifiers == .shift, code == 36 || code == 76 {
+            editor.insertNewlineIgnoringFieldEditor(nil)
+            return nil
+        }
+        if code == 51 || code == 117, modifiers.subtracting(.shift).isEmpty {
+            let selected = editor.selectedRange()
+            if let range = chat.composerDeletionRange(selection: selected.location..<(selected.location + selected.length), forward: code == 117) {
+                editor.setSelectedRange(NSRange(location: range.lowerBound, length: range.count))
+            }
+        }
+        return event
     }
 
     private func removePasteMonitor() {
         if let monitor = pasteMonitor { NSEvent.removeMonitor(monitor) }
         pasteMonitor = nil
+        if let observer = selectionObserver { NotificationCenter.default.removeObserver(observer) }
+        selectionObserver = nil
     }
 
     private func submit() {
@@ -276,6 +362,156 @@ struct SendButton: View {
     }
 }
 
+/// The `/` or `@` menu above (or below) the composer (S7): a row per command, skill, file, folder, agent or reference,
+/// with what it is and where it came from. The keyboard stays in the composer: Up and Down move, Return or Tab
+/// chooses, Esc closes. The pointer highlights and clicks too. Long lists scroll inside; nothing animates in (V6).
+struct ComposerSuggestionMenu: View {
+    @Environment(AppModel.self) private var model
+    static let rowHeight: CGFloat = 34
+    static let maxHeight: CGFloat = 300
+
+    var body: some View {
+        let chat = model.chat
+        let menu = chat.menu
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+        Group {
+            if let empty = menu.emptyText {
+                HStack(spacing: Theme.Space.sm) {
+                    if menu.searching { ProgressView().controlSize(.small) }
+                    Text(empty)
+                        .font(Typography.body)
+                        .foregroundStyle(Theme.mutedForeground)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, Theme.Space.md)
+                .frame(height: 40)
+                .accessibilityElement(children: .combine)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            ForEach(Array(menu.items.enumerated()), id: \.element.id) { index, item in
+                                ComposerSuggestionRow(item: item, highlighted: index == menu.highlighted) {
+                                    chat.choose(item)
+                                }
+                                .id(item.id)
+                                .onHover { inside in if inside { chat.highlightMenuRow(item.id) } }
+                            }
+                        }
+                        .padding(Theme.Space.xs)
+                    }
+                    .frame(height: min(CGFloat(menu.items.count) * ComposerSuggestionMenu.rowHeight + Theme.Space.sm, ComposerSuggestionMenu.maxHeight))
+                    .onChange(of: menu.highlighted) { _, index in
+                        if menu.items.indices.contains(index) { proxy.scrollTo(menu.items[index].id) }
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .background(shape.fill(Theme.surface))
+        .overlay(shape.strokeBorder(Theme.border, lineWidth: 1))
+        .clipShape(shape)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(menu.trigger == .command ? "Commands" : "Files, folders and agents")
+    }
+}
+
+/// One row of the `/` or `@` menu: an icon for the kind, the name (monospaced for paths, V1), what it does or the
+/// folder it is in, and where it came from.
+struct ComposerSuggestionRow: View {
+    let item: ComposerSuggestion
+    let highlighted: Bool
+    let choose: () -> Void
+
+    var body: some View {
+        Button(action: choose) {
+            HStack(spacing: Theme.Space.sm) {
+                Image(systemName: icon)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.mutedForeground)
+                    .frame(width: 16)
+                Text(item.title)
+                    .font(isPath ? Typography.mono : Typography.bodyMedium)
+                    .foregroundStyle(Theme.foreground)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .layoutPriority(1)
+                if let detail = item.detail {
+                    Text(detail)
+                        .font(Typography.small)
+                        .foregroundStyle(Theme.mutedForeground)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                Spacer(minLength: Theme.Space.sm)
+                if let source = item.source {
+                    Text(source)
+                        .font(Typography.tiny)
+                        .foregroundStyle(Theme.faint)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            }
+            .padding(.horizontal, Theme.Space.sm)
+            .frame(height: ComposerSuggestionMenu.rowHeight - 2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .background(
+            RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
+                .fill(highlighted ? Theme.muted : Color.clear)
+        )
+        .accessibilityLabel(item.accessibilityLabel)
+        .accessibilityAddTraits(highlighted ? .isSelected : [])
+    }
+
+    private var isPath: Bool { item.kind == .file || item.kind == .folder }
+
+    private var icon: String {
+        switch item.kind {
+        case .command: return "chevron.right"
+        case .skill: return "book"
+        case .action: return "return"
+        case .agent: return "person"
+        case .reference: return "books.vertical"
+        case .file: return "doc"
+        case .folder: return "folder"
+        }
+    }
+}
+
+/// Under the text while it starts with a command: the command and what it does, so the person knows what to add
+/// before Return runs it.
+struct CommandHintLine: View {
+    let command: EngineCommandInfo
+    let source: String?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text("/" + command.name)
+                .font(Typography.mono)
+                .foregroundStyle(Theme.foreground)
+            if let description = command.description {
+                Text(description)
+                    .foregroundStyle(Theme.mutedForeground)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            Spacer(minLength: Theme.Space.sm)
+            if let source = source {
+                Text(source)
+                    .foregroundStyle(Theme.faint)
+            }
+            Text("⏎")
+                .font(Typography.tiny)
+                .foregroundStyle(Theme.faint)
+        }
+        .font(Typography.small)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// The quiet model pill (T5): the selected model's name and a chevron, opening the picker.
 struct ModelPill: View {
     @Environment(AppModel.self) private var model
@@ -304,6 +540,9 @@ struct ModelPill: View {
         .onHover { inside in hovering = inside }
         .disabled(options.isEmpty)
         .help(options.isEmpty ? "Your organization has not given you a model yet, or the console cannot be reached." : "Choose a model")
+        .onChange(of: model.chat.modelPickerRequest) { _, _ in
+            if !options.isEmpty { showing = true }
+        }
         .popover(isPresented: $showing, arrowEdge: .bottom) {
             ModelPickerView(options: options, organizationName: model.organizationName, selectedID: model.chat.selectedModelID) { id in
                 model.chat.chooseModel(id)

@@ -1,0 +1,31 @@
+{
+ "directory": "/Users/dev/Projects/demo",
+ "instructions": [],
+ "skills": [
+  {
+   "name": "brand-voice",
+   "tool": "claude-code",
+   "scope": "project",
+   "path": "/Users/dev/Projects/demo/.claude/skills/brand-voice/SKILL.md",
+   "status": "active"
+  }
+ ],
+ "commands": [
+  {
+   "name": "tidy",
+   "tool": "cursor",
+   "scope": "project",
+   "path": "/Users/dev/Projects/demo/.cursor/commands/tidy.md",
+   "status": "active"
+  },
+  {
+   "name": "review",
+   "tool": "claude-code",
+   "scope": "project",
+   "path": "/Users/dev/Projects/demo/.claude/commands/review.md",
+   "status": "active"
+  }
+ ],
+ "servers": [],
+ "permissions": []
+}

@@ -1,0 +1,16 @@
+{
+ "location": {
+  "directory": "/Users/dev/Projects/demo"
+ },
+ "data": [
+  {
+   "name": "other",
+   "path": "/Users/dev/Projects/other-repo",
+   "description": "The other repo",
+   "source": {
+    "type": "local",
+    "path": "/Users/dev/Projects/other-repo"
+   }
+  }
+ ]
+}

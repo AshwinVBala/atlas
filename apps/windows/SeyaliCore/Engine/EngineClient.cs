@@ -65,13 +65,8 @@ public sealed partial class EngineClient
     }
 
     /// <summary>Queues a user message and starts the agent. Returns once it is queued; progress arrives on the event stream.</summary>
-    public Task PromptAsync(string sessionID, string text, IReadOnlyList<EnginePromptFile>? files = null, CancellationToken cancellationToken = default)
-    {
-        var body = new JsonObject { ["text"] = text };
-        if (files is { Count: > 0 })
-            body["files"] = new JsonArray(files.Select(file => (JsonNode)new JsonObject { ["uri"] = file.Uri, ["name"] = file.Name }).ToArray());
-        return transport.CheckedAsync(Request("POST", $"/api/session/{RequestBuilder.Segment(sessionID)}/prompt", body: body), cancellationToken);
-    }
+    public Task PromptAsync(string sessionID, string text, IReadOnlyList<EnginePromptFile>? files = null, CancellationToken cancellationToken = default) =>
+        PromptAsync(sessionID, new EnginePrompt(text) { Files = files?.ToList() ?? [] }, cancellationToken);
 
     /// <summary>Changes the model from the session's next model call on.</summary>
     public Task SwitchModelAsync(string sessionID, EngineModelRef model, CancellationToken cancellationToken = default) =>
@@ -110,7 +105,7 @@ public sealed partial class EngineClient
 
     /// <summary>Runs a command in the session. Like <see cref="PromptAsync"/>, it returns once the command's message is queued.</summary>
     public Task RunCommandAsync(string sessionID, string name, string arguments, CancellationToken cancellationToken = default) =>
-        transport.CheckedAsync(Request("POST", $"/api/session/{RequestBuilder.Segment(sessionID)}/command", body: new JsonObject { ["name"] = name, ["text"] = arguments }), cancellationToken);
+        RunCommandAsync(sessionID, name, new EnginePrompt(arguments), cancellationToken);
 
     /// <summary><c>GET /api/event</c> for <see cref="SseConnection"/>.</summary>
     public HttpRequest EventsRequest() => new("GET", RequestBuilder.Url(BaseUrl, "/api/event"),

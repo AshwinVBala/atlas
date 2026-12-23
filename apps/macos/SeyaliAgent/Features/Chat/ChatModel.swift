@@ -24,11 +24,19 @@ final class ChatModel {
     /// Every pending request the engine is waiting on, across sessions.
     private(set) var permissions: [PermissionRequest] = []
     private(set) var engineModels: [EngineModel] = []
-    /// Commands the engine offers in the active folder, run when a message starts with `/name`.
-    private(set) var commandNames: Set<String> = []
+    /// What the `/` and `@` menus offer in the active folder: the engine's commands (run when a message starts with
+    /// `/name`), skills, subagents and references, and the app's own actions.
+    private(set) var composerCatalog = ComposerCatalog.empty
     /// The composer's model: the person's pick, else the open session's, their last pick, or the organization default.
     private(set) var modelChoice = ModelChoice()
-    var draft: String = ""
+    /// The draft and the files, agents and skills picked into it from the menus.
+    private(set) var composer = ComposerDraft()
+    /// The `/` or `@` menu while it is open.
+    private(set) var menu = ComposerMenu()
+    /// Where the composer's caret should go after a menu choice changed the text; `serial` changes each time.
+    private(set) var caretRequest = ComposerCaretRequest(position: 0, serial: 0)
+    /// Bumped by `/model` to open the model picker.
+    private(set) var modelPickerRequest = 0
     /// Images attached to the draft, ready to send.
     private(set) var attachments: [ComposerImage] = []
     /// Images still being read or made smaller.
@@ -61,6 +69,14 @@ final class ChatModel {
     @ObservationIgnored private var sessionRefresh: Task<Void, Never>?
     @ObservationIgnored private var pendingRefresh: Set<String> = []
     @ObservationIgnored private var activeObserver: NSObjectProtocol?
+    /// The text field's last change, until the caret position that goes with it arrives.
+    @ObservationIgnored private var pendingEdit: ComposerEdit?
+    @ObservationIgnored private let fileSearch = LatestSearch<[EngineFileEntry]>()
+    @ObservationIgnored private var foundFiles: [EngineFileEntry] = []
+
+    /// The app's own `/` actions. An engine command with the same name wins.
+    static let composerActions = [ComposerAction(name: "new", description: "Start a new session"),
+                                  ComposerAction(name: "model", description: "Choose the model")]
 
     init(engine: EngineController) {
         self.engine = engine
@@ -71,6 +87,17 @@ final class ChatModel {
     }
 
     var workspaces: [String] { workspaceList.paths }
+
+    /// The composer's text. The text field writes here; tokens before a change keep place and later ones move with it.
+    var draft: String {
+        get { composer.text }
+        set {
+            if let edit = composer.setText(newValue) { pendingEdit = edit }
+        }
+    }
+
+    /// Names of the engine's commands, run when a message starts with `/name`.
+    var commandNames: Set<String> { composerCatalog.commandNames }
 
     /// The active workspace: the folder the agent works in and new sessions start in.
     var folder: String? { workspaceList.active }
@@ -122,9 +149,9 @@ final class ChatModel {
         transcript = nil
         permissions = []
         engineModels = []
-        commandNames = []
+        composerCatalog = .empty
         modelChoice = ModelChoice()
-        draft = ""
+        clearComposer()
         attachments = []
         attachmentProblem = nil
         notice = nil
@@ -193,7 +220,7 @@ final class ChatModel {
             onSessionsChanged?()
         }
         if event.changesModels { Task { await refreshModels() } }
-        if event.changesCommands, event.directory == nil || event.directory == folder { Task { await refreshCommands() } }
+        if event.changesComposerCatalog, event.directory == nil || event.directory == folder { Task { await refreshCommands() } }
     }
 
     /// Refreshes the sessions of the workspace the event happened in, a moment later so a burst of events loads once.
@@ -357,13 +384,16 @@ final class ChatModel {
         }
     }
 
-    /// Reads the commands for the active folder, including the ones the engine imports from other agents.
+    /// Reads what the `/` and `@` menus offer in the active folder, including what the engine imports from other agents.
     func refreshCommands() async {
         guard let client = engine.client, let directory = folder else {
-            commandNames = []
+            composerCatalog = ComposerCatalog(actions: ChatModel.composerActions)
             return
         }
-        if let names = try? await client.commands(directory: directory) { commandNames = Set(names) }
+        let catalog = await client.composerCatalog(directory: directory, actions: ChatModel.composerActions)
+        guard folder == directory else { return }
+        composerCatalog = catalog
+        if menu.trigger == .command { refreshMenuRows() }
     }
 
     private func save(_ list: WorkspaceList) {
@@ -499,7 +529,7 @@ final class ChatModel {
     func newSession() {
         selectedSessionID = nil
         transcript = nil
-        draft = ""
+        clearComposer()
         attachments = []
         attachmentProblem = nil
         modelChoice.release()
@@ -509,7 +539,9 @@ final class ChatModel {
 
     /// Fills the composer with a suggestion from the home screen.
     func useSuggestion(_ prompt: String) {
-        draft = prompt
+        clearComposer()
+        composer.setText(prompt)
+        caretRequest = ComposerCaretRequest(position: prompt.utf16.count, serial: caretRequest.serial + 1)
         focusRequest += 1
     }
 
@@ -579,7 +611,7 @@ final class ChatModel {
 
     var canSend: Bool {
         !sending && engine.client != nil && !selectedHeldInCloud && selectedModel != nil && preparingImages == 0 && imageNote == nil
-            && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)
+            && (!composer.isBlank || !attachments.isEmpty)
     }
 
     /// Why the attached images cannot be sent as things stand: the model cannot see them, or they are too large
@@ -699,6 +731,7 @@ final class ChatModel {
         guard canSend, let client = engine.client, let folder = folder,
               let option = modelOptions.first(where: { $0.id == selectedModelID }) else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let written = composer
         let images = attachments
         sending = true
         defer { sending = false }
@@ -715,17 +748,21 @@ final class ChatModel {
                 try await client.switchModel(sessionID: id, model: option.engineRef)
             }
             guard let id = sessionID else { return }
-            draft = ""
+            let directory = selectedSession?.location?.directory ?? folder
+            clearComposer()
             attachments = []
             attachmentProblem = nil
             do {
-                if images.isEmpty, let command = SlashCommand.parse(text, known: commandNames) {
-                    try await client.runCommand(sessionID: id, name: command.name, arguments: command.arguments)
-                } else {
-                    try await client.prompt(sessionID: id, text: text, files: images.map(\.promptFile))
+                // A message with images goes as a message even when it starts with a command's name.
+                switch written.submission(known: images.isEmpty ? commandNames : [], directory: directory) {
+                case .command(let name, let arguments):
+                    try await client.runCommand(sessionID: id, name: name, arguments: arguments)
+                case .prompt(var prompt):
+                    prompt.files.insert(contentsOf: images.map(\.promptFile), at: 0)
+                    try await client.prompt(sessionID: id, prompt)
                 }
             } catch {
-                if draft.isEmpty { draft = text }
+                if composer.text.isEmpty { composer = written }
                 if attachments.isEmpty { attachments = images }
                 throw error
             }
@@ -751,6 +788,130 @@ final class ChatModel {
         } catch {
             notice = "Your answer was not delivered: \(error.localizedDescription)"
             await reloadTranscript(request.sessionID)
+        }
+    }
+}
+
+/// Where to put the composer's caret after the app changed its text; a new `serial` asks again for the same place.
+struct ComposerCaretRequest: Equatable {
+    var position: Int
+    var serial: Int
+}
+
+// MARK: The `/` and `@` menus
+
+extension ChatModel {
+    /// The folder the menus search and the files are attached from: the open session's, else the active workspace.
+    var composerDirectory: String? {
+        selectedSession?.location?.directory ?? folder
+    }
+
+    /// The menus work against the engine the session runs on; a session held in the cloud takes no messages here.
+    var menusAvailable: Bool {
+        engine.client != nil && !selectedHeldInCloud
+    }
+
+    /// The command the draft starts with, to show what it does while the person types its arguments.
+    var draftCommand: EngineCommandInfo? {
+        guard !menu.isOpen else { return nil }
+        return composerCatalog.command(startingDraft: composer)
+    }
+
+    /// The text field's caret moved, or its text changed. `text` is the field's own text, so a caret reported before
+    /// the field passed its new text on is ignored and the menu follows text and caret together.
+    func composerCaretMoved(to caret: Int, text: String) {
+        guard text == composer.text else { return }
+        let edit = pendingEdit
+        pendingEdit = nil
+        guard menusAvailable else {
+            if menu.isOpen { closeMenu() }
+            return
+        }
+        if menu.update(draft: composer, caret: caret, edit: edit) {
+            refreshMenuRows()
+        } else if !menu.isOpen {
+            fileSearch.cancel()
+            foundFiles = []
+        }
+    }
+
+    /// Up and Down in the open menu.
+    func moveMenuHighlight(_ delta: Int) {
+        menu.move(delta)
+    }
+
+    /// The pointer is over a row.
+    func highlightMenuRow(_ id: String) {
+        menu.highlight(id)
+    }
+
+    /// Return or Tab: takes the highlighted row, or closes the menu when nothing matches.
+    func acceptMenuSelection() {
+        guard let row = menu.selection else {
+            closeMenu()
+            return
+        }
+        choose(row)
+    }
+
+    func closeMenu() {
+        menu.close()
+        fileSearch.cancel()
+        foundFiles = []
+    }
+
+    /// Puts a row in the draft: a command's name, or a token for a file, folder, agent, reference or skill. An app
+    /// action runs instead.
+    func choose(_ suggestion: ComposerSuggestion) {
+        var draft = composer
+        let choice = menu.choose(suggestion, in: &draft)
+        composer = draft
+        pendingEdit = nil
+        fileSearch.cancel()
+        foundFiles = []
+        caretRequest = ComposerCaretRequest(position: choice.caret, serial: caretRequest.serial + 1)
+        switch choice.action {
+        case "new":
+            newSession()
+        case "model":
+            modelPickerRequest += 1
+        default:
+            focusRequest += 1
+        }
+    }
+
+    /// The range Backspace or Delete should remove so a token goes as a whole, or nil to delete as usual.
+    func composerDeletionRange(selection: Range<Int>, forward: Bool) -> Range<Int>? {
+        composer.deletionRange(selection: selection, forward: forward)
+    }
+
+    func clearComposer() {
+        composer.clear()
+        pendingEdit = nil
+        closeMenu()
+    }
+
+    /// Builds the open menu's rows. Commands and skills come from the catalog at once; files are searched in the
+    /// engine 100 ms after the last keystroke, keeping the previous answer (filtered to the new query) meanwhile.
+    private func refreshMenuRows() {
+        switch menu.trigger {
+        case nil:
+            fileSearch.cancel()
+        case .command:
+            menu.show(ComposerSuggestions.commands(query: menu.query, catalog: composerCatalog, model: selectedModel?.engineRef), searching: false)
+        case .mention:
+            let query = menu.query
+            let catalog = composerCatalog
+            guard let client = engine.client, let directory = composerDirectory else {
+                menu.show(ComposerSuggestions.mentions(query: query, catalog: catalog, files: []), searching: false)
+                return
+            }
+            menu.show(ComposerSuggestions.mentions(query: query, catalog: catalog, files: foundFiles), searching: true)
+            fileSearch.run({ try await client.findFiles(directory: directory, query: query) }, deliver: { [weak self] result in
+                guard let self = self, self.menu.trigger == .mention, self.menu.query == query else { return }
+                if case .success(let files) = result { self.foundFiles = files }
+                self.menu.show(ComposerSuggestions.mentions(query: query, catalog: self.composerCatalog, files: self.foundFiles), searching: false)
+            })
         }
     }
 }

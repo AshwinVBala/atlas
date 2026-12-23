@@ -177,6 +177,72 @@ public sealed class ChatViewModelTests : IDisposable
     });
 
     [Fact]
+    public void TypingSlashAndAtFillsTheMenusAndSendsMentions() => AsyncPump.Run(async _ =>
+    {
+        engine.On("GET", "/api/command", System.Text.Encoding.UTF8.GetString(Fixture.Data("engine-command-list.json")));
+        engine.On("GET", "/api/skill", System.Text.Encoding.UTF8.GetString(Fixture.Data("engine-skill-list.json")));
+        engine.On("GET", "/api/agent", System.Text.Encoding.UTF8.GetString(Fixture.Data("engine-agent-list.json")));
+        engine.On("GET", "/api/reference", System.Text.Encoding.UTF8.GetString(Fixture.Data("engine-reference-list.json")));
+        engine.On("GET", "/api/experimental/config/imported", System.Text.Encoding.UTF8.GetString(Fixture.Data("engine-imported-commands.json")));
+        engine.On("GET", "/api/fs/find", System.Text.Encoding.UTF8.GetString(Fixture.Data("engine-fs-find.json")));
+        var (chat, _) = Make();
+        await chat.AddFolderAsync(work);
+        await chat.RefreshCommandsAsync();
+        void Type(string text)
+        {
+            foreach (var character in text)
+            {
+                chat.Draft += character;
+                chat.ComposerCaretMoved(chat.Draft.Length, chat.Draft);
+            }
+        }
+
+        Type("/");
+        Assert.Equal(ComposerTrigger.Command, chat.Menu.Trigger);
+        Assert.Contains(chat.Menu.Items, row => row.Name == "new" && row.Kind == ComposerSuggestionKind.Action);
+        Type("brand");
+        Assert.Equal("brand-voice", chat.Menu.Selection?.Name);
+        chat.AcceptMenuSelection();
+        Assert.Equal("/brand-voice ", chat.Draft);
+        Assert.Equal(13, chat.CaretPosition);
+        Type("Check ");
+        Type("@auth");
+        Assert.True(chat.Menu.Searching);
+        await AsyncPump.Until("the file search", () => !chat.Menu.Searching);
+        Assert.Equal("src/auth.ts", chat.Menu.Selection?.Name);
+        chat.MoveMenuHighlight(1);
+        chat.MoveMenuHighlight(-1);
+        chat.AcceptMenuSelection();
+        Type("with @res");
+        chat.AcceptMenuSelection();
+        Assert.Equal("/brand-voice Check @src/auth.ts with @researcher ", chat.Draft);
+
+        chat.Draft = "pasted @x";
+        chat.ComposerCaretMoved(chat.Draft.Length, chat.Draft);
+        Assert.False(chat.Menu.IsOpen);
+        chat.Draft = "/brand-voice Check @src/auth.ts with @researcher ";
+        Assert.Empty(chat.Composer.Tokens);
+
+        chat.Draft = "";
+        Type("@res");
+        chat.AcceptMenuSelection();
+        Type("look at ");
+        await chat.SendAsync();
+        JsonAssert.Same("{\"text\":\"@researcher look at\",\"agents\":[{\"name\":\"researcher\",\"mention\":{\"start\":0,\"end\":11,\"text\":\"@researcher\"}}]}",
+            engine.Requests.Last(request => request.Url.AbsolutePath == "/api/session/ses_1/prompt").BodyJson);
+
+        Type("/");
+        chat.AcceptMenuSelection();
+        Assert.Equal("/init ", chat.Draft);
+        Assert.Equal("init", chat.DraftCommand?.Name);
+        chat.Draft = "";
+        Type("/new");
+        chat.AcceptMenuSelection();
+        Assert.Null(chat.SelectedSessionID);
+        Assert.Equal("", chat.Draft);
+    });
+
+    [Fact]
     public void TheSidebarListsFoldersSessionsAndFoldersThatAreGone() => AsyncPump.Run(async _ =>
     {
         var other = Directory.CreateDirectory(Path.Combine(root, "other")).FullName;

@@ -23,7 +23,13 @@ public sealed partial class ChatViewModel : ObservableObject
     private readonly HashSet<string> pendingRefresh = [];
     private readonly Dictionary<string, List<EngineSession>> sessionsByWorkspace = [];
     private HashSet<string> missingWorkspaces = [];
-    private HashSet<string> commandNames = [];
+    private ComposerCatalog composerCatalog = ComposerCatalog.Empty;
+    private ComposerEdit? pendingEdit;
+    private readonly LatestSearch<List<EngineFileEntry>> fileSearch = new();
+    private IReadOnlyList<EngineFileEntry> foundFiles = [];
+
+    /// <summary>The app's own <c>/</c> actions. An engine command with the same name wins.</summary>
+    public static IReadOnlyList<ComposerAction> ComposerActions { get; } = [new("new", "Start a new session"), new("model", "Choose the model")];
     private readonly ModelChoice modelChoice = new();
 
     public ChatViewModel(AppEnvironment env, EngineController engine)
@@ -50,6 +56,18 @@ public sealed partial class ChatViewModel : ObservableObject
     /// <summary>Goes up to put the cursor in the composer, e.g. after a suggestion fills it.</summary>
     [ObservableProperty] public partial int FocusRequest { get; private set; }
     [ObservableProperty] public partial PermissionRequest? ActivePermission { get; private set; }
+    /// <summary>Goes up when a menu choice changed the draft and the caret should go to <see cref="CaretPosition"/>.</summary>
+    [ObservableProperty] public partial int CaretRequest { get; private set; }
+    public int CaretPosition { get; private set; }
+    /// <summary>Goes up when <c>/model</c> asks for the model picker.</summary>
+    [ObservableProperty] public partial int ModelPickerRequest { get; private set; }
+
+    /// <summary>The draft and the files, agents and skills picked into it from the menus; <see cref="Draft"/> is its text.</summary>
+    public ComposerDraft Composer { get; private set; } = new();
+    /// <summary>The <c>/</c> or <c>@</c> menu while it is open. <c>Menu</c> is raised whenever it changes.</summary>
+    public ComposerMenu Menu { get; } = new();
+    /// <summary>What the menus offer in the active folder.</summary>
+    public ComposerCatalog Catalog => composerCatalog;
 
     /// <summary>Images attached to the draft, ready to send.</summary>
     public ObservableCollection<ComposerImage> Attachments { get; } = [];
@@ -81,7 +99,7 @@ public sealed partial class ChatViewModel : ObservableObject
     public IReadOnlyList<EngineSession> Sessions => Folder is null ? [] : sessionsByWorkspace.GetValueOrDefault(Folder) ?? [];
     public IReadOnlyList<EngineSession> SessionsIn(string workspace) => sessionsByWorkspace.GetValueOrDefault(workspace) ?? [];
     public IReadOnlyList<ModelOption> ModelOptions => modelSource();
-    public IReadOnlySet<string> CommandNames => commandNames;
+    public IReadOnlySet<string> CommandNames => composerCatalog.CommandNames;
     public string? SelectedModelID => modelChoice.SelectedID;
     public ModelOption? SelectedModel => modelChoice.SelectedID is { } id ? ModelOptions.FirstOrDefault(option => option.Id == id) : null;
     public string ModelPillLabel => ModelOptions.Count == 0 ? "No models available" : SelectedModel?.ShortName ?? "Select model";
@@ -123,9 +141,9 @@ public sealed partial class ChatViewModel : ObservableObject
         SetTranscript(null);
         Permissions.Clear();
         EngineModels = [];
-        commandNames = [];
+        composerCatalog = ComposerCatalog.Empty;
         modelChoice.Release();
-        Draft = "";
+        ClearComposer();
         Attachments.Clear();
         AttachmentProblem = null;
         Notice = null;
@@ -211,6 +229,7 @@ public sealed partial class ChatViewModel : ObservableObject
             SessionsChanged?.Invoke();
         }
         if (e.ChangesModels) _ = RefreshModelsAsync();
+        if (e.ChangesComposerCatalog && (e.Directory is null || e.Directory == Folder)) _ = RefreshCommandsAsync();
     }
 
     /// <summary>Refreshes the sessions of the workspace the event happened in, a moment later so a burst of events loads once.</summary>
@@ -388,21 +407,19 @@ public sealed partial class ChatViewModel : ObservableObject
         await RefreshCommandsAsync();
     }
 
-    /// <summary>Reads the commands for the active folder, including the ones the engine imports from other agents.</summary>
+    /// <summary>Reads what the <c>/</c> and <c>@</c> menus offer in the active folder, including what the engine imports from other agents.</summary>
     public async Task RefreshCommandsAsync()
     {
         if (engine.Client is not { } client || Folder is not { } directory)
         {
-            commandNames = [];
+            composerCatalog = new ComposerCatalog(actions: ComposerActions);
             return;
         }
-        try
-        {
-            commandNames = (await client.CommandsAsync(directory)).ToHashSet();
-        }
-        catch (Exception)
-        {
-        }
+        var catalog = await client.ComposerCatalogAsync(directory, ComposerActions);
+        if (Folder != directory) return;
+        composerCatalog = catalog;
+        if (Menu.Trigger == ComposerTrigger.Command) RefreshMenuRows();
+        OnPropertyChanged(nameof(DraftCommand));
     }
 
     private void Save(WorkspaceList list)
@@ -536,7 +553,7 @@ public sealed partial class ChatViewModel : ObservableObject
     {
         SelectedSessionID = null;
         SetTranscript(null);
-        Draft = "";
+        ClearComposer();
         Attachments.Clear();
         AttachmentProblem = null;
         modelChoice.Release();
@@ -548,6 +565,7 @@ public sealed partial class ChatViewModel : ObservableObject
     /// <summary>Fills the composer with a suggestion from the home screen.</summary>
     public void UseSuggestion(string prompt)
     {
+        ClearComposer();
         Draft = prompt;
         FocusRequest++;
     }
@@ -656,7 +674,7 @@ public sealed partial class ChatViewModel : ObservableObject
     public bool SelectedHeldInCloud => SelectedSessionID is { } id && IsHeldInCloud(id);
 
     public bool CanSend => !Sending && engine.Client is not null && !SelectedHeldInCloud && SelectedModel is not null && PreparingImages == 0 && ImageNote is null
-        && (!string.IsNullOrWhiteSpace(Draft) || Attachments.Count > 0);
+        && (!Composer.IsBlank || Attachments.Count > 0);
 
     /// <summary>Why the attached images cannot be sent as things stand. Send stays off until the person removes images or picks another model; images are never dropped.</summary>
     public string? ImageNote => ImageAttachments.ModelNote(SelectedModel, ModelOptions, Attachments.Count > 0) ?? ImageAttachments.TotalNote(Attachments.Select(image => image.Data.Length));
@@ -751,6 +769,7 @@ public sealed partial class ChatViewModel : ObservableObject
     {
         if (!CanSend || engine.Client is not { } client || Folder is not { } folder || SelectedModel is not { } option) return;
         var text = Draft.Trim();
+        var written = Composer.Copy();
         var sent = Attachments.ToList();
         Sending = true;
         try
@@ -772,19 +791,26 @@ public sealed partial class ChatViewModel : ObservableObject
             {
                 await client.SwitchModelAsync(sessionID, option.EngineRef);
             }
-            Draft = "";
+            var directory = SelectedSession?.Location?.Directory ?? folder;
+            ClearComposer();
             Attachments.Clear();
             AttachmentProblem = null;
             try
             {
-                if (sent.Count == 0 && SlashCommand.Parse(text, commandNames) is { } command)
-                    await client.RunCommandAsync(sessionID, command.Name, command.Arguments);
+                // A message with images goes as a message even when it starts with a command's name.
+                var submission = written.Submission(sent.Count == 0 ? CommandNames : new HashSet<string>(), directory);
+                if (submission.Command is { } name)
+                    await client.RunCommandAsync(sessionID, name, submission.Prompt);
                 else
-                    await client.PromptAsync(sessionID, text, sent.Select(image => image.PromptFile).ToList());
+                    await client.PromptAsync(sessionID, submission.Prompt with { Files = [.. sent.Select(image => image.PromptFile), .. submission.Prompt.Files] });
             }
             catch
             {
-                if (Draft.Length == 0) Draft = text;
+                if (Draft.Length == 0)
+                {
+                    Composer = written;
+                    Draft = written.Text;
+                }
                 if (Attachments.Count == 0) foreach (var image in sent) Attachments.Add(image);
                 throw;
             }
@@ -931,6 +957,141 @@ public sealed partial class ChatViewModel : ObservableObject
             else SidebarItems.Add(rows[index]);
         }
         while (SidebarItems.Count > rows.Count) SidebarItems.RemoveAt(SidebarItems.Count - 1);
+    }
+
+    // The / and @ menus
+
+    /// <summary>The folder the menus search and files are attached from: the open session's, else the active workspace.</summary>
+    public string? ComposerDirectory => SelectedSession?.Location?.Directory ?? Folder;
+
+    /// <summary>The menus work against the engine the session runs on; a session held in the cloud takes no messages here.</summary>
+    public bool MenusAvailable => engine.Client is not null && !SelectedHeldInCloud;
+
+    /// <summary>The command the draft starts with, to show what it does while the person types its arguments.</summary>
+    public EngineCommandInfo? DraftCommand => Menu.IsOpen ? null : composerCatalog.CommandStarting(Composer);
+
+    partial void OnDraftChanged(string value)
+    {
+        if (Composer.SetText(value) is { } edit) pendingEdit = edit;
+        OnPropertyChanged(nameof(DraftCommand));
+    }
+
+    /// <summary>The text box's caret moved or its text changed. <paramref name="text"/> is the box's own text, so a caret reported before the box passed its new text on is ignored.</summary>
+    public void ComposerCaretMoved(int caret, string text)
+    {
+        if (text != Composer.Text) return;
+        var edit = pendingEdit;
+        pendingEdit = null;
+        if (!MenusAvailable)
+        {
+            if (Menu.IsOpen) CloseMenu();
+            return;
+        }
+        var wasOpen = Menu.IsOpen;
+        if (Menu.Update(Composer, caret, edit)) RefreshMenuRows();
+        else if (!Menu.IsOpen)
+        {
+            fileSearch.Cancel();
+            foundFiles = [];
+        }
+        if (wasOpen != Menu.IsOpen || Menu.IsOpen) MenuChanged();
+    }
+
+    /// <summary>Up and Down in the open menu.</summary>
+    public void MoveMenuHighlight(int delta)
+    {
+        Menu.Move(delta);
+        MenuChanged();
+    }
+
+    /// <summary>The pointer is over a row.</summary>
+    public void HighlightMenuRow(string id)
+    {
+        Menu.Highlight(id);
+        MenuChanged();
+    }
+
+    /// <summary>Enter or Tab: takes the highlighted row, or closes the menu when nothing matches.</summary>
+    public void AcceptMenuSelection()
+    {
+        if (Menu.Selection is { } row) Choose(row);
+        else CloseMenu();
+    }
+
+    public void CloseMenu()
+    {
+        Menu.Close();
+        fileSearch.Cancel();
+        foundFiles = [];
+        MenuChanged();
+    }
+
+    /// <summary>Puts a row in the draft: a command's name, or a token for a file, folder, agent, reference or skill. An app action runs instead.</summary>
+    public void Choose(ComposerSuggestion suggestion)
+    {
+        var choice = Menu.Choose(suggestion, Composer);
+        fileSearch.Cancel();
+        foundFiles = [];
+        Draft = Composer.Text;
+        pendingEdit = null;
+        CaretPosition = choice.Caret;
+        CaretRequest++;
+        MenuChanged();
+        switch (choice.Action)
+        {
+            case "new": NewSession(); break;
+            case "model": ModelPickerRequest++; break;
+            default: FocusRequest++; break;
+        }
+    }
+
+    /// <summary>The range Backspace or Delete should remove so a token goes as a whole, or null to delete as usual.</summary>
+    public (int Start, int Length)? ComposerDeletionRange(int selectionStart, int selectionLength, bool forward) =>
+        Composer.DeletionRange(selectionStart, selectionLength, forward);
+
+    private void ClearComposer()
+    {
+        Composer = new ComposerDraft();
+        Draft = "";
+        pendingEdit = null;
+        if (Menu.IsOpen) CloseMenu();
+    }
+
+    private void MenuChanged()
+    {
+        OnPropertyChanged(nameof(Menu));
+        OnPropertyChanged(nameof(DraftCommand));
+    }
+
+    /// <summary>Builds the open menu's rows. Commands and skills come from the catalog at once; files are searched in the engine 100 ms after the last keystroke, keeping the previous answer (filtered to the new query) meanwhile.</summary>
+    private void RefreshMenuRows()
+    {
+        switch (Menu.Trigger)
+        {
+            case null:
+                fileSearch.Cancel();
+                break;
+            case ComposerTrigger.Command:
+                Menu.Show(ComposerSuggestions.Commands(Menu.Query, composerCatalog, SelectedModel?.EngineRef), false);
+                break;
+            case ComposerTrigger.Mention:
+                var query = Menu.Query;
+                if (engine.Client is not { } client || ComposerDirectory is not { } directory)
+                {
+                    Menu.Show(ComposerSuggestions.Mentions(query, composerCatalog, []), false);
+                    break;
+                }
+                Menu.Show(ComposerSuggestions.Mentions(query, composerCatalog, foundFiles), true);
+                _ = fileSearch.RunAsync(token => client.FindFilesAsync(directory, query, cancellationToken: token), (files, _) =>
+                {
+                    if (Menu.Trigger != ComposerTrigger.Mention || Menu.Query != query) return;
+                    if (files is not null) foundFiles = files;
+                    Menu.Show(ComposerSuggestions.Mentions(query, composerCatalog, foundFiles), false);
+                    MenuChanged();
+                });
+                break;
+        }
+        MenuChanged();
     }
 
     partial void OnSelectedSessionIDChanged(string? value)

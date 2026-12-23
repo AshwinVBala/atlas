@@ -54,6 +54,11 @@ public struct EngineEvent: Hashable, Sendable {
         ["command.updated", "location.shutdown"].contains(type)
     }
 
+    /// Events after which what the `/` and `@` menus offer may have changed.
+    public var changesComposerCatalog: Bool {
+        ["command.updated", "skill.updated", "agent.updated", "reference.updated", "location.shutdown"].contains(type)
+    }
+
     /// Events after which the model list may have changed.
     public var changesModels: Bool {
         ["model.updated", "provider.updated", "catalog.updated", "location.shutdown"].contains(type)

@@ -17,7 +17,8 @@ namespace SeyaliAgent.Views;
 /// <summary>
 /// The composer (T5): a rounded card with attached images, the text, the <c>+</c> menu, the model pill and one round
 /// send or stop button. Enter sends; Shift+Enter starts a new line. Images come from the <c>+</c> menu, a drop on the
-/// card, or Ctrl+V.
+/// card, or Ctrl+V. <c>/</c> typed first opens the commands and skills menu, <c>@</c> the files, folders, agents and
+/// references menu (S7): a popup anchored to the card that keeps the keyboard in the text box.
 /// </summary>
 public sealed partial class ComposerView : UserControl
 {
@@ -36,6 +37,13 @@ public sealed partial class ComposerView : UserControl
     private readonly Button modelPill = new() { Style = Ui.Style("SeyaliGhostButton"), MinHeight = 28, HorizontalAlignment = HorizontalAlignment.Left };
     private readonly Button send = new() { Width = 32, Height = 32, CornerRadius = new CornerRadius(16), Padding = new Thickness(0), BorderThickness = new Thickness(0) };
     private bool syncing;
+    private readonly Microsoft.UI.Xaml.Controls.Primitives.Popup menuPopup = new()
+    {
+        IsLightDismissEnabled = false, ShouldConstrainToRootBounds = true,
+        DesiredPlacement = Microsoft.UI.Xaml.Controls.Primitives.PopupPlacementMode.Top,
+    };
+    private readonly StackPanel menuRows = new() { Spacing = 0, Padding = new Thickness(4) };
+    private readonly ScrollViewer menuScroll = new() { MaxHeight = 300, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
 
     public ComposerView()
     {
@@ -71,12 +79,27 @@ public sealed partial class ComposerView : UserControl
 
         editor.TextChanged += (_, _) =>
         {
-            if (!syncing && Chat is { } chat) chat.Draft = editor.Text;
+            if (syncing || Chat is not { } chat) return;
+            chat.Draft = editor.Text;
+            ReportCaret();
         };
+        editor.SelectionChanged += (_, _) => ReportCaret();
         editor.PreviewKeyDown += OnKeyDown;
         editor.Paste += OnPaste;
         editor.GotFocus += (_, _) => Paint();
-        editor.LostFocus += (_, _) => Paint();
+        editor.LostFocus += (_, _) =>
+        {
+            Paint();
+            Chat?.CloseMenu();
+        };
+        menuScroll.Content = menuRows;
+        menuPopup.Child = new Border
+        {
+            Child = menuScroll, CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1),
+            Background = Ui.Brush("Surface"), BorderBrush = Ui.Brush("Border"),
+        };
+        menuPopup.PlacementTarget = card;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(menuRows, "Suggestions");
         card.DragOver += OnDragOver;
         card.DragLeave += (_, _) => Paint();
         card.Drop += OnDrop;
@@ -124,6 +147,14 @@ public sealed partial class ComposerView : UserControl
             case nameof(ChatViewModel.PreparingImages): RenderAttachments(); break;
             case nameof(ChatViewModel.AttachmentProblem) or nameof(ChatViewModel.ImageNote): RenderNotes(); break;
             case nameof(ChatViewModel.FocusRequest): editor.Focus(FocusState.Programmatic); break;
+            case nameof(ChatViewModel.Menu): RenderMenu(); break;
+            case nameof(ChatViewModel.DraftCommand): RenderNotes(); break;
+            case nameof(ChatViewModel.CaretRequest):
+                editor.Select(Math.Min(Chat!.CaretPosition, editor.Text.Length), 0);
+                break;
+            case nameof(ChatViewModel.ModelPickerRequest):
+                if (modelPill.IsEnabled) modelPill.Flyout?.ShowAt(modelPill);
+                break;
         }
         if (e.PropertyName is nameof(ChatViewModel.CanSend) or nameof(ChatViewModel.SendMode) or nameof(ChatViewModel.ModelPillLabel) or nameof(ChatViewModel.SendHelp)) RenderBar();
         // A session the cloud holds shows the cloud card here instead (T5).
@@ -179,6 +210,7 @@ public sealed partial class ComposerView : UserControl
             notes.Children.Add(row);
         }
         if (chat.ImageNote is { } note) notes.Children.Add(Note(note, "\uED1A", "Warning"));
+        if (chat.DraftCommand is { } command) notes.Children.Add(CommandHint(command, chat.Catalog.SourceOfCommand(command.Name)));
         notes.Visibility = notes.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -218,14 +250,142 @@ public sealed partial class ComposerView : UserControl
             strip.Children.Add(new Border { Width = 56, Height = 56, CornerRadius = new CornerRadius(8), Background = Ui.Brush("Muted"), Child = new ProgressRing { Width = 16, Height = 16, IsActive = true } });
     }
 
-    /// <summary>Enter sends; Shift+Enter keeps the new line the text box adds.</summary>
+    /// <summary>
+    /// With a menu open: Up and Down move, Enter or Tab chooses, Esc closes. Otherwise Enter sends. Shift+Enter always
+    /// keeps the new line the text box adds. Backspace or Delete next to a token selects all of it first, so it goes as
+    /// a whole.
+    /// </summary>
     private async void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Key != VirtualKey.Enter || Chat is not { } chat) return;
-        var shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
-        if (shift) return;
+        if (Chat is not { } chat) return;
+        var shift = Down(VirtualKey.Shift);
+        var plain = !shift && !Down(VirtualKey.Control) && !Down(VirtualKey.Menu);
+        if (chat.Menu.IsOpen && plain)
+        {
+            switch (e.Key)
+            {
+                case VirtualKey.Down:
+                    chat.MoveMenuHighlight(1);
+                    e.Handled = true;
+                    return;
+                case VirtualKey.Up:
+                    chat.MoveMenuHighlight(-1);
+                    e.Handled = true;
+                    return;
+                case VirtualKey.Enter or VirtualKey.Tab:
+                    chat.AcceptMenuSelection();
+                    e.Handled = true;
+                    return;
+                case VirtualKey.Escape:
+                    chat.CloseMenu();
+                    e.Handled = true;
+                    return;
+            }
+        }
+        if (e.Key is VirtualKey.Back or VirtualKey.Delete && !Down(VirtualKey.Control))
+        {
+            if (chat.ComposerDeletionRange(editor.SelectionStart, editor.SelectionLength, e.Key == VirtualKey.Delete) is { } range)
+                editor.Select(range.Start, range.Length);
+            return;
+        }
+        if (e.Key != VirtualKey.Enter || shift) return;
         e.Handled = true;
         if (chat.CanSend) await chat.SubmitAsync();
+    }
+
+    private static bool Down(VirtualKey key) =>
+        Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+
+    /// <summary>Tells the view model where the caret is, with the box's own text so a caret reported before the text reached the view model is ignored.</summary>
+    private void ReportCaret()
+    {
+        if (syncing || Chat is not { } chat || editor.FocusState == FocusState.Unfocused) return;
+        chat.ComposerCaretMoved(editor.SelectionStart + editor.SelectionLength, editor.Text);
+    }
+
+    /// <summary>The <c>/</c> or <c>@</c> menu: a row per command, skill, file, folder, agent or reference, with what it is and where it came from. Rows never take focus, so typing goes on filtering.</summary>
+    private void RenderMenu()
+    {
+        if (Chat is not { } chat || !chat.Menu.IsOpen)
+        {
+            menuPopup.IsOpen = false;
+            menuRows.Children.Clear();
+            return;
+        }
+        var menu = chat.Menu;
+        menuRows.Children.Clear();
+        if (menu.EmptyText is { } empty)
+        {
+            var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Padding = new Thickness(8, 10, 8, 10) };
+            if (menu.Searching) line.Children.Add(new ProgressRing { Width = 14, Height = 14, IsActive = true });
+            line.Children.Add(new TextBlock { Text = empty, Style = Ui.Style("SeyaliMutedText") });
+            menuRows.Children.Add(line);
+        }
+        for (var index = 0; index < menu.Items.Count; index++) menuRows.Children.Add(MenuRow(chat, menu.Items[index], index == menu.Highlighted));
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(menuRows, menu.Trigger == ComposerTrigger.Command ? "Commands" : "Files, folders and agents");
+        menuPopup.XamlRoot = XamlRoot;
+        ((Border)menuPopup.Child).Width = card.ActualWidth;
+        menuPopup.IsOpen = true;
+        if (menu.Highlighted < menuRows.Children.Count && menuRows.Children[menu.Highlighted] is FrameworkElement highlighted)
+            highlighted.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+    }
+
+    private static Button MenuRow(ChatViewModel chat, ComposerSuggestion item, bool highlighted)
+    {
+        var row = new Grid { ColumnSpacing = 8, Height = 32 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var icon = Ui.Icon(item.Kind switch
+        {
+            ComposerSuggestionKind.Command => "\uE76C",
+            ComposerSuggestionKind.Skill => "\uE82D",
+            ComposerSuggestionKind.Action => "\uE751",
+            ComposerSuggestionKind.Agent => "\uE77B",
+            ComposerSuggestionKind.Reference => "\uE8F1",
+            ComposerSuggestionKind.Folder => "\uE8B7",
+            _ => "\uE8A5",
+        }, 12);
+        icon.Foreground = Ui.Brush("MutedForeground");
+        row.Children.Add(icon);
+        var path = item.Kind is ComposerSuggestionKind.File or ComposerSuggestionKind.Folder;
+        var title = new TextBlock { Text = item.Title, Style = Ui.Style(path ? "SeyaliMonoText" : "SeyaliBodyText"), FontWeight = path ? Microsoft.UI.Text.FontWeights.Normal : Microsoft.UI.Text.FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 320 };
+        Grid.SetColumn(title, 1);
+        row.Children.Add(title);
+        if (item.Detail is { } detail)
+        {
+            var text = new TextBlock { Text = detail, FontSize = 12, Foreground = Ui.Brush("MutedForeground"), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+            Grid.SetColumn(text, 2);
+            row.Children.Add(text);
+        }
+        if (item.Source is { } source)
+        {
+            var text = new TextBlock { Text = source, FontSize = 11, Foreground = Ui.Brush("Faint"), VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(text, 3);
+            row.Children.Add(text);
+        }
+        var button = new Button
+        {
+            Content = row, Style = Ui.Style("SeyaliGhostButton"), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            IsTabStop = false, AllowFocusOnInteraction = false, Padding = new Thickness(8, 0, 8, 0),
+            Background = highlighted ? Ui.Brush("Muted") : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, item.AccessibilityLabel);
+        button.PointerEntered += (_, _) => { if (!highlighted) chat.HighlightMenuRow(item.Id); };
+        button.Click += (_, _) => chat.Choose(item);
+        return button;
+    }
+
+    /// <summary>Under the text while it starts with a command: the command and what it does, so the person knows what to add before Enter runs it.</summary>
+    private static StackPanel CommandHint(EngineCommandInfo command, string? source)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        row.Children.Add(new TextBlock { Text = "/" + command.Name, Style = Ui.Style("SeyaliMonoText"), FontSize = 12 });
+        if (command.Description is { } description) row.Children.Add(new TextBlock { Text = description, FontSize = 12, Foreground = Ui.Brush("MutedForeground"), TextTrimming = TextTrimming.CharacterEllipsis });
+        if (source is not null) row.Children.Add(new TextBlock { Text = source, FontSize = 12, Foreground = Ui.Brush("Faint") });
+        row.Children.Add(new TextBlock { Text = "Enter", FontSize = 11, Foreground = Ui.Brush("Faint") });
+        return row;
     }
 
     /// <summary>Ctrl+V attaches copied image files, or a copied picture when the text beside it is only a name or link.</summary>

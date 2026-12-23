@@ -1,0 +1,55 @@
+{
+ "location": {
+  "directory": "/Users/dev/Projects/demo"
+ },
+ "data": [
+  {
+   "path": "src/auth.ts",
+   "type": "file"
+  },
+  {
+   "path": ".claude/",
+   "type": "directory"
+  },
+  {
+   "path": ".opencode/command/hello.md",
+   "type": "file"
+  },
+  {
+   "path": ".claude/commands/review.md",
+   "type": "file"
+  },
+  {
+   "path": ".opencode/agent/researcher.md",
+   "type": "file"
+  },
+  {
+   "path": ".claude/skills/brand-voice/SKILL.md",
+   "type": "file"
+  },
+  {
+   "path": "src/app.ts",
+   "type": "file"
+  },
+  {
+   "path": ".claude/skills/",
+   "type": "directory"
+  },
+  {
+   "path": ".claude/commands/",
+   "type": "directory"
+  },
+  {
+   "path": ".claude/skills/brand-voice/",
+   "type": "directory"
+  },
+  {
+   "path": ".cursor/commands/tidy.md",
+   "type": "file"
+  },
+  {
+   "path": ".opencode/agent/",
+   "type": "directory"
+  }
+ ]
+}

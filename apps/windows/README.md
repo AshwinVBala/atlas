@@ -232,6 +232,17 @@ chords), C1, C3, C4 (tool steps as sentences), C5, C6 (empty and error states sa
 (steps fold into "Worked for 3.2s · 2 steps"), T2 (a failed step keeps its ink; red only for the error that ends a
 turn) and T5.
 
+The composer's `/` and `@` menus follow the Mac app's (`apps/macos/README.md`): `/` typed first lists the engine's
+commands (with where an imported one came from), the skills the chosen model is offered and the app's `/new` and
+`/model`; `@` at the start of a word lists subagents, references and the files and folders `GET /api/fs/find` returns
+for the session's folder, searched 100 ms after the last keystroke with a newer search cancelling an older one. Up and
+Down move, Enter or Tab chooses, Esc closes, and Enter sends only while no menu is open; Shift+Enter is always a new
+line. A choice becomes `/name ` or a token such as `@src/auth.ts` that Backspace removes whole, and goes to the engine
+as `files`, `agents` or `skills` with a `mention` measured in UTF-16 code units of the sent text. The menu is a popup
+anchored to the composer that keeps the keyboard in the text box (S7), with Narrator names on its rows. The logic is
+`SeyaliCore/Engine/Composer.cs` and `ChatViewModel`, tested by `ComposerTests` and the view model tests against
+answers recorded from the engine.
+
 The remote-session, cloud and imported-setup screens follow the Mac app's: Settings, iPhone, Cloud and Imported setup
 are S2 rows with the organization's limits in neutral ink behind a lock (P4, C5); the tool question waits above the
 conversation with a switch per tool and runs nothing until the person says yes (P9, P11, T4); a session the cloud holds
@@ -273,13 +284,16 @@ and sleep and network handling.
 Not ported, as they only make sense on an iPhone: the phone's push-notification helpers (`ControllerPush`) and its
 `seyali-mobile://` sign-in (`ControllerSignIn`).
 
-Tests: `dotnet test` runs 239 tests: 235 pass with nothing else running, three live tests need the worlds above, and one
+Tests: `dotnet test` runs 256 tests: 252 pass with nothing else running, three live tests need the worlds above, and one
 needs NTFS. The remote-session and handoff tests are the Mac app's, ported, against the same recorded console answers,
 plus Windows path cases. The live tests above ran against a real console and the Linux `seyali` build.
 
 Not verified without a Windows PC (the XAML compiler and WinUI run only on Windows; `check-app-csharp.py` compiles the
 app's C#):
 
+- The `/` and `@` menu popup: its placement above the composer (and flipping below near the top of the window), focus
+  staying in the text box when a row is clicked, the keys reaching `PreviewKeyDown` before the text box, and Narrator
+  reading the rows.
 - The new Settings pages (iPhone, Cloud, Imported setup), the tool question above the conversation, the cloud card in
   place of the composer, the return banner and "Show in File Explorer", and the closing overlay only while sessions move.
 - Sleep and resume through `PowerManager`, and network changes.

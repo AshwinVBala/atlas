@@ -282,19 +282,3 @@ public struct ImportedLine: Hashable, Sendable {
 private extension String {
     var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }
-
-/// A `/name arguments` message for an engine command. Text that names no known command stays a message.
-public struct SlashCommand: Equatable, Sendable {
-    public var name: String
-    public var arguments: String
-
-    public static func parse(_ text: String, known: Set<String>) -> SlashCommand? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.hasPrefix("/") else { return nil }
-        let body = trimmed.dropFirst()
-        let name = String(body.prefix { !$0.isWhitespace })
-        guard !name.isEmpty, known.contains(name) else { return nil }
-        let arguments = body.dropFirst(name.count).trimmingCharacters(in: .whitespacesAndNewlines)
-        return SlashCommand(name: name, arguments: arguments)
-    }
-}

@@ -171,14 +171,78 @@ public struct ComposerImage: Identifiable, Hashable, Sendable {
     }
 }
 
-/// One file of `POST /api/session/:id/prompt` (`PromptInput.FileAttachment`): a `data:` or `file:` URL and its name.
+/// One file of `POST /api/session/:id/prompt` (`PromptInput.FileAttachment`): a `data:` or `file:` URL, its name, and
+/// for a file mentioned in the text, where (`@src/auth.ts`).
 public struct EnginePromptFile: Codable, Hashable, Sendable {
     public var uri: String
     public var name: String?
+    public var mention: EnginePromptMention?
 
-    public init(uri: String, name: String?) {
+    public init(uri: String, name: String?, mention: EnginePromptMention? = nil) {
         self.uri = uri
         self.name = name
+        self.mention = mention
+    }
+}
+
+/// Where an attachment is named in the prompt text (`Prompt.Mention`): UTF-16 offsets, as JavaScript counts them.
+public struct EnginePromptMention: Codable, Hashable, Sendable {
+    public var start: Int
+    public var end: Int
+    public var text: String
+
+    public init(start: Int, end: Int, text: String) {
+        self.start = start
+        self.end = end
+        self.text = text
+    }
+}
+
+/// An agent mentioned as `@name` (`Prompt.AgentAttachment`): a hint for the model to hand work to it.
+public struct EnginePromptAgent: Codable, Hashable, Sendable {
+    public var name: String
+    public var mention: EnginePromptMention?
+
+    public init(name: String, mention: EnginePromptMention? = nil) {
+        self.name = name
+        self.mention = mention
+    }
+}
+
+/// A skill to load with the message (`PromptInput.SkillAttachment`); the engine adds its instructions.
+public struct EnginePromptSkill: Codable, Hashable, Sendable {
+    public var id: String
+    public var mention: EnginePromptMention?
+
+    public init(id: String, mention: EnginePromptMention? = nil) {
+        self.id = id
+        self.mention = mention
+    }
+}
+
+/// The body of `POST /api/session/:id/prompt` and, with `name`, of `/command` (`PromptInput.Prompt`). Empty lists
+/// are left out.
+public struct EnginePrompt: Encodable, Hashable, Sendable {
+    public var text: String
+    public var files: [EnginePromptFile]
+    public var agents: [EnginePromptAgent]
+    public var skills: [EnginePromptSkill]
+
+    public init(text: String, files: [EnginePromptFile] = [], agents: [EnginePromptAgent] = [], skills: [EnginePromptSkill] = []) {
+        self.text = text
+        self.files = files
+        self.agents = agents
+        self.skills = skills
+    }
+
+    private enum CodingKeys: String, CodingKey { case text, files, agents, skills }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(text, forKey: .text)
+        if !files.isEmpty { try container.encode(files, forKey: .files) }
+        if !agents.isEmpty { try container.encode(agents, forKey: .agents) }
+        if !skills.isEmpty { try container.encode(skills, forKey: .skills) }
     }
 }
 
