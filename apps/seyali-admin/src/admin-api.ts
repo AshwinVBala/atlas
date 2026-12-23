@@ -25,6 +25,7 @@ import {
   listMembers,
   listRoles,
   memberGroupIds,
+  OWNER_GRANTED,
   permissionsOf,
   PERMISSIONS,
   removeMember,
@@ -55,6 +56,8 @@ import { testSlack } from "./slack.ts"
 import { SESSION_COOKIE } from "./sso.ts"
 import { systemResolver, type TxtResolver } from "./cyber-access.ts"
 import { cyberReviewRoutes, vettedAccessRoutes } from "./cyber-api.ts"
+import { planRules } from "./plans.ts"
+import { isCustomerOrg, outboundAllowed, tenantOf } from "./tenant.ts"
 
 type Env = { Bindings: NodeBindings; Variables: { auth: Authenticated; ip: string } }
 
@@ -120,6 +123,12 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
     if (!permissionsOf(db, c.get("auth").member).has(permission)) return c.json({ error: `You need the ${permission} permission` }, 403)
     await next()
   }
+  const ownProviders: MiddlewareHandler<Env> = async (c, next) => {
+    const tenant = tenantOf(db)
+    if (tenant && !outboundAllowed(db))
+      return c.json({ error: `The ${planRules(tenant.plan()).label} plan uses the models ParaFrames offers. Connecting your own model endpoints is part of Enterprise.` }, 403)
+    await next()
+  }
   const log = (c: Context<Env>, action: string, target = "", detail: Record<string, unknown> = {}) =>
     audit(db, { actor: c.get("auth").member.email, action, target, detail, ip: c.get("ip") })
 
@@ -128,10 +137,11 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
     return c.json({ member, permissions: [...permissionsOf(db, member)] })
   })
 
-  app.get("/permissions", (c) => c.json({ permissions: PERMISSIONS }))
+  const customer = isCustomerOrg(db)
+  app.get("/permissions", (c) => c.json({ permissions: customer ? PERMISSIONS.filter((permission) => !OWNER_GRANTED.includes(permission)) : PERMISSIONS }))
 
   app.route("/vetted-access", vettedAccessRoutes(db, resolver))
-  app.route("/cyber-review", cyberReviewRoutes(db, resolver))
+  if (!customer) app.route("/cyber-review", cyberReviewRoutes(db, resolver))
 
   app.get("/me/keys", (c) => c.json({ keys: listKeys(db, c.get("auth").member.id).filter((key) => key.kind === "personal") }))
   app.post("/me/keys", async (c) => {
@@ -155,6 +165,8 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
   app.patch("/settings", async (c) => {
     const patch = z.record(z.string(), z.unknown()).parse(await c.req.json())
     const held = permissionsOf(db, c.get("auth").member)
+    const locked = Object.keys(patch).filter((key) => tenantOf(db)?.lockedSettings().includes(key))
+    if (locked.length) return c.json({ error: `ParaFrames sets these for every customer organization: ${locked.join(", ")}` }, 403)
     const missing = Object.keys(patch).filter((key) => !held.has(SETTINGS_PERMISSION[key] ?? "owners.manage"))
     if (missing.length) return c.json({ error: `You cannot change: ${missing.join(", ")}` }, 403)
     const next = updateSettings(db, patch)
@@ -170,19 +182,19 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
       failures,
     })
   })
-  app.post("/providers", can("owners.manage"), async (c) => {
+  app.post("/providers", can("owners.manage"), ownProviders, async (c) => {
     const provider = createProvider(db, await c.req.json())
     log(c, "provider.created", provider.name, { id: provider.id, kind: provider.kind, baseURL: provider.baseURL, prefix: provider.prefix })
     void warmCatalog(db, fetcher).catch(() => undefined)
     return c.json({ provider: redactProvider(provider) }, 201)
   })
-  app.patch("/providers/:id", can("owners.manage"), async (c) => {
+  app.patch("/providers/:id", can("owners.manage"), ownProviders, async (c) => {
     const provider = updateProvider(db, c.req.param("id"), await c.req.json())
     log(c, "provider.updated", provider.name, { id: provider.id, enabled: provider.enabled, imageInput: provider.imageInput, modelLimits: provider.modelLimits, omitFields: provider.omitFields })
     void warmCatalog(db, fetcher).catch(() => undefined)
     return c.json({ provider: redactProvider(provider) })
   })
-  app.delete("/providers/:id", can("owners.manage"), (c) => {
+  app.delete("/providers/:id", can("owners.manage"), ownProviders, (c) => {
     const provider = getProvider(db, c.req.param("id"))
     if (!provider || !deleteProvider(db, provider.id)) return c.json({ error: "No such provider" }, 404)
     log(c, "provider.deleted", provider.name, { id: provider.id })
@@ -283,7 +295,7 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
     return c.body(null, 204)
   })
 
-  app.post("/slack/test", can("security.manage"), async (c) => c.json(await testSlack(db, fetcher)))
+  if (!customer) app.post("/slack/test", can("security.manage"), async (c) => c.json(await testSlack(db, fetcher)))
   app.get("/connectors", can("connectors.manage"), (c) => c.json({ connectors: listConnections(db).map(adminConnectionJson) }))
   app.post("/connectors", can("connectors.manage"), async (c) => {
     const connection = createConnection(db, c.get("auth").member, await c.req.json())
@@ -350,6 +362,7 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
     return c.json({ key: record, secret }, 201)
   })
   app.delete("/keys/:id", can("members.manage"), (c) => {
+    if (!listKeys(db).some((key) => key.id === c.req.param("id"))) return c.json({ error: "No such key" }, 404)
     revokeKey(db, c.req.param("id"))
     log(c, "key.revoked", c.req.param("id"))
     return c.body(null, 204)
@@ -424,6 +437,7 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
     return c.json({ id: c.req.param("id") })
   })
   app.delete("/roles/:id", can("roles.manage"), (c) => {
+    if (!listRoles(db).some((role) => role.id === c.req.param("id"))) return c.json({ error: "No such role" }, 404)
     deleteRole(db, c.req.param("id"), c.get("auth").member)
     log(c, "role.deleted", c.req.param("id"))
     return c.body(null, 204)
@@ -436,6 +450,7 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
   })
   app.delete("/roles/:id/assignments/:type/:subject", can("roles.manage"), (c) => {
     const type = z.enum(["member", "group"]).parse(c.req.param("type"))
+    if (!listRoles(db).some((role) => role.id === c.req.param("id"))) return c.json({ error: "No such role" }, 404)
     unassignRole(db, c.req.param("id"), type, c.req.param("subject"), c.get("auth").member)
     log(c, "role.unassigned", c.req.param("id"), { subjectType: type, subjectId: c.req.param("subject") })
     return c.body(null, 204)
@@ -458,6 +473,7 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
   })
   app.get("/groups/:id/policies/:kind", can("members.read"), (c) => {
     const kind = Kind.parse(c.req.param("kind"))
+    if (!getGroup(db, c.req.param("id"))) return c.json({ error: "No such group" }, 404)
     return c.json({ group: readPolicy(db, kind, { type: "group", id: c.req.param("id") }) ?? null })
   })
   app.put("/groups/:id/policies/:kind", async (c) => {
@@ -477,6 +493,7 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
   app.delete("/groups/:id/policies/:kind", async (c) => {
     const kind = Kind.parse(c.req.param("kind"))
     requirePermission(db, c, policyPermission(kind))
+    if (!getGroup(db, c.req.param("id"))) return c.json({ error: "No such group" }, 404)
     deletePolicy(db, kind, c.req.param("id"))
     log(c, `policy.${kind}.removed`, c.req.param("id"))
     return c.body(null, 204)
@@ -489,6 +506,7 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
     return c.json({ id }, 201)
   })
   app.delete("/budgets/:id", can("spend.manage"), (c) => {
+    if (!listBudgets(db).some((budget) => budget.id === c.req.param("id"))) return c.json({ error: "No such budget" }, 404)
     deleteBudget(db, c.req.param("id"))
     log(c, "budget.deleted", c.req.param("id"))
     return c.body(null, 204)
@@ -530,6 +548,7 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
     return c.json({ id }, 201)
   })
   app.delete("/compliance/legal-holds/:id", can("retention.manage"), (c) => {
+    if (!listLegalHolds(db).some((hold) => hold.id === c.req.param("id"))) return c.json({ error: "No such legal hold" }, 404)
     releaseLegalHold(db, c.req.param("id"))
     log(c, "legal_hold.released", c.req.param("id"))
     return c.body(null, 204)
@@ -575,7 +594,7 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
     return c.json({ computerId: runner.id, disconnected: true })
   })
   app.get("/handoffs", can("members.read"), (c) => c.json(services.handoff.admin()))
-  app.get("/sandbox", can("members.read"), (c) => c.json(services.sandbox.status()))
+  if (!customer) app.get("/sandbox", can("members.read"), (c) => c.json(services.sandbox.status()))
   app.post("/handoffs/:id/discard", can("members.signout"), async (c) => {
     try {
       return c.json(await services.handoff.adminDiscard(c.get("auth").member.email, c.req.param("id")))
@@ -589,7 +608,7 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
     log(c, "push.device_removed", c.req.param("id"), { by: "admin" })
     return c.body(null, 204)
   })
-  app.post("/mobile-app/test", can("security.manage"), async (c) => {
+  if (!customer) app.post("/mobile-app/test", can("security.manage"), async (c) => {
     const result = await services.push.test(c.get("auth").member)
     log(c, "push.test_sent", c.get("auth").member.email, { ok: result.ok })
     return c.json(result)

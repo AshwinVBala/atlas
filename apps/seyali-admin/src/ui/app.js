@@ -39,12 +39,15 @@ class ApiError extends Error {
   }
 }
 
-async function api(method, path, body) {
+const api = (method, path, body) => request("/api/v1", method, path, body)
+const staffApi = (method, path, body) => request("/staff/api", method, path, body)
+
+async function request(base, method, path, body) {
   const headers = { "x-seyali-csrf": "1" }
   const key = sessionStorage.getItem(KEY_STORAGE)
   if (key) headers.authorization = `Bearer ${key}`
   if (body !== undefined) headers["content-type"] = "application/json"
-  const response = await fetch(`/api/v1${path}`, { method, headers, credentials: "same-origin", body: body === undefined ? undefined : JSON.stringify(body) })
+  const response = await fetch(`${base}${path}`, { method, headers, credentials: "same-origin", body: body === undefined ? undefined : JSON.stringify(body) })
   if (response.status === 204) return null
   const type = response.headers.get("content-type") ?? ""
   const data = type.includes("json") ? await response.json() : await response.text()
@@ -86,7 +89,7 @@ const lock = (permission) => (can(permission) ? null : el("div", { class: "locke
 
 // ---------- state & routing ----------
 
-const state = { me: null, permissions: new Set() }
+const state = { me: null, permissions: new Set(), staff: null }
 
 const PAGES = [
   { id: "overview", label: "Overview", permission: "analytics.read", render: overview },
@@ -104,6 +107,9 @@ const PAGES = [
   { id: "connectors", label: "Connectors", permission: "connectors.manage", render: connectorsPage },
   { id: "automations", label: "Automations", permission: "automations.read", render: automationsPage },
   { id: "cyber-review", label: "Cyber review", permission: "cyber.review", render: cyberReviewPage },
+  { id: "customers", label: "Customers", permission: "platform.manage", staff: true, render: customersPage },
+  { id: "platform-models", label: "Platform models", permission: "platform.manage", staff: true, render: platformModelsPage },
+  { id: "platform-audit", label: "Platform audit", permission: "platform.manage", staff: true, render: platformAuditPage },
   { id: "vetted-access", label: "Vetted access", permission: null, render: vettedAccessPage },
   { id: "keys", label: "My CLI keys", permission: null, render: myKeys },
 ]
@@ -119,9 +125,10 @@ async function render() {
     if (error.status === 401 || error.status === 403) return signIn(error.message)
     throw error
   }
-  const visible = PAGES.filter((page) => !page.permission || can(page.permission))
+  state.staff = can("platform.manage") || can("cyber.review") ? await staffApi("GET", "/me").catch(() => null) : null
+  const visible = PAGES.filter((page) => (!page.permission || can(page.permission)) && (!page.staff || state.staff))
   const current = visible.find((page) => `#${page.id}` === location.hash) ?? visible[0]
-  const pending = can("cyber.review") ? (await api("GET", "/cyber-review/summary").catch(() => ({ pending: 0 }))).pending : 0
+  const pending = can("cyber.review") ? (await (state.staff ? staffApi : api)("GET", "/cyber-review/summary").catch(() => ({ pending: 0 }))).pending : 0
   const badge = (page) => (page.id === "cyber-review" && pending ? el("span", { class: "badge", title: `${pending} waiting for review` }, pending) : null)
   const content = el("main", {}, el("h1", {}, current.label))
   root.replaceChildren(
@@ -1118,14 +1125,14 @@ function applicationCard(view, a) {
   return card
 }
 
-function domainBox(a, checkPath) {
+function domainBox(a, checkPath, call = api) {
   return el("div", {},
     a.domainVerifiedAt
       ? el("p", {}, el("span", { class: "chip ok" }, "Domain verified"), ` ${a.domain} on ${date(a.domainVerifiedAt)}`)
       : el("p", {}, el("span", { class: "chip warn" }, "Domain not verified"), ` Add this TXT record to the DNS for ${a.domain}, then check it.`),
     el("pre", { class: "secret" }, `Name:  ${a.dnsRecord.name}\nType:  TXT\nValue: ${a.dnsRecord.value}`),
     a.domainCheck ? el("p", { class: "muted" }, `Last check ${date(a.domainCheckedAt)}: ${a.domainCheck}`) : null,
-    el("div", { class: "row" }, el("button", { onclick: () => act(async () => toast((await api("POST", checkPath)).message)) }, "Check DNS now")),
+    el("div", { class: "row" }, el("button", { onclick: () => act(async () => toast((await call("POST", checkPath)).message)) }, "Check DNS now")),
   )
 }
 
@@ -1228,28 +1235,34 @@ function renewDialog(view, grant) {
 
 const CYBER_FILTERS = ["submitted", "needs_info", "approved", "rejected", "expired", "revoked", "all"]
 
+function reviewCall(orgId) {
+  if (!state.staff || !orgId) return api
+  return (method, path, body) => staffApi(method, path.replace(/^\/cyber-review\//, `/cyber-review/orgs/${orgId}/`), body)
+}
+
 async function cyberReviewPage(main) {
   const filter = sessionStorage.getItem("seyali-cyber-filter") ?? "submitted"
-  const [{ applications }, { grants }] = await Promise.all([api("GET", `/cyber-review/applications${filter === "all" ? "" : `?status=${filter}`}`), api("GET", "/cyber-review/grants")])
+  const list = state.staff ? staffApi : api
+  const [{ applications }, { grants }] = await Promise.all([list("GET", `/cyber-review/applications${filter === "all" ? "" : `?status=${filter}`}`), list("GET", "/cyber-review/grants")])
   const selected = applications.find((a) => a.id === sessionStorage.getItem("seyali-cyber-app")) ?? applications[0]
   const statusFilter = el("select", { onchange: (event) => { sessionStorage.setItem("seyali-cyber-filter", event.target.value); void render() } },
     CYBER_FILTERS.map((value) => el("option", { value, selected: value === filter }, value === "all" ? "All applications" : APPLICATION_STATUS[value][0])))
   const side = el("div", { class: "list" },
     el("div", { class: "row" }, statusFilter),
     applications.length
-      ? applications.map((a) => el("a", { href: "#cyber-review", class: a === selected ? "active" : "", onclick: () => { sessionStorage.setItem("seyali-cyber-app", a.id); void render() } }, el("div", {}, a.companyName), el("div", { class: "muted" }, `${a.domain}, ${day(a.submittedAt)}`), chipFor(APPLICATION_STATUS, a.status)))
+      ? applications.map((a) => el("a", { href: "#cyber-review", class: a === selected ? "active" : "", onclick: () => { sessionStorage.setItem("seyali-cyber-app", a.id); void render() } }, el("div", {}, a.companyName), el("div", { class: "muted" }, `${a.orgName ? `${a.orgName}, ` : ""}${a.domain}, ${day(a.submittedAt)}`), chipFor(APPLICATION_STATUS, a.status)))
       : el("p", { class: "muted" }, "No applications with this status."),
   )
-  const detail = el("div", {}, selected ? await reviewDetail(selected.id) : null)
+  const detail = el("div", {}, selected ? await reviewDetail(selected.id, reviewCall(selected.orgId)) : null)
   add(main,
-    el("p", { class: "muted" }, "Check each application against the checklist before approving. Monitoring shows usage metadata only: no prompts, responses, file names or findings are kept."),
+    el("p", { class: "muted" }, state.staff ? "Applications from every customer organization and from ParaFrames. Check each one against the checklist before approving. Monitoring shows usage metadata only: no prompts, responses, file names or findings are kept." : "Check each application against the checklist before approving. Monitoring shows usage metadata only: no prompts, responses, file names or findings are kept."),
     el("div", { class: "split" }, side, detail),
     el("h2", {}, "Access and usage"),
     grantsTable(grants, true),
   )
 }
 
-async function reviewDetail(id) {
+async function reviewDetail(id, api) {
   const { application: a } = await api("GET", `/cyber-review/applications/${id}`)
   const open = a.status === "submitted" || a.status === "needs_info"
   const pre = (text) => el("div", { class: "pre" }, text)
@@ -1279,7 +1292,7 @@ async function reviewDetail(id) {
     a.message ? el("div", { class: "notice" }, el("b", {}, a.status === "needs_info" ? "You asked: " : "Reason given: "), a.message) : null,
     el("h2", {}, "Automatic checks"),
     el("table", {}, a.checks.map((check) => el("tr", {}, el("td", {}, check.ok ? el("span", { class: "chip ok" }, "Passed") : el("span", { class: "chip bad" }, "Not yet")), el("td", {}, check.label), el("td", { class: "muted" }, check.detail)))),
-    domainBox(a, `${path}/verify-domain`),
+    domainBox(a, `${path}/verify-domain`, api),
     el("h2", {}, "Reviewer checklist"),
     el("div", {}, a.checklist.map((item) => el("div", { class: "check" },
       el("label", { class: "row" },
@@ -1301,17 +1314,17 @@ async function reviewDetail(id) {
       ),
     ) : null,
     a.status === "approved" || a.status === "expired" ? el("div", { class: "row" }, el("button", { class: "danger", onclick: () => { const why = prompt("Why are you revoking everyone's access? The applicant sees this reason."); if (why) void act(() => api("POST", `${path}/revoke`, { reason: why }), "Access revoked") } }, "Revoke all access")) : null,
-    a.grants.length ? el("div", {}, el("h2", {}, "Grants"), grantsTable(a.grants, false)) : null,
+    a.grants.length ? el("div", {}, el("h2", {}, "Grants"), grantsTable(a.grants, false, api)) : null,
   )
 }
 
-function grantsTable(grants, showApplication) {
+function grantsTable(grants, showApplication, call) {
   if (!grants.length) return el("p", { class: "muted" }, "No grants yet.")
   const n = (value) => el("td", { class: "num" }, Number(value ?? 0).toLocaleString())
   return el("div", { class: "scroll" }, el("table", {},
     el("tr", {}, ["Person", "Model", "State", "Expires", "Requests", "Tokens in", "Tokens out", "Days active", "Scans", "Last used", "Addresses, 7 days", "Flags", ""].map((h) => el("th", {}, h))),
     grants.map((g) => el("tr", {},
-      el("td", {}, g.email, g.invited ? el("div", { class: "muted" }, "invited") : null, showApplication ? el("div", { class: "muted" }, el("a", { href: "#cyber-review", onclick: () => { sessionStorage.setItem("seyali-cyber-app", g.applicationId); sessionStorage.setItem("seyali-cyber-filter", "all"); void render() } }, "application")) : null),
+      el("td", {}, g.email, g.orgName ? el("div", { class: "muted" }, g.orgName) : null, g.invited ? el("div", { class: "muted" }, "invited") : null, showApplication ? el("div", { class: "muted" }, el("a", { href: "#cyber-review", onclick: () => { sessionStorage.setItem("seyali-cyber-app", g.applicationId); sessionStorage.setItem("seyali-cyber-filter", "all"); void render() } }, "application")) : null),
       el("td", {}, g.model),
       el("td", {}, chipFor(GRANT_STATE, g.state)),
       el("td", {}, day(g.expiresAt)),
@@ -1319,9 +1332,102 @@ function grantsTable(grants, showApplication) {
       el("td", {}, date(g.usage?.lastUsedAt) || "never"),
       n(g.usage?.distinctIps7d),
       el("td", { class: "flags" }, (g.usage?.flags ?? []).map((flag) => el("span", { class: "chip bad", title: flag.message }, flag.kind === "spike" ? "Spike" : "Many addresses")), (g.usage?.flags ?? []).map((flag) => el("div", { class: "muted" }, flag.message))),
-      el("td", {}, g.state === "revoked" ? el("span", { class: "muted" }, g.revokeReason ?? "") : el("button", { class: "danger", onclick: () => { const why = prompt(`Why are you revoking ${g.email}'s access to ${g.model}? They see this reason.`); if (why) void act(() => api("POST", `/cyber-review/grants/${g.id}/revoke`, { reason: why }), "Access revoked") } }, "Revoke")),
+      el("td", {}, g.state === "revoked" ? el("span", { class: "muted" }, g.revokeReason ?? "") : el("button", { class: "danger", onclick: () => { const why = prompt(`Why are you revoking ${g.email}'s access to ${g.model}? They see this reason.`); if (why) void act(() => (call ?? reviewCall(g.orgId))("POST", `/cyber-review/grants/${g.id}/revoke`, { reason: why }), "Access revoked") } }, "Revoke")),
     )),
   ))
+}
+
+const PLAN_LABELS = { free: "Free", plus: "Plus", pro: "Pro", team: "Team", enterprise: "Enterprise" }
+const ORG_STATUS = { active: ["Active", "ok"], suspended: ["Suspended", "bad"], deleted: ["Deleted", "bad"] }
+
+async function customersPage(main) {
+  const { organizations } = await staffApi("GET", "/orgs")
+  const plans = Object.keys(PLAN_LABELS)
+  add(main,
+    el("p", { class: "muted" }, "Every organization on the platform. A suspended organization's people are refused with the reason you give. A deleted one is purged after 30 days."),
+    el("div", { class: "scroll" }, el("table", {},
+      el("tr", {}, ["Organization", "Kind", "Plan", "Members", "Created", "State", ""].map((h) => el("th", {}, h))),
+      organizations.map((o) => {
+        const internal = o.kind === "internal"
+        const gone = o.status === "deleted" || o.purgedAt
+        return el("tr", {},
+          el("td", {}, o.name || el("span", { class: "muted" }, "purged"), el("div", { class: "muted" }, o.id)),
+          el("td", {}, internal ? "ParaFrames" : o.kind === "personal" ? "Personal" : "Team"),
+          el("td", {}, internal || gone ? o.planLabel : el("select", { onchange: (event) => act(() => staffApi("PUT", `/orgs/${o.id}/plan`, { plan: event.target.value }), "Plan changed") },
+            plans.map((plan) => el("option", { value: plan, selected: plan === o.plan }, PLAN_LABELS[plan])))),
+          el("td", { class: "num" }, o.members),
+          el("td", {}, day(o.createdAt)),
+          el("td", {}, el("span", { class: `chip ${ORG_STATUS[o.status][1]}` }, ORG_STATUS[o.status][0]),
+            o.statusReason ? el("div", { class: "muted" }, o.statusReason) : null,
+            o.purgeAfter && !o.purgedAt ? el("div", { class: "muted" }, `Purged on ${day(o.purgeAfter)}`) : null),
+          el("td", { class: "row" },
+            internal || o.purgedAt ? null
+              : o.status === "deleted" ? el("button", { onclick: () => act(() => staffApi("POST", `/orgs/${o.id}/restore`), "Restored") }, "Restore")
+              : [
+                  o.status === "suspended"
+                    ? el("button", { onclick: () => act(() => staffApi("POST", `/orgs/${o.id}/resume`), "Resumed") }, "Resume")
+                    : el("button", { onclick: () => { const reason = prompt(`Why are you suspending ${o.name}? Its people see this reason.`); if (reason) void act(() => staffApi("POST", `/orgs/${o.id}/suspend`, { reason }), "Suspended") } }, "Suspend"),
+                  el("button", { class: "danger", onclick: () => confirm(`Delete ${o.name}? Its people are signed out now and its data is purged in 30 days.`) && act(() => staffApi("DELETE", `/orgs/${o.id}`), "Deleted") }, "Delete"),
+                ],
+          ),
+        )
+      }),
+    )),
+  )
+  const name = el("input", { placeholder: "Company name" })
+  const owner = el("input", { type: "email", placeholder: "owner@company.example" })
+  const plan = el("select", {}, ["team", "enterprise", "free"].map((value) => el("option", { value }, PLAN_LABELS[value])))
+  add(main,
+    el("h2", {}, "Add a team organization"),
+    el("p", { class: "muted" }, "People sign up for their own accounts on the public site. Use this for a company you onboard yourself. Its owner signs in on the public site with this address."),
+    field("Name", name), field("Owner", owner), field("Plan", plan),
+    el("div", { class: "row" }, el("button", { class: "primary", onclick: () => act(() => staffApi("POST", "/orgs", { name: name.value, ownerEmail: owner.value, plan: plan.value, kind: "customer" }), "Organization created") }, "Create")),
+  )
+}
+
+async function platformModelsPage(main) {
+  const { providers } = await staffApi("GET", "/providers")
+  add(main,
+    el("p", { class: "muted" }, "Model providers offered to customer organizations through Seyali Guard. Customers see the models, never these addresses or keys. Each plan offers the models its rules in plans.ts allow. ParaFrames' own providers are on the Model providers page."),
+    el("table", {},
+      el("tr", {}, ["Provider", "Endpoint", "Prefix", "Models", "State", ""].map((h) => el("th", {}, h))),
+      providers.map((p) => el("tr", {},
+        el("td", {}, p.name),
+        el("td", { class: "muted" }, p.kind === "vertex" ? `${p.vertex.project} · ${p.vertex.location}` : p.baseURL),
+        el("td", {}, p.prefix ? `${p.prefix}/` : ""),
+        el("td", {}, p.models.length ? p.models.join(", ") : el("span", { class: "muted" }, "listed by the provider")),
+        el("td", {}, p.enabled ? el("span", { class: "chip ok" }, "on") : el("span", { class: "chip" }, "off")),
+        el("td", { class: "row" },
+          el("button", { onclick: () => act(async () => { const result = await staffApi("POST", `/providers/${p.id}/test`); toast(result.ok ? `${p.name}: ${result.models.length} models` : `${p.name}: ${result.message}`, !result.ok) }) }, "Test"),
+          el("button", { onclick: () => act(() => staffApi("PATCH", `/providers/${p.id}`, { enabled: !p.enabled }), p.enabled ? "Provider turned off" : "Provider turned on") }, p.enabled ? "Turn off" : "Turn on"),
+          el("button", { class: "danger", onclick: () => confirm(`Stop offering ${p.name} to customers?`) && act(() => staffApi("DELETE", `/providers/${p.id}`), "Provider removed") }, "Remove"),
+        ),
+      )),
+    ),
+  )
+  const name = el("input", { placeholder: "e.g. ParaFrames models" })
+  const baseURL = el("input", { placeholder: "e.g. https://models.internal.example/v1" })
+  const apiKey = el("input", { type: "password" })
+  const prefix = el("input", { placeholder: "optional" })
+  const models = el("textarea", { placeholder: "One model per line. Leave empty to use the provider's own list." })
+  add(main,
+    el("h2", {}, "Offer a provider"),
+    field("Name", name), field("Base URL", baseURL), field("API key", apiKey), field("Prefix", prefix), field("Models", models),
+    el("div", { class: "row" }, el("button", { class: "primary", onclick: () => act(() => staffApi("POST", "/providers", { name: name.value, kind: "openai", baseURL: baseURL.value, apiKey: apiKey.value || null, prefix: prefix.value || null, models: lines(models.value) }), "Provider added") }, "Add")),
+  )
+}
+
+async function platformAuditPage(main) {
+  const { events } = await staffApi("GET", `/audit?since=${Date.now() - 90 * DAY}`)
+  add(main,
+    el("p", { class: "muted" }, "What staff and the platform did: organizations created, suspended, moved to another plan, deleted and purged, and platform providers changed. Each organization's own audit log stays with it."),
+    events.length
+      ? el("div", { class: "scroll" }, el("table", {},
+          el("tr", {}, ["When", "Who", "What", "Target", "Detail"].map((h) => el("th", {}, h))),
+          [...events].reverse().map((e) => el("tr", {}, el("td", {}, date(e.ts)), el("td", {}, e.actor), el("td", {}, e.action), el("td", {}, e.target), el("td", { class: "muted" }, JSON.stringify(e.detail)))),
+        ))
+      : el("p", { class: "muted" }, "Nothing yet."),
+  )
 }
 
 void render()

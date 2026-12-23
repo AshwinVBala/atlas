@@ -4,6 +4,7 @@ import { memberGroupIds, permissionsOf, type Member } from "./identity.ts"
 import { newId, now } from "./ids.ts"
 import { many, one, parseJson } from "./json.ts"
 import { readSettings } from "./settings.ts"
+import { outboundAllowed } from "./tenant.ts"
 
 export class ConnectorError extends Error {
   readonly status: 400 | 403 | 404
@@ -93,6 +94,7 @@ export function credentialFor(db: Db, connection: Connection, member: Member): s
 
 export function createConnection(db: Db, member: Member, input: unknown) {
   if (!canManageConnectors(db, member)) throw new ConnectorError(403, "You need the connectors.manage permission")
+  if (!outboundAllowed(db)) throw new ConnectorError(403, "Connectors are part of the Enterprise plan")
   const parsed = ConnectionInput.parse(input)
   assertInternalHost(db, parsed.url)
   const id = newId("emc")

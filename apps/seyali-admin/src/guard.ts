@@ -9,18 +9,21 @@ import { effectiveModelAccess, resolveEffort } from "./policy.ts"
 import { budgetStates, describeBudget, recordUsage, type UsageRecord } from "./spend.ts"
 import { storeTranscript } from "./compliance.ts"
 import { ipAllowed, readSettings, type Settings } from "./settings.ts"
-import { catalog, inputModalities, listProviders, ProviderError, providerHeaders, publishedLimits, route, upstreamRequest, type UpstreamRequest } from "./providers.ts"
+import { catalog, guardProviders, inputModalities, ProviderError, providerHeaders, publishedLimits, route, upstreamRequest, type UpstreamRequest } from "./providers.ts"
 import { chatErrorBody, chatStreamFromResponses, fromResponsesResponse, ResponsesTranslationError } from "./openai-responses.ts"
 import { isRecord, parseJson, record, records, text, type Json } from "./json.ts"
 import { clientIp, type NodeBindings } from "./http.ts"
 import { formatBytes } from "./media-placeholders.ts"
 import { noteGrantUse } from "./cyber-grants.ts"
+import { COMMIT_AFTER_MS, keepResponseAlive, KEEPALIVE_EVERY_MS } from "./keepalive.ts"
 
 const MAX_BODY_BYTES = 32 * 1024 * 1024
 const TOO_LARGE = `The request is larger than the ${formatBytes(MAX_BODY_BYTES)} Seyali Guard accepts. Send fewer or smaller images or files, or start a new session.`
 
 export interface GuardOptions {
   fetcher?: typeof fetch
+  keepaliveMs?: number
+  commitAfterMs?: number
 }
 
 export function guardRoutes(db: Db, options: GuardOptions = {}) {
@@ -38,7 +41,7 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
       recordRefusal(db, auth, "", c, 403, "blocked_network")
       return error(c, 403, "network_blocked", `Requests from ${ip} are not allowed by your organization`)
     }
-    if (!listProviders(db).some((provider) => provider.enabled)) return error(c, 503, "not_configured", "No model provider is configured in the Seyali Admin Console")
+    if (!guardProviders(db).some((provider) => provider.enabled)) return error(c, 503, "not_configured", "No model provider is configured in the Seyali Admin Console")
     c.set("auth", auth)
     c.set("settings", settings)
     c.set("ip", ip)
@@ -132,62 +135,64 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
       recordRefusal(db, auth, model, c, 400, "upstream_error")
       return error(c, 400, "unsupported_request", failure.message)
     }
-    let upstream: Response
-    try {
-      upstream = await fetcher(request.url, {
-        method: "POST",
-        headers: { ...(await providerHeaders(target.provider, fetcher)), "content-type": "application/json" },
-        body: JSON.stringify(request.body),
-      })
-    } catch (failure) {
+    const unreachable = (failure: unknown) => {
       recordRefusal(db, auth, model, c, 502, "upstream_error")
       return error(c, 502, "provider_unavailable", failure instanceof Error ? failure.message : `${target.provider.name} could not be reached`)
     }
-    const headers = new Headers({ "x-seyali-request-id": requestId })
-    if (soft.length) headers.set("x-seyali-budget-warning", soft.map((state) => `${state.budget.scope_type}:${state.budget.period}`).join(","))
-    if (!upstream.ok) {
-      recordRefusal(db, auth, model, c, upstream.status, "upstream_error")
-      return passError(upstream, request.api)
-    }
-
-    const finish = (usage: { input: number; output: number }, text: string) => {
-      const { id } = recordUsage(db, { member: auth.member, model, client: client(c), inputTokens: usage.input, outputTokens: usage.output, status: 200, verdict })
-      storeTranscript(db, { usageId: id, member: auth.member, model, request: body, response: text })
-    }
-
-    const streamed = upstream.headers.get("content-type")?.includes("text/event-stream") ?? stream
-    if (!streamed) {
-      let reply: Json
-      try {
-        const parsed: unknown = await upstream.json()
-        if (!isRecord(parsed)) throw new TypeError("not an object")
-        reply = parsed
-      } catch {
-        recordRefusal(db, auth, model, c, 502, "upstream_error")
-        return error(c, 502, "bad_upstream_reply", "The model endpoint sent a reply that is not JSON")
+    const handle = async (upstream: Response): Promise<Response> => {
+      const headers = new Headers({ "x-seyali-request-id": requestId })
+      if (soft.length) headers.set("x-seyali-budget-warning", soft.map((state) => `${state.budget.scope_type}:${state.budget.period}`).join(","))
+      if (!upstream.ok) {
+        recordRefusal(db, auth, model, c, upstream.status, "upstream_error")
+        return passError(upstream, request.api)
       }
-      if (request.api === "responses") {
-        const translated = fromResponsesResponse(reply, target.upstream)
-        if (!translated.ok) {
+
+      const finish = (usage: { input: number; output: number }, text: string) => {
+        const { id } = recordUsage(db, { member: auth.member, model, client: client(c), inputTokens: usage.input, outputTokens: usage.output, status: 200, verdict })
+        storeTranscript(db, { usageId: id, member: auth.member, model, request: body, response: text })
+      }
+
+      const streamed = upstream.headers.get("content-type")?.includes("text/event-stream") ?? stream
+      if (!streamed) {
+        let reply: Json
+        try {
+          const parsed: unknown = await upstream.json()
+          if (!isRecord(parsed)) throw new TypeError("not an object")
+          reply = parsed
+        } catch {
           recordRefusal(db, auth, model, c, 502, "upstream_error")
-          return error(c, 502, "bad_upstream_reply", translated.message)
+          return error(c, 502, "bad_upstream_reply", "The model endpoint sent a reply that is not JSON")
         }
-        reply = translated.completion
+        if (request.api === "responses") {
+          const translated = fromResponsesResponse(reply, target.upstream)
+          if (!translated.ok) {
+            recordRefusal(db, auth, model, c, 502, "upstream_error")
+            return error(c, 502, "bad_upstream_reply", translated.message)
+          }
+          reply = translated.completion
+        }
+        finish(usageOf(reply), replyText(reply))
+        headers.set("content-type", "application/json")
+        return new Response(JSON.stringify(reply), { status: 200, headers })
       }
-      finish(usageOf(reply), replyText(reply))
-      headers.set("content-type", "application/json")
-      return new Response(JSON.stringify(reply), { status: 200, headers })
-    }
 
-    headers.set("cache-control", "no-cache")
-    const collector = sseCollector(finish)
-    if (request.api === "responses") {
-      headers.set("content-type", "text/event-stream")
-      const chunks = upstream.body?.pipeThrough(chatStreamFromResponses({ model: target.upstream, includeUsage: true })).pipeThrough(collector)
-      return new Response(chunks ?? null, { status: 200, headers })
+      headers.set("cache-control", "no-cache")
+      const collector = sseCollector(finish)
+      if (request.api === "responses") {
+        headers.set("content-type", "text/event-stream")
+        const chunks = upstream.body?.pipeThrough(chatStreamFromResponses({ model: target.upstream, includeUsage: true })).pipeThrough(collector)
+        return new Response(chunks ?? null, { status: 200, headers })
+      }
+      headers.set("content-type", upstream.headers.get("content-type") ?? "text/event-stream")
+      return new Response(upstream.body?.pipeThrough(collector) ?? null, { status: 200, headers })
     }
-    headers.set("content-type", upstream.headers.get("content-type") ?? "text/event-stream")
-    return new Response(upstream.body?.pipeThrough(collector) ?? null, { status: 200, headers })
+    const headers = new Headers({ "x-seyali-request-id": requestId })
+    const pending = (async () => {
+      const providerAuth = await providerHeaders(target.provider, fetcher)
+      return fetcher(request.url, { method: "POST", headers: { ...providerAuth, "content-type": "application/json" }, body: JSON.stringify(request.body) })
+    })().then(handle, unreachable)
+    if (!c.env?.keepalive) return pending
+    return keepResponseAlive(pending, stream, headers, { everyMs: options.keepaliveMs ?? KEEPALIVE_EVERY_MS, commitAfterMs: options.commitAfterMs ?? COMMIT_AFTER_MS })
   })
 
   app.all("*", (c) => error(c, 404, "not_found", `${c.req.method} ${c.req.path} is not available through Seyali Guard`))

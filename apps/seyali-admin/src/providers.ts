@@ -5,6 +5,8 @@ import { newId } from "./ids.ts"
 import { many, one, parseJson, record, records, text } from "./json.ts"
 import { ProviderRow } from "./rows.ts"
 import { toResponsesRequest } from "./openai-responses.ts"
+import { planOffers, planRules } from "./plans.ts"
+import { tenantOf } from "./tenant.ts"
 
 const now = () => Date.now()
 const DISCOVERY_TTL_MS = 60_000
@@ -155,6 +157,20 @@ function fromRow(row: z.infer<typeof ProviderRow>): Provider {
 
 export function listProviders(db: Db): Provider[] {
   return many(ProviderRow, db.prepare("SELECT id, position, config, updated_at FROM providers ORDER BY position, created_at").all()).map(fromRow)
+}
+
+export function guardProviders(db: Db): Provider[] {
+  const tenant = tenantOf(db)
+  const own = listProviders(db)
+  if (!tenant || tenant.kind === "internal") return own
+  return [...(planRules(tenant.plan()).ownProviders ? own : []), ...tenant.platformProviders()]
+}
+
+function planAllows(db: Db, entry: CatalogEntry) {
+  const tenant = tenantOf(db)
+  if (!tenant || tenant.kind === "internal") return true
+  const fromPlatform = tenant.platformProviders().some((provider) => provider.id === entry.provider.id)
+  return fromPlatform ? planOffers(tenant.plan(), entry.id) : planRules(tenant.plan()).ownProviders
 }
 
 export function getProvider(db: Db, id: string): Provider | undefined {
@@ -345,7 +361,7 @@ export async function catalog(db: Db, fetcher: typeof fetch): Promise<{ entries:
   const entries: CatalogEntry[] = []
   const failures: { provider: string; message: string }[] = []
   const seen = new Set<string>()
-  const providers = listProviders(db).filter((item) => item.enabled)
+  const providers = guardProviders(db).filter((item) => item.enabled)
   const results = await Promise.allSettled(providers.map((provider) => providerCatalog(provider, fetcher)))
   results.forEach((result, index) => {
     const provider = providers[index]
@@ -357,7 +373,7 @@ export async function catalog(db: Db, fetcher: typeof fetch): Promise<{ entries:
       return
     }
     for (const entry of result.value) {
-      if (seen.has(entry.id)) continue
+      if (seen.has(entry.id) || !planAllows(db, entry)) continue
       seen.add(entry.id)
       entries.push(entry)
     }
@@ -369,9 +385,10 @@ export async function route(db: Db, model: string, fetcher: typeof fetch): Promi
   const { entries } = await catalog(db, fetcher)
   const entry = entries.find((item) => item.id === model)
   if (entry) return entry
-  for (const provider of listProviders(db).filter((item) => item.enabled && item.prefix && !item.models.length)) {
+  for (const provider of guardProviders(db).filter((item) => item.enabled && item.prefix && !item.models.length)) {
     const upstream = model.startsWith(`${provider.prefix}/`) ? model.slice(`${provider.prefix}/`.length) : ""
-    if (upstream) return { ...entryOf(provider, upstream), id: model }
+    const entry = { ...entryOf(provider, upstream), id: model }
+    if (upstream && planAllows(db, entry)) return entry
   }
   throw new ProviderError(404, `No model provider offers ${model}`)
 }

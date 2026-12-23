@@ -1,0 +1,45 @@
+import type { Db } from "./db.ts"
+import { ORG_ID } from "./den.ts"
+import type { Member } from "./identity.ts"
+import { planRules, type PlanName } from "./plans.ts"
+import type { Provider } from "./providers.ts"
+import type { Settings } from "./settings.ts"
+
+export const ORG_KINDS = ["internal", "customer", "personal"] as const
+export type OrgKind = (typeof ORG_KINDS)[number]
+
+export interface Tenant {
+  orgId: string
+  kind: OrgKind
+  plan(): PlanName
+  settings(own: Settings): Settings
+  lockedSettings(): readonly string[]
+  platformProviders(): Provider[]
+  credentialIssued(hash: string, expiresAt: number | null): void
+  memberAdded(member: Member): void
+  memberRemoved(member: Member): void
+}
+
+const tenants = new WeakMap<Db, Tenant>()
+
+export function bindTenant(db: Db, tenant: Tenant) {
+  tenants.set(db, tenant)
+}
+
+export function tenantOf(db: Db): Tenant | undefined {
+  return tenants.get(db)
+}
+
+export function orgIdOf(db: Db) {
+  return tenants.get(db)?.orgId ?? ORG_ID
+}
+
+export function isCustomerOrg(db: Db) {
+  const kind = tenants.get(db)?.kind
+  return kind === "customer" || kind === "personal"
+}
+
+export function outboundAllowed(db: Db) {
+  const tenant = tenants.get(db)
+  return !tenant || tenant.kind === "internal" || planRules(tenant.plan()).ownProviders
+}

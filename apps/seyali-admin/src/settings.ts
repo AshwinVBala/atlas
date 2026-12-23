@@ -3,6 +3,7 @@ import { z } from "zod"
 import type { Db } from "./db.ts"
 import { one } from "./json.ts"
 import { ValueRow } from "./rows.ts"
+import { tenantOf } from "./tenant.ts"
 
 export const MIN_RETENTION_DAYS = 30
 export const MIN_AUDIT_RETENTION_DAYS = 180
@@ -134,17 +135,22 @@ export const SettingsSchema = z.object({
 
 export type Settings = z.infer<typeof SettingsSchema>
 
-export function readSettings(db: Db): Settings {
+export function readOwnSettings(db: Db): Settings {
   const row = one(ValueRow, db.prepare("SELECT value FROM settings WHERE key = 'org'").get())
   return SettingsSchema.parse(row ? JSON.parse(row.value) : {})
 }
 
+export function readSettings(db: Db): Settings {
+  const own = readOwnSettings(db)
+  return tenantOf(db)?.settings(own) ?? own
+}
+
 export function updateSettings(db: Db, patch: unknown): Settings {
-  const next = SettingsSchema.parse(merge(readSettings(db), patch))
+  const next = SettingsSchema.parse(merge(readOwnSettings(db), patch))
   db.prepare("INSERT INTO settings (key, value) VALUES ('org', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(
     JSON.stringify(next),
   )
-  return next
+  return tenantOf(db)?.settings(next) ?? next
 }
 
 export function redactSettings(settings: Settings) {

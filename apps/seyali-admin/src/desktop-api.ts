@@ -10,7 +10,8 @@ import { audit } from "./events.ts"
 import { AutomationRequestError, canShareOrgWide, cloudWorkerAvailable } from "./automations.ts"
 import { ArtifactError, artifactListJson, deleteArtifact, getArtifact, mustOpen } from "./artifacts.ts"
 import { registerAutomationRoutes, registerAutomationRunnerRoutes } from "./automation-api.ts"
-import { DEN_API_PATH, ORG_ID, PROVIDER_ID, publicUrl, type DenEnv } from "./den.ts"
+import { DEN_API_PATH, PROVIDER_ID, publicUrl, type DenEnv } from "./den.ts"
+import { orgIdOf, tenantOf } from "./tenant.ts"
 import { clientIp, type NodeBindings } from "./http.ts"
 import { authenticate, issueKey, listGroups, listMembers, memberGroupIds, permissionsOf, revokeKey, type Member } from "./identity.ts"
 import {
@@ -58,8 +59,8 @@ function orgSlug(settings: Settings) {
   return settings.orgName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "seyali"
 }
 
-function organization(settings: Settings) {
-  return { id: ORG_ID, slug: orgSlug(settings), name: settings.orgName }
+function organization(db: Db, settings: Settings) {
+  return { id: orgIdOf(db), slug: orgSlug(settings), name: settings.orgName }
 }
 
 function escapeHtml(value: string) {
@@ -106,12 +107,14 @@ export function desktopWebRoutes(db: Db) {
     }
     const grant = `sgr_${randomBytes(24).toString("base64url")}`
     db.prepare("DELETE FROM desktop_grants WHERE expires_at < ?").run(now() - DAY)
+    const grantExpires = now() + GRANT_LIFETIME_MS
     db.prepare("INSERT INTO desktop_grants (hash, member_id, created_at, expires_at) VALUES (?, ?, ?, ?)").run(
       hashSecret(grant),
       session.member.id,
       now(),
-      now() + GRANT_LIFETIME_MS,
+      grantExpires,
     )
+    tenantOf(db)?.credentialIssued(hashSecret(grant), grantExpires)
     const link = `${scheme}://den-auth?${new URLSearchParams({ grant, denBaseUrl: origin })}`
     c.header("cache-control", "no-store")
     return c.html(handoffPage(link, grant, "Seyali Agent"))
@@ -151,7 +154,7 @@ export function denCompatibleRoutes(db: Db, services: Services, fetcher: typeof 
     const auth = authenticate(db, secret, ["personal"])
     if (!auth) return c.json({ error: "invalid_grant", message: "Sign-in could not be completed" }, 500)
     audit(db, { actor: auth.member.email, action: "desktop.signed_in", target: auth.member.email, ip: clientIp(c, settings.trustedProxyHops) })
-    return c.json({ token: secret, user: user(auth.member), organization: organization(settings), connectEnabled: true })
+    return c.json({ token: secret, user: user(auth.member), organization: organization(db, settings), connectEnabled: true })
   })
 
   app.get("/v1/features", (c) => c.json({ features: ORG_FEATURES }))
@@ -167,13 +170,13 @@ export function denCompatibleRoutes(db: Db, services: Services, fetcher: typeof 
     await next()
   })
 
-  app.get("/v1/me", (c) => c.json({ user: user(c.get("auth").member), session: { activeOrganizationId: ORG_ID } }))
+  app.get("/v1/me", (c) => c.json({ user: user(c.get("auth").member), session: { activeOrganizationId: orgIdOf(db) } }))
   app.get("/v1/me/orgs", (c) => {
     const settings = readSettings(db)
-    const org = organization(settings)
+    const org = organization(db, settings)
     return c.json({ orgs: [{ ...org, role: c.get("auth").member.role }], activeOrgId: org.id, activeOrgSlug: org.slug })
   })
-  app.post("/v1/me/active-organization", (c) => c.json({ organizationId: ORG_ID }))
+  app.post("/v1/me/active-organization", (c) => c.json({ organizationId: orgIdOf(db) }))
   app.get("/v1/me/activation", (c) => c.json(NO_ACTIVATION_CHECKLIST))
   app.post("/v1/me/activation/events", (c) => c.json(NO_ACTIVATION_CHECKLIST))
   app.get("/v1/me/desktop-config", (c) => c.json(desktopConfig(db, c.get("auth").member)))
@@ -183,7 +186,7 @@ export function denCompatibleRoutes(db: Db, services: Services, fetcher: typeof 
   app.get("/v1/resources", (c) => {
     const { member } = c.get("auth")
     return c.json({
-      organizationId: ORG_ID,
+      organizationId: orgIdOf(db),
       orgMemberId: member.id,
       teamIds: memberGroupIds(db, member.id),
       resources: { llmProviders: { [PROVIDER_ID]: updatedAt(db) }, marketplaces: {} },
@@ -222,7 +225,7 @@ export function denCompatibleRoutes(db: Db, services: Services, fetcher: typeof 
     const origin = publicUrl(settings) ?? new URL(c.req.url).origin
     const expiresAt = new Date(key.expires_at ?? now() + 365 * DAY).toISOString()
     const token = (c.req.header("authorization") ?? "").slice(7).trim()
-    return c.json({ token, expiresAt, appHostToken: token, appHostExpiresAt: expiresAt, organizationId: ORG_ID, scopes: ["mcp:read", "mcp:write"], resource: `${origin}/mcp` })
+    return c.json({ token, expiresAt, appHostToken: token, appHostExpiresAt: expiresAt, organizationId: orgIdOf(db), scopes: ["mcp:read", "mcp:write"], resource: `${origin}/mcp` })
   })
 
   app.get("/v1/me/library", (c) => {
@@ -423,11 +426,11 @@ function orgDirectory(db: Db, member: Member) {
   const settings = readSettings(db)
   const owner = listMembers(db).find((person) => person.role === "owner")
   return {
-    ...organization(settings),
+    ...organization(db, settings),
     features: ORG_FEATURES,
     capabilities: {},
     deploymentCapabilities: { deployment: "self_hosted" },
-    organization: { ...organization(settings), ...(owner ? { owner: { memberId: owner.id, name: owner.name || owner.email } } : {}) },
+    organization: { ...organization(db, settings), ...(owner ? { owner: { memberId: owner.id, name: owner.name || owner.email } } : {}) },
     currentMember: {
       id: member.id,
       permissions: [

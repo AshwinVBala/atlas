@@ -4,6 +4,7 @@ import { transaction } from "./db.ts"
 import { hashSecret, KEY_PREFIX, newId, newSecret, now, type KeyKind } from "./ids.ts"
 import { many, one } from "./json.ts"
 import { CountRow, GroupIdRow, GroupRow, KeyRow, MemberIdRow, MemberRow, PermissionsRow, RoleAssignmentRow, RoleRow } from "./rows.ts"
+import { isCustomerOrg, tenantOf } from "./tenant.ts"
 
 export const PERMISSIONS = [
   "members.read",
@@ -26,14 +27,20 @@ export const PERMISSIONS = [
   "automations.read",
   "owners.manage",
   "cyber.review",
+  "platform.manage",
 ] as const
 
 export type Permission = (typeof PERMISSIONS)[number]
 const PermissionList = z.array(z.enum(PERMISSIONS))
 const isPermission = (value: string): value is Permission => PERMISSIONS.some((permission) => permission === value)
-export const OWNER_GRANTED: readonly Permission[] = ["cyber.review"]
+export const OWNER_GRANTED: readonly Permission[] = ["cyber.review", "platform.manage"]
 const ownerGranted = (permissions: readonly string[]) => permissions.some((permission) => OWNER_GRANTED.some((granted) => granted === permission))
 const REVIEWER_CHANGE = "Only an owner can change who reviews vetted access"
+const STAFF_CHANGE = "Only an owner can change who is platform staff"
+const STAFF_ONLY = "cyber.review and platform.manage belong to ParaFrames staff, so a customer organization cannot grant them"
+const ownerGrantedChange = (permissions: readonly string[]) => (permissions.includes("cyber.review") ? REVIEWER_CHANGE : STAFF_CHANGE)
+const namedPeopleOnly = (permissions: readonly string[], action: string) =>
+  `${permissions.includes("cyber.review") ? "cyber.review" : "platform.manage"} goes to named people, not groups. ${action}`
 export type Role = "owner" | "admin" | "member"
 export type SeatTier = "standard" | "premium"
 
@@ -89,6 +96,7 @@ export function createMember(
   db.prepare(
     "INSERT INTO members (id, email, name, role, seat_tier, status, source, external_id, signed_out_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   ).run(member.id, member.email, member.name, member.role, member.seat_tier, member.status, member.source, member.external_id, 0, member.created_at)
+  tenantOf(db)?.memberAdded(member)
   return member
 }
 
@@ -129,6 +137,7 @@ export function removeMember(db: Db, id: string, actor: Member) {
   if (member.role === "owner" && actor.role !== "owner") throw new IdentityError(403, "Only an owner can remove an owner")
   if (member.role === "owner" && countOwners(db) === 1) throw new IdentityError(409, "The organization needs at least one owner")
   db.prepare("DELETE FROM members WHERE id = ?").run(id)
+  tenantOf(db)?.memberRemoved(member)
   return member
 }
 
@@ -239,17 +248,19 @@ function hasGroupAssignment(db: Db, roleId: string) {
 }
 
 function mustChangeReviewers(db: Db, roleId: string, actor: Member) {
-  if (ownerGranted(rolePermissions(db, roleId)) && actor.role !== "owner") throw new IdentityError(403, REVIEWER_CHANGE)
+  const permissions = rolePermissions(db, roleId)
+  if (ownerGranted(permissions) && actor.role !== "owner") throw new IdentityError(403, ownerGrantedChange(permissions))
 }
 
 export function saveRole(db: Db, input: { id?: string; name: string; permissions: readonly string[] }, actor: Member) {
   const unknown = input.permissions.filter((permission) => !isPermission(permission))
   if (unknown.length) throw new IdentityError(400, `Unknown permissions: ${unknown.join(", ")}`)
   if (input.permissions.includes("owners.manage")) throw new IdentityError(400, "Only owners can manage owners")
-  if (ownerGranted(input.permissions) && actor.role !== "owner") throw new IdentityError(403, REVIEWER_CHANGE)
+  if (ownerGranted(input.permissions) && isCustomerOrg(db)) throw new IdentityError(400, STAFF_ONLY)
+  if (ownerGranted(input.permissions) && actor.role !== "owner") throw new IdentityError(403, ownerGrantedChange(input.permissions))
   if (input.id) mustChangeReviewers(db, input.id, actor)
   if (input.id && ownerGranted(input.permissions) && hasGroupAssignment(db, input.id))
-    throw new IdentityError(400, "cyber.review goes to named people, not groups. Remove this role's group assignments first.")
+    throw new IdentityError(400, namedPeopleOnly(input.permissions, "Remove this role's group assignments first."))
   const permissions = JSON.stringify([...new Set(input.permissions)].sort())
   if (input.id) {
     db.prepare("UPDATE roles SET name = ?, permissions = ? WHERE id = ?").run(input.name.trim(), permissions, input.id)
@@ -266,9 +277,11 @@ export function deleteRole(db: Db, id: string, actor: Member) {
 }
 
 export function assignRole(db: Db, roleId: string, subjectType: "member" | "group", subjectId: string, actor: Member) {
+  if (!db.prepare("SELECT 1 FROM roles WHERE id = ?").get(roleId)) throw new IdentityError(404, "No such role")
+  if (subjectType === "member" ? !getMember(db, subjectId) : !getGroup(db, subjectId)) throw new IdentityError(404, subjectType === "member" ? "No such member" : "No such group")
   mustChangeReviewers(db, roleId, actor)
-  if (subjectType === "group" && ownerGranted(rolePermissions(db, roleId)))
-    throw new IdentityError(400, "cyber.review goes to named people, not groups. Assign this role to a member.")
+  const permissions = rolePermissions(db, roleId)
+  if (subjectType === "group" && ownerGranted(permissions)) throw new IdentityError(400, namedPeopleOnly(permissions, "Assign this role to a member."))
   db.prepare("INSERT OR IGNORE INTO role_assignments (role_id, subject_type, subject_id) VALUES (?, ?, ?)").run(
     roleId,
     subjectType,
@@ -300,7 +313,9 @@ export function permissionsOf(db: Db, member: Member): ReadonlySet<Permission> {
           OR (a.subject_type = 'group' AND a.subject_id IN (SELECT group_id FROM group_members WHERE member_id = ?))`,
     )
     .all(member.id, member.id)
-  return new Set([...implicit, ...many(PermissionsRow, rows).flatMap((row) => PermissionList.parse(JSON.parse(row.permissions)))])
+  const granted = many(PermissionsRow, rows).flatMap((row) => PermissionList.parse(JSON.parse(row.permissions)))
+  const customer = isCustomerOrg(db)
+  return new Set([...implicit, ...granted.filter((permission) => !customer || !OWNER_GRANTED.includes(permission))])
 }
 
 export type KeyRecord = z.infer<typeof KeyRow>
@@ -321,6 +336,7 @@ export function issueKey(db: Db, input: { memberId: string; kind: KeyKind; name:
   db.prepare(
     "INSERT INTO keys (id, member_id, kind, name, prefix, hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
   ).run(record.id, record.member_id, record.kind, record.name, record.prefix, hashSecret(secret), record.created_at, record.expires_at)
+  tenantOf(db)?.credentialIssued(hashSecret(secret), record.expires_at)
   return { record, secret }
 }
 

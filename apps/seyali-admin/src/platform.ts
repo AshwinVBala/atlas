@@ -1,0 +1,506 @@
+import { mkdirSync, rmSync } from "node:fs"
+import { DatabaseSync } from "node:sqlite"
+import path from "node:path"
+import { z } from "zod"
+import { openDb, runMigrations, transaction, type Db } from "./db.ts"
+import { ORG_ID } from "./den.ts"
+import { audit } from "./events.ts"
+import { createMember, getMember, listMembers, signOutEverywhere, type Member } from "./identity.ts"
+import { newId } from "./ids.ts"
+import { many, one, parseJson } from "./json.ts"
+import { PlanName, planRules } from "./plans.ts"
+import { listProviders } from "./providers.ts"
+import { readSettings, updateSettings, type Settings } from "./settings.ts"
+import { bindTenant, ORG_KINDS, type OrgKind, type Tenant } from "./tenant.ts"
+
+export const ORG_STATUSES = ["active", "suspended", "deleted"] as const
+export const PURGE_AFTER_MS = 30 * 86_400_000
+
+export const OrganizationRow = z.object({
+  id: z.string(),
+  name: z.string(),
+  kind: z.enum(ORG_KINDS),
+  plan: PlanName,
+  status: z.enum(ORG_STATUSES),
+  status_reason: z.string().nullable(),
+  created_at: z.number(),
+  deleted_at: z.number().nullable(),
+  purge_after: z.number().nullable(),
+  purged_at: z.number().nullable(),
+})
+export type Organization = z.infer<typeof OrganizationRow>
+
+export const UserRow = z.object({
+  id: z.string(),
+  email: z.string(),
+  email_verified_at: z.number().nullable(),
+  firebase_uid: z.string().nullable(),
+  created_at: z.number(),
+  deleted_at: z.number().nullable(),
+  purge_after: z.number().nullable(),
+})
+export type User = z.infer<typeof UserRow>
+
+export const MembershipRow = z.object({ user_id: z.string(), org_id: z.string(), member_id: z.string(), created_at: z.number() })
+export type Membership = z.infer<typeof MembershipRow>
+
+const RouteRow = z.object({ org_id: z.string(), expires_at: z.number().nullable() })
+const AccountSessionRow = z.object({ hash: z.string(), user_id: z.string(), auth_time: z.number(), created_at: z.number(), expires_at: z.number() })
+const RunnerClaim = z.object({ o: z.string() })
+const CountRow = z.object({ n: z.number() })
+
+const PLATFORM_MIGRATIONS: readonly string[] = [
+  `
+  CREATE TABLE organizations (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('internal', 'customer', 'personal')),
+    plan TEXT NOT NULL DEFAULT 'free' CHECK (plan IN ('free', 'plus', 'pro', 'team', 'enterprise')),
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended', 'deleted')),
+    status_reason TEXT,
+    created_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    purge_after INTEGER,
+    purged_at INTEGER
+  );
+  CREATE UNIQUE INDEX organizations_one_internal ON organizations (kind) WHERE kind = 'internal';
+
+  CREATE TABLE users (
+    id TEXT PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    email_verified_at INTEGER,
+    firebase_uid TEXT UNIQUE,
+    created_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    purge_after INTEGER
+  );
+
+  CREATE TABLE memberships (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    member_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, org_id),
+    UNIQUE (org_id, member_id)
+  );
+
+  CREATE TABLE credential_routes (
+    hash TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    expires_at INTEGER,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX credential_routes_org ON credential_routes (org_id);
+
+  CREATE TABLE providers (
+    id TEXT PRIMARY KEY,
+    position INTEGER NOT NULL,
+    config TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+
+  CREATE TABLE audit (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts INTEGER NOT NULL,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target TEXT NOT NULL DEFAULT '',
+    detail TEXT NOT NULL DEFAULT '{}',
+    ip TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX audit_ts ON audit (ts);
+
+  CREATE TABLE siem_outbox (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts INTEGER NOT NULL,
+    event TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0
+  );
+
+  CREATE TABLE account_sessions (
+    hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    auth_time INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+  CREATE INDEX account_sessions_user ON account_sessions (user_id);
+
+  CREATE TABLE rate_limits (
+    bucket TEXT NOT NULL,
+    window_start INTEGER NOT NULL,
+    count INTEGER NOT NULL,
+    PRIMARY KEY (bucket, window_start)
+  );
+  `,
+]
+
+export class PlatformError extends Error {
+  readonly status: 400 | 403 | 404 | 409
+  constructor(status: 400 | 403 | 404 | 409, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+export const CLOUDFLARE_BODY_BYTES = 95_000_000
+export const ALWAYS_LOCKED_SETTINGS = ["sso", "trustedProxyHops", "mobileApp", "sandbox", "vettedAccess", "slack"] as const
+export const OUTBOUND_SETTINGS = ["dlp", "siem", "collaboration"] as const
+
+export function customerSettings(own: Settings, platform: Settings, publicHost: string, outbound: boolean): Settings {
+  const base: Settings = {
+    ...own,
+    sso: { issuer: null, clientId: null, clientSecret: null, publicUrl: `https://${publicHost}` },
+    trustedProxyHops: 0,
+    mobileApp: platform.mobileApp,
+    sandbox: platform.sandbox,
+    vettedAccess: { ...platform.vettedAccess, internalGroups: [] },
+    slack: { enabled: false, appToken: null, botToken: null },
+    modelPrices: { ...own.modelPrices, ...platform.modelPrices },
+    handoff: { ...own.handoff, maxFileBytes: Math.min(own.handoff.maxFileBytes, CLOUDFLARE_BODY_BYTES) },
+  }
+  if (outbound) return base
+  return {
+    ...base,
+    dlp: { ...own.dlp, url: null, secret: null },
+    siem: { ...own.siem, url: null, secret: null },
+    collaboration: { connectorDomains: [] },
+  }
+}
+
+export interface PlatformConfig {
+  internalDb: Db
+  internalPath: string
+  platformPath?: string
+  orgsDir?: string | null
+  publicHost: string
+  internalHost: string
+  now?: () => number
+  log?: (line: string) => void
+}
+
+export function defaultPlatformPath(internalPath: string) {
+  return internalPath === ":memory:" ? ":memory:" : path.join(path.dirname(path.resolve(internalPath)), "seyali-platform.db")
+}
+
+export function defaultOrgsDir(internalPath: string) {
+  return internalPath === ":memory:" ? null : path.join(path.dirname(path.resolve(internalPath)), "seyali-orgs")
+}
+
+function quoted(value: string) {
+  return `'${value.replace(/'/g, "''")}'`
+}
+
+export function backupBeforeTenancy(db: Db, dbPath: string, at: number) {
+  if (dbPath === ":memory:") return null
+  const stamp = new Date(at).toISOString().replace(/[:.]/g, "-")
+  const target = `${path.resolve(dbPath)}.pre-tenancy-${stamp}.bak`
+  db.exec(`VACUUM INTO ${quoted(target)}`)
+  return target
+}
+
+export function openPlatform(config: PlatformConfig) {
+  const clock = config.now ?? Date.now
+  const log = config.log ?? ((line: string) => process.stderr.write(`${line}\n`))
+  const platformPath = config.platformPath ?? defaultPlatformPath(config.internalPath)
+  const orgsDir = config.orgsDir === undefined ? defaultOrgsDir(config.internalPath) : config.orgsDir
+  const platformDb = openPlatformDb(platformPath)
+  const internalDb = config.internalDb
+  const open = new Map<string, Db>()
+
+  const row = (id: string) => one(OrganizationRow, platformDb.prepare("SELECT * FROM organizations WHERE id = ?").get(id))
+  const list = () => many(OrganizationRow, platformDb.prepare("SELECT * FROM organizations ORDER BY kind = 'internal' DESC, created_at").all())
+  const planOf = (id: string) => row(id)?.plan ?? "free"
+
+  const findUserByEmail = (email: string) => one(UserRow, platformDb.prepare("SELECT * FROM users WHERE email = ?").get(email.trim()))
+  const getUser = (id: string) => one(UserRow, platformDb.prepare("SELECT * FROM users WHERE id = ?").get(id))
+  const ensureUser = (email: string, verifiedAt: number | null = null): User => {
+    const normalized = email.trim().toLowerCase()
+    const existing = findUserByEmail(normalized)
+    if (existing) {
+      if (verifiedAt !== null && existing.email_verified_at === null) platformDb.prepare("UPDATE users SET email_verified_at = ? WHERE id = ?").run(verifiedAt, existing.id)
+      return findUserByEmail(normalized) ?? existing
+    }
+    const user: User = { id: newId("usr"), email: normalized, email_verified_at: verifiedAt, firebase_uid: null, created_at: clock(), deleted_at: null, purge_after: null }
+    platformDb.prepare("INSERT INTO users (id, email, email_verified_at, firebase_uid, created_at) VALUES (?, ?, ?, ?, ?)").run(user.id, user.email, user.email_verified_at, null, user.created_at)
+    return user
+  }
+  const linkMembership = (orgId: string, member: Member) => {
+    const user = ensureUser(member.email, member.source === "manual" ? null : member.created_at)
+    platformDb.prepare("INSERT OR IGNORE INTO memberships (user_id, org_id, member_id, created_at) VALUES (?, ?, ?, ?)").run(user.id, orgId, member.id, clock())
+  }
+  const unlinkMembership = (orgId: string, member: Member) => {
+    platformDb.prepare("DELETE FROM memberships WHERE org_id = ? AND member_id = ?").run(orgId, member.id)
+  }
+  const byFirebase = (uid: string) => one(UserRow, platformDb.prepare("SELECT * FROM users WHERE firebase_uid = ?").get(uid))
+  const linkFirebase = (userId: string, uid: string, verifiedAt: number) =>
+    void platformDb.prepare("UPDATE users SET firebase_uid = ?, email_verified_at = coalesce(email_verified_at, ?) WHERE id = ?").run(uid, verifiedAt, userId)
+  const startAccountSession = (userId: string, hash: string, authTime: number, lifetimeMs: number) =>
+    void platformDb.prepare("INSERT INTO account_sessions (hash, user_id, auth_time, created_at, expires_at) VALUES (?, ?, ?, ?, ?)").run(hash, userId, authTime, clock(), clock() + lifetimeMs)
+  const accountSession = (hash: string) => {
+    const session = one(AccountSessionRow, platformDb.prepare("SELECT * FROM account_sessions WHERE hash = ?").get(hash))
+    if (!session || session.expires_at <= clock()) return undefined
+    const user = getUser(session.user_id)
+    return user && user.deleted_at === null ? { session, user } : undefined
+  }
+  const endAccountSession = (hash: string) => void platformDb.prepare("DELETE FROM account_sessions WHERE hash = ?").run(hash)
+  const markUserDeleted = (userId: string) => {
+    const at = clock()
+    transaction(platformDb, () => {
+      platformDb.prepare("UPDATE users SET deleted_at = ?, purge_after = ? WHERE id = ?").run(at, at + PURGE_AFTER_MS, userId)
+      platformDb.prepare("DELETE FROM account_sessions WHERE user_id = ?").run(userId)
+    })
+    audit(platformDb, { actor: "system", action: "user.deleted", target: userId, detail: { purgeAfter: at + PURGE_AFTER_MS } })
+  }
+  const memberships = (userId: string) => many(MembershipRow, platformDb.prepare("SELECT * FROM memberships WHERE user_id = ? ORDER BY created_at").all(userId))
+  const membershipOf = (orgId: string, memberId: string) =>
+    one(MembershipRow, platformDb.prepare("SELECT * FROM memberships WHERE org_id = ? AND member_id = ?").get(orgId, memberId))
+
+  const tenantFor = (org: Organization): Tenant => {
+    if (org.kind === "internal")
+      return {
+        orgId: org.id,
+        kind: "internal",
+        plan: () => planOf(org.id),
+        settings: (own) => own,
+        lockedSettings: () => [],
+        platformProviders: () => [],
+        credentialIssued: () => undefined,
+        memberAdded: (member) => linkMembership(org.id, member),
+        memberRemoved: (member) => unlinkMembership(org.id, member),
+      }
+    const outbound = () => planRules(planOf(org.id)).ownProviders
+    return {
+      orgId: org.id,
+      kind: org.kind,
+      plan: () => planOf(org.id),
+      settings: (own) => customerSettings(own, readSettings(internalDb), config.publicHost, outbound()),
+      lockedSettings: () => [...ALWAYS_LOCKED_SETTINGS, ...(outbound() ? [] : OUTBOUND_SETTINGS)],
+      platformProviders: () => listProviders(platformDb),
+      credentialIssued: (hash, expiresAt) =>
+        void platformDb.prepare("INSERT OR REPLACE INTO credential_routes (hash, org_id, expires_at, created_at) VALUES (?, ?, ?, ?)").run(hash, org.id, expiresAt, clock()),
+      memberAdded: (member) => linkMembership(org.id, member),
+      memberRemoved: (member) => unlinkMembership(org.id, member),
+    }
+  }
+
+  const orgPath = (id: string) => (orgsDir ? path.join(orgsDir, `${id}.db`) : ":memory:")
+
+  const orgDb = (id: string): Db | undefined => {
+    const org = row(id)
+    if (!org || org.purged_at !== null) return undefined
+    if (org.kind === "internal") return internalDb
+    const cached = open.get(id)
+    if (cached) return cached
+    if (orgsDir) mkdirSync(orgsDir, { recursive: true, mode: 0o700 })
+    const db = openDb(orgPath(id))
+    bindTenant(db, tenantFor(org))
+    open.set(id, db)
+    return db
+  }
+
+  const ensureTenancy = () => {
+    const internal = one(OrganizationRow, platformDb.prepare("SELECT * FROM organizations WHERE kind = 'internal'").get())
+    if (!internal) {
+      const at = clock()
+      const backup = backupBeforeTenancy(internalDb, config.internalPath, at)
+      if (backup) log(`Tenancy migration: copied ${config.internalPath} to ${backup} before migrating`)
+      transaction(platformDb, () => {
+        platformDb
+          .prepare("INSERT INTO organizations (id, name, kind, plan, status, created_at) VALUES (?, ?, 'internal', 'enterprise', 'active', ?)")
+          .run(ORG_ID, readSettings(internalDb).orgName, at)
+        audit(platformDb, { actor: "system", action: "platform.tenancy_migrated", target: ORG_ID, detail: { backup, members: listMembers(internalDb).length } })
+      })
+    }
+    const org = row(ORG_ID)
+    if (!org) throw new PlatformError(409, "The internal organization is missing")
+    bindTenant(internalDb, tenantFor(org))
+    transaction(platformDb, () => {
+      const members = listMembers(internalDb)
+      for (const member of members) linkMembership(ORG_ID, member)
+      const ids = new Set(members.map((member) => member.id))
+      for (const membership of many(MembershipRow, platformDb.prepare("SELECT * FROM memberships WHERE org_id = ?").all(ORG_ID)))
+        if (!ids.has(membership.member_id)) platformDb.prepare("DELETE FROM memberships WHERE org_id = ? AND member_id = ?").run(ORG_ID, membership.member_id)
+    })
+  }
+  ensureTenancy()
+
+  const createOrganization = (input: { name: string; kind: Exclude<OrgKind, "internal">; plan?: PlanName; owner: { email: string; name?: string }; actor: string }) => {
+    const name = input.name.trim()
+    if (!name || name.length > 120) throw new PlatformError(400, "An organization needs a name of up to 120 characters")
+    const plan = input.plan ?? "free"
+    if (input.kind === "personal" && planRules(plan).audience !== "personal") throw new PlatformError(400, `${planRules(plan).label} is a team plan`)
+    if (input.kind === "customer" && planRules(plan).audience !== "team" && plan !== "free")
+      throw new PlatformError(400, `${planRules(plan).label} is a plan for one person`)
+    const id = newId("org")
+    platformDb.prepare("INSERT INTO organizations (id, name, kind, plan, status, created_at) VALUES (?, ?, ?, ?, 'active', ?)").run(id, name, input.kind, plan, clock())
+    const db = orgDb(id)
+    if (!db) throw new PlatformError(404, "The organization was not created")
+    db.prepare("DELETE FROM role_assignments WHERE role_id IN (SELECT id FROM roles WHERE permissions LIKE '%cyber.review%' OR permissions LIKE '%platform.manage%')").run()
+    db.prepare("DELETE FROM roles WHERE permissions LIKE '%cyber.review%' OR permissions LIKE '%platform.manage%'").run()
+    updateSettings(db, { orgName: name, autoJoin: false, blockPersonalAccounts: false })
+    const owner = createMember(db, { email: input.owner.email, name: input.owner.name ?? "", role: "owner" }, [])
+    audit(db, { actor: input.actor, action: "organization.created", target: owner.email, detail: { orgId: id, kind: input.kind, plan } })
+    audit(platformDb, { actor: input.actor, action: "organization.created", target: id, detail: { name, kind: input.kind, plan, owner: owner.email } })
+    const created = row(id)
+    if (!created) throw new PlatformError(404, "The organization was not created")
+    return { org: created, db, owner }
+  }
+
+  const mustCustomer = (id: string) => {
+    const org = row(id)
+    if (!org || org.purged_at !== null) throw new PlatformError(404, "No such organization")
+    if (org.kind === "internal") throw new PlatformError(400, "The internal organization cannot be suspended, deleted or moved to another plan")
+    return org
+  }
+
+  const setStatus = (id: string, status: "active" | "suspended", reason: string | null, actor: string) => {
+    const org = mustCustomer(id)
+    if (org.status === "deleted") throw new PlatformError(409, "This organization is deleted")
+    platformDb.prepare("UPDATE organizations SET status = ?, status_reason = ? WHERE id = ?").run(status, status === "suspended" ? reason : null, id)
+    audit(platformDb, { actor, action: status === "suspended" ? "organization.suspended" : "organization.resumed", target: id, detail: { reason } })
+    return row(id) ?? org
+  }
+
+  const setPlan = (id: string, plan: PlanName, actor: string) => {
+    const org = mustCustomer(id)
+    if (planRules(plan).audience === "team" && org.kind === "personal") throw new PlatformError(400, `${planRules(plan).label} needs a team organization`)
+    platformDb.prepare("UPDATE organizations SET plan = ? WHERE id = ?").run(plan, id)
+    audit(platformDb, { actor, action: "organization.plan_changed", target: id, detail: { from: org.plan, to: plan } })
+    return row(id) ?? org
+  }
+
+  const softDelete = (id: string, actor: string) => {
+    const org = mustCustomer(id)
+    if (org.status === "deleted") return org
+    const at = clock()
+    const db = orgDb(id)
+    if (db) for (const member of listMembers(db)) signOutEverywhere(db, member.id)
+    transaction(platformDb, () => {
+      platformDb.prepare("UPDATE organizations SET status = 'deleted', deleted_at = ?, purge_after = ? WHERE id = ?").run(at, at + PURGE_AFTER_MS, id)
+      platformDb.prepare("DELETE FROM credential_routes WHERE org_id = ?").run(id)
+    })
+    audit(platformDb, { actor, action: "organization.deleted", target: id, detail: { purgeAfter: at + PURGE_AFTER_MS } })
+    return row(id) ?? org
+  }
+
+  const restore = (id: string, actor: string) => {
+    const org = mustCustomer(id)
+    if (org.status !== "deleted") return org
+    platformDb.prepare("UPDATE organizations SET status = 'active', deleted_at = NULL, purge_after = NULL WHERE id = ?").run(id)
+    audit(platformDb, { actor, action: "organization.restored", target: id })
+    return row(id) ?? org
+  }
+
+  const purgeHooks: ((orgId: string) => void)[] = []
+  const purgeDue = (at = clock()) => {
+    const due = many(OrganizationRow, platformDb.prepare("SELECT * FROM organizations WHERE status = 'deleted' AND purged_at IS NULL AND purge_after <= ?").all(at))
+    for (const org of due) {
+      const db = open.get(org.id)
+      db?.close()
+      open.delete(org.id)
+      for (const hook of purgeHooks) hook(org.id)
+      if (orgsDir) for (const suffix of ["", "-wal", "-shm"]) rmSync(`${orgPath(org.id)}${suffix}`, { force: true })
+      transaction(platformDb, () => {
+        platformDb.prepare("DELETE FROM memberships WHERE org_id = ?").run(org.id)
+        platformDb.prepare("DELETE FROM credential_routes WHERE org_id = ?").run(org.id)
+        platformDb.prepare("UPDATE organizations SET name = '', status_reason = NULL, purged_at = ? WHERE id = ?").run(at, org.id)
+      })
+      audit(platformDb, { actor: "system", action: "organization.purged", target: org.id })
+    }
+    const users = many(UserRow, platformDb.prepare("SELECT * FROM users WHERE deleted_at IS NOT NULL AND purge_after <= ?").all(at))
+    for (const user of users) {
+      platformDb.prepare("DELETE FROM users WHERE id = ?").run(user.id)
+      audit(platformDb, { actor: "system", action: "user.purged", target: user.id })
+    }
+    platformDb.prepare("DELETE FROM credential_routes WHERE expires_at IS NOT NULL AND expires_at < ?").run(at - 86_400_000)
+    platformDb.prepare("DELETE FROM rate_limits WHERE window_start < ?").run(at - 86_400_000)
+    platformDb.prepare("DELETE FROM account_sessions WHERE expires_at < ?").run(at)
+    return { organizations: due.length, users: users.length }
+  }
+
+  const routeOf = (hash: string, secret: string): string | undefined => {
+    const route = one(RouteRow, platformDb.prepare("SELECT org_id, expires_at FROM credential_routes WHERE hash = ?").get(hash))
+    if (route && (route.expires_at === null || route.expires_at > clock())) return route.org_id
+    const [payload, signature, extra] = secret.split(".")
+    if (!payload || !signature || extra !== undefined) return undefined
+    try {
+      const claim = RunnerClaim.safeParse(parseJson(Buffer.from(payload, "base64url").toString("utf8")))
+      return claim.success ? claim.data.o : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  const memberCount = (id: string) => {
+    const db = orgDb(id)
+    return db ? CountRow.parse(db.prepare("SELECT count(*) AS n FROM members").get()).n : 0
+  }
+
+  const memberOf = (orgId: string, memberId: string) => {
+    const db = orgDb(orgId)
+    return db ? getMember(db, memberId) : undefined
+  }
+
+  const hit = (bucket: string, limit: number, windowMs: number) => {
+    const start = Math.floor(clock() / windowMs) * windowMs
+    platformDb
+      .prepare("INSERT INTO rate_limits (bucket, window_start, count) VALUES (?, ?, 1) ON CONFLICT(bucket, window_start) DO UPDATE SET count = count + 1")
+      .run(bucket, start)
+    const count = one(z.object({ count: z.number() }), platformDb.prepare("SELECT count FROM rate_limits WHERE bucket = ? AND window_start = ?").get(bucket, start))?.count ?? 0
+    return count <= limit
+  }
+
+  return {
+    platformDb,
+    internalDb,
+    publicHost: config.publicHost,
+    internalHost: config.internalHost,
+    orgsDir,
+    now: clock,
+    row,
+    list,
+    orgDb,
+    memberCount,
+    memberOf,
+    createOrganization,
+    setStatus,
+    setPlan,
+    softDelete,
+    restore,
+    purgeDue,
+    onPurge: (hook: (orgId: string) => void) => void purgeHooks.push(hook),
+    routeOf,
+    users: { findByEmail: findUserByEmail, get: getUser, ensure: ensureUser, memberships, membershipOf, byFirebase, linkFirebase, markDeleted: markUserDeleted },
+    accounts: { start: startAccountSession, find: accountSession, end: endAccountSession },
+    hit,
+    audit: (input: { actor: string; action: string; target?: string; detail?: Record<string, unknown>; ip?: string }) => audit(platformDb, input),
+    close() {
+      for (const db of open.values()) db.close()
+      open.clear()
+      platformDb.close()
+    },
+  }
+}
+
+export function openPlatformDb(file: string): Db {
+  if (file !== ":memory:") mkdirSync(path.dirname(file), { recursive: true })
+  const db = new DatabaseSync(file)
+  db.exec("PRAGMA foreign_keys = ON")
+  if (file !== ":memory:") db.exec("PRAGMA journal_mode = WAL")
+  return runMigrations(db, PLATFORM_MIGRATIONS, "platform_schema_version")
+}
+
+export type Platform = ReturnType<typeof openPlatform>
+
+export function refusal(org: Organization): { status: 403 | 404; message: string } | undefined {
+  if (org.purged_at !== null || org.status === "deleted") return { status: 404, message: "This organization was deleted" }
+  if (org.status === "suspended") return { status: 403, message: `This organization is suspended${org.status_reason ? `: ${org.status_reason}` : ""}. Contact ParaFrames support to restore it.` }
+  return undefined
+}

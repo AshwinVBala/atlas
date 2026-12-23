@@ -628,15 +628,19 @@ export function openDb(path: string): Db {
 }
 
 export function migrate(db: Db, through = migrations.length): Db {
-  db.exec("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)")
-  const row = one(VersionRow, db.prepare("SELECT version FROM schema_version").get())
-  if (!row) db.prepare("INSERT INTO schema_version (version) VALUES (0)").run()
+  return runMigrations(db, migrations, "schema_version", through)
+}
+
+export function runMigrations(db: Db, list: readonly string[], table: "schema_version" | "platform_schema_version", through = list.length): Db {
+  db.exec(`CREATE TABLE IF NOT EXISTS ${table} (version INTEGER NOT NULL)`)
+  const row = one(VersionRow, db.prepare(`SELECT version FROM ${table}`).get())
+  if (!row) db.prepare(`INSERT INTO ${table} (version) VALUES (0)`).run()
   const applied = row?.version ?? 0
-  for (const [index, sql] of migrations.entries()) {
+  for (const [index, sql] of list.entries()) {
     if (index < applied || index >= through) continue
     transaction(db, () => {
       db.exec(sql)
-      db.prepare("UPDATE schema_version SET version = ?").run(index + 1)
+      db.prepare(`UPDATE ${table} SET version = ?`).run(index + 1)
     })
   }
   return db

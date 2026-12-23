@@ -19,7 +19,11 @@ import { prepareToolbox } from "./sandbox-toolbox.ts"
 import { catalog } from "./providers.ts"
 import { defaultScanRoot } from "./security-scans.ts"
 import { readSettings } from "./settings.ts"
-import { startCloudWorker } from "./worker.ts"
+import { sharedLimiter, startCloudWorker, type WorkerLimiter } from "./worker.ts"
+import { createPlatformApp } from "./platform-app.ts"
+import { accountFromEnv, ORGS_USAGE, orgsCommand, PLATFORM_USAGE, platformCommand, platformFromEnv } from "./platform-cli.ts"
+import type { Services } from "./remote-sessions-api.ts"
+import { rmSync } from "node:fs"
 import { startSlackBot } from "./slack.ts"
 
 const SHUTDOWN_GRACE_MS = 2_000
@@ -33,8 +37,13 @@ const USAGE = `seyali-admin: Seyali Admin Console and Seyali Guard
   seyali-admin library add-builtin <name> --models id[,id] [--everyone] [--owner email]
                                                        add or update a ready-made skill in the Library (${BUILTIN_SKILLS.join(", ")})
 ${CYBER_USAGE}
+${PLATFORM_USAGE}
+${ORGS_USAGE}
 
 Environment: SEYALI_ADMIN_DB (default ./seyali-admin.db), HOST (default 127.0.0.1), PORT (default 8787)
+Customers: SEYALI_PUBLIC_HOST (unset keeps one organization), SEYALI_INTERNAL_HOST, SEYALI_PLATFORM_DB (default seyali-platform.db next to
+  the database), SEYALI_ORGS_DIR (default seyali-orgs next to the database), SEYALI_TRUST_CLOUDFLARE=1 (read CF-Connecting-IP from loopback),
+  SEYALI_FIREBASE_PROJECT_ID, SEYALI_FIREBASE_API_KEY, SEYALI_FIREBASE_AUTH_DOMAIN (customer sign-in)
 Cloud worker (optional): SEYALI_WORKER_BIN (the seyali CLI), SEYALI_WORKER_ROOT (a private, writable folder),
   SEYALI_WORKER_CONCURRENCY (default 2), SEYALI_WORKER_CONSOLE_URL (default: the console's public address)
 Cloud handoff: SEYALI_HANDOFF_ROOT (default <SEYALI_WORKER_ROOT>/handoff, else seyali-handoff next to the database),
@@ -53,6 +62,8 @@ export async function main(argv: string[]) {
   if (command === "sandbox") return sandboxCommand(rest, process.env.SEYALI_ADMIN_DB ?? "seyali-admin.db")
   if (command === "library") return libraryCommand(db(), rest)
   if (command === "cyber") return cyberCommand(db(), rest)
+  if (command === "platform") return platformCommand(db(), process.env.SEYALI_ADMIN_DB ?? "seyali-admin.db", rest)
+  if (command === "orgs") return orgsCommand(db(), process.env.SEYALI_ADMIN_DB ?? "seyali-admin.db", rest)
   console.log(USAGE)
   return command === undefined || command === "help" || command === "--help" ? 0 : 1
 }
@@ -203,6 +214,10 @@ async function sandboxCommand(argv: string[], dbPath: string) {
   return 1
 }
 
+type Runtime = { orgId: string; db: Db; services: Services }
+
+const orgFolder = (root: string | null, orgId: string) => (root ? path.join(root, "orgs", orgId) : null)
+
 async function run(db: Db, dbPath: string) {
   const port = Number(process.env.PORT ?? 8787)
   const hostname = process.env.HOST ?? "127.0.0.1"
@@ -214,30 +229,87 @@ async function run(db: Db, dbPath: string) {
   if (swept.length) console.error(`Cloud sandbox: stopped ${swept.length} run${swept.length === 1 ? "" : "s"} left from an earlier console`)
   const services = createServices(db, { handoff: handoffOptions(dbPath), sandbox, scans: { root: defaultScanRoot(dbPath) } })
   await services.scans.start()
-  const app = createApp(db, { services })
+  const platform = platformFromEnv(db, dbPath)
+  const orgServices = async (orgId: string, orgDb: Db) => {
+    const base = handoffOptions(dbPath)
+    const created = createServices(orgDb, {
+      handoff: { ...base, root: base.root ? path.join(base.root, "orgs", orgId) : null },
+      sandbox: createSandbox(orgDb, host),
+      scans: { root: orgFolder(defaultScanRoot(dbPath), orgId) },
+    })
+    await created.scans.start()
+    await created.handoff.start()
+    return created
+  }
+  const built = platform
+    ? createPlatformApp(platform, { services, internalServices: services, orgServices, trustCloudflare: process.env.SEYALI_TRUST_CLOUDFLARE === "1", account: accountFromEnv() })
+    : null
+  const app = built ? built.app : createApp(db, { services })
   await services.handoff.start()
+  if (platform && built) for (const org of platform.list()) if (org.kind !== "internal" && org.status === "active") await built.runtimeFor(org.id)
+  const runtimes = async (): Promise<Runtime[]> => {
+    if (!platform || !built) return [{ orgId: "org_seyali", db, services }]
+    return (await built.runtimes()).filter((runtime) => platform.row(runtime.orgId)?.status === "active")
+  }
   const server = serve({ fetch: app.fetch, port, hostname })
-  console.log(`Seyali Admin Console on http://${hostname}:${port} (${readSettings(db).orgName})`)
-  const warm = () => void warmCatalog(db, fetch).catch((error: unknown) => console.error("Model list refresh failed", error))
+  process.stdout.write(
+    platform
+      ? `Seyali Admin Console on http://${hostname}:${port} for ${platform.internalHost} (${readSettings(db).orgName} and the staff area) and ${platform.publicHost} (customers)\n`
+      : `Seyali Admin Console on http://${hostname}:${port} (${readSettings(db).orgName})\n`,
+  )
+  const each = (work: (runtime: Runtime) => unknown, what: string) =>
+    void runtimes()
+      .then((all) => {
+        for (const runtime of all) {
+          try {
+            const result = work(runtime)
+            if (result instanceof Promise) void result.catch((error: unknown) => console.error(what, runtime.orgId, error))
+          } catch (error) {
+            console.error(what, runtime.orgId, error)
+          }
+        }
+      })
+      .catch((error: unknown) => console.error(what, error))
+  const warm = () => each((runtime) => warmCatalog(runtime.db, fetch), "Model list refresh failed")
   warm()
   const models = setInterval(warm, 45_000)
-  const siem = setInterval(() => void flushSiem(db).catch((error: unknown) => console.error("SIEM delivery failed", error)), 30_000)
-  const retention = setInterval(() => {
-    applyRetention(db)
-    void services.handoff.collect().catch((error: unknown) => console.error("Cloud handoff cleanup failed", error))
-    void services.scans.sweep().catch((error: unknown) => console.error("Security scan cleanup failed", error))
-  }, 60 * 60_000)
-  applyRetention(db)
-  void services.handoff.collect().catch((error: unknown) => console.error("Cloud handoff cleanup failed", error))
-  const scheduler = setInterval(() => {
-    try {
-      tickAutomations(db)
-    } catch (error) {
-      console.error("Automation scheduling failed", error)
+  const siem = setInterval(() => each((runtime) => flushSiem(runtime.db), "SIEM delivery failed"), 30_000)
+  const housekeeping = () => {
+    each((runtime) => applyRetention(runtime.db), "Retention failed")
+    each((runtime) => runtime.services.handoff.collect(), "Cloud handoff cleanup failed")
+    each((runtime) => runtime.services.scans.sweep(), "Security scan cleanup failed")
+    if (platform) {
+      try {
+        platform.purgeDue()
+      } catch (error) {
+        console.error("Purging deleted organizations failed", error)
+      }
     }
-    void services.handoff.tick().catch((error: unknown) => console.error("Cloud handoff failed", error))
+  }
+  const retention = setInterval(housekeeping, 60 * 60_000)
+  housekeeping()
+  const workers = new Map<string, NonNullable<ReturnType<typeof cloudWorker>>>()
+  const limiter = sharedLimiter(workerConcurrency())
+  const scheduler = setInterval(() => {
+    each((runtime) => tickAutomations(runtime.db), "Automation scheduling failed")
+    each((runtime) => runtime.services.handoff.tick(), "Cloud handoff failed")
+    each((runtime) => {
+      if (workers.has(runtime.orgId)) return
+      const worker = cloudWorker(runtime.db, runtime.services.sandbox, limiter, runtime.orgId)
+      if (worker) workers.set(runtime.orgId, worker)
+    }, "Cloud worker failed")
   }, 15_000)
-  const worker = cloudWorker(db, sandbox)
+  const first = cloudWorker(db, sandbox, limiter, "org_seyali")
+  if (first) workers.set("org_seyali", first)
+  platform?.onPurge((orgId) => {
+    const worker = workers.get(orgId)
+    workers.delete(orgId)
+    void worker?.stop()
+    const base = handoffOptions(dbPath).root
+    if (base) rmSync(path.join(base, "orgs", orgId), { recursive: true, force: true })
+    const scans = orgFolder(defaultScanRoot(dbPath), orgId)
+    if (scans) rmSync(scans, { recursive: true, force: true })
+  })
   const slack = startSlackBot(db, { onError: (error) => console.error("Slack", error) })
   await new Promise<void>((resolve) => {
     const stop = () => {
@@ -246,18 +318,21 @@ async function run(db: Db, dbPath: string) {
       clearInterval(retention)
       clearInterval(scheduler)
       slack.stop()
-      void Promise.all([worker?.stop(), services.handoff.stop()]).finally(() => {
-        server.close(() => resolve())
-        if ("closeIdleConnections" in server) server.closeIdleConnections()
-        const linger = setTimeout(() => {
-          if ("closeAllConnections" in server) server.closeAllConnections()
-        }, SHUTDOWN_GRACE_MS)
-        linger.unref()
-      })
+      void runtimes()
+        .then((all) => Promise.all([...[...workers.values()].map((worker) => worker.stop()), ...all.map((runtime) => runtime.services.handoff.stop())]))
+        .finally(() => {
+          server.close(() => resolve())
+          if ("closeIdleConnections" in server) server.closeIdleConnections()
+          const linger = setTimeout(() => {
+            if ("closeAllConnections" in server) server.closeAllConnections()
+          }, SHUTDOWN_GRACE_MS)
+          linger.unref()
+        })
     }
     process.once("SIGINT", stop)
     process.once("SIGTERM", stop)
   })
+  platform?.close()
   return 0
 }
 
@@ -269,21 +344,26 @@ function reportSandbox(sandbox: Sandbox) {
   for (const warning of status.warnings) console.error(`Cloud sandbox: ${warning}`)
 }
 
-function cloudWorker(db: Db, sandbox: Sandbox) {
+function workerConcurrency() {
+  const concurrency = Number(process.env.SEYALI_WORKER_CONCURRENCY ?? 2)
+  return Number.isInteger(concurrency) && concurrency > 0 ? concurrency : 2
+}
+
+function cloudWorker(db: Db, sandbox: Sandbox, limiter: WorkerLimiter, orgId: string) {
   const bin = process.env.SEYALI_WORKER_BIN?.trim()
   const root = process.env.SEYALI_WORKER_ROOT?.trim()
   if (!bin || !root) return null
-  const concurrency = Number(process.env.SEYALI_WORKER_CONCURRENCY ?? 2)
-  const consoleUrl = process.env.SEYALI_WORKER_CONSOLE_URL?.trim()
+  const consoleUrl = orgId === "org_seyali" ? process.env.SEYALI_WORKER_CONSOLE_URL?.trim() : undefined
   const worker = startCloudWorker(db, {
     bin,
-    root,
-    concurrency: Number.isInteger(concurrency) && concurrency > 0 ? concurrency : 2,
+    root: orgId === "org_seyali" ? root : path.join(root, "orgs", orgId),
+    concurrency: workerConcurrency(),
+    limiter,
     sandbox,
     ...(consoleUrl ? { consoleUrl } : {}),
-    onError: (error) => console.error("Cloud worker", error),
+    onError: (error) => console.error("Cloud worker", orgId, error),
   })
-  console.log(`Cloud worker ${worker.workerId} runs Automations with ${bin} in ${root}`)
+  process.stdout.write(`Cloud worker ${worker.workerId} runs Automations for ${orgId} with ${bin}\n`)
   return worker
 }
 

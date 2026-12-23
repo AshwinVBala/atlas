@@ -35,7 +35,24 @@ export type WorkerOptions = {
   heartbeatMs?: number
   killGraceMs?: number
   workerId?: string
+  limiter?: WorkerLimiter
   onError?: (error: unknown) => void
+}
+
+export type WorkerLimiter = { take(): boolean; release(): void }
+
+export function sharedLimiter(slots: number): WorkerLimiter {
+  let used = 0
+  return {
+    take() {
+      if (used >= slots) return false
+      used++
+      return true
+    },
+    release() {
+      used = Math.max(0, used - 1)
+    },
+  }
 }
 
 type StopReason = "cancelled" | "timed_out" | "lease_lost"
@@ -228,12 +245,18 @@ export function startCloudWorker(db: Db, options: WorkerOptions) {
     if (stopped) return
     try {
       markCloudWorkerSeen(db)
-      while (active.size < concurrency) {
+      while (active.size < concurrency && (options.limiter?.take() ?? true)) {
         const claimed = claimCloudRun(db, workerId)
-        if (!claimed) break
+        if (!claimed) {
+          options.limiter?.release()
+          break
+        }
         const job: Promise<void> = runCloudJob(db, claimed, { ...options, workerId, register })
           .catch((error: unknown) => options.onError?.(error))
-          .finally(() => active.delete(job))
+          .finally(() => {
+            active.delete(job)
+            options.limiter?.release()
+          })
         active.add(job)
       }
     } catch (error) {

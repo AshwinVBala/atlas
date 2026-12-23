@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises"
-import { Hono } from "hono"
+import { Hono, type Context, type MiddlewareHandler } from "hono"
 import { adminRoutes } from "./admin-api.ts"
 import { artifactWebRoutes } from "./artifact-web.ts"
 import type { Db } from "./db.ts"
@@ -12,6 +12,7 @@ import { scimRoutes } from "./scim.ts"
 import { securityScanRoutes } from "./security-scan-api.ts"
 import { SsoError, ssoRoutes } from "./sso.ts"
 import type { TxtResolver } from "./cyber-access.ts"
+import { isCustomerOrg } from "./tenant.ts"
 
 export type AppOptions = GuardOptions & { services?: Services; resolveTxt?: TxtResolver }
 
@@ -25,14 +26,7 @@ export function createApp(db: Db, options: AppOptions = {}) {
   })
   app.get("/healthz", (c) => c.json({ ok: true }))
 
-  app.use("*", async (c, next) => {
-    await next()
-    c.header("x-content-type-options", "nosniff")
-    c.header("referrer-policy", "same-origin")
-    if (!c.res.headers.has("x-frame-options")) c.header("x-frame-options", "DENY")
-    if (c.res.headers.get("content-type")?.startsWith("text/html") && !c.res.headers.has("content-security-policy"))
-      c.header("content-security-policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
-  })
+  app.use("*", securityHeaders)
   app.get("/", async (c) => {
     if (c.req.query("desktopAuth") === "1") {
       const scheme = c.req.query("desktopScheme")
@@ -40,11 +34,7 @@ export function createApp(db: Db, options: AppOptions = {}) {
     }
     return c.html(await readFile(UI.index, "utf8"))
   })
-  app.get("/ui/:file", async (c) => {
-    const file = UI_FILES[c.req.param("file")]
-    if (!file) return c.notFound()
-    return c.body(await readFile(file.path, "utf8"), 200, { "content-type": file.type, "cache-control": "no-cache" })
-  })
+  app.get("/ui/:file", serveUiFile)
   app.route("/", desktopWebRoutes(db))
   app.route("/", artifactWebRoutes(db, options.fetcher))
   app.route("/api/den", denCompatibleRoutes(db, services, options.fetcher))
@@ -53,9 +43,24 @@ export function createApp(db: Db, options: AppOptions = {}) {
   app.route("/v1", guardRoutes(db, options))
   app.route("/seyali/v1", memberRoutes(db, options.resolveTxt))
   app.route("/api/v1", adminRoutes(db, services, options.fetcher, options.resolveTxt))
-  app.route("/auth", ssoRoutes(db, options.fetcher))
+  if (!isCustomerOrg(db)) app.route("/auth", ssoRoutes(db, options.fetcher))
   app.route("/scim/v2", scimRoutes(db))
   return app
+}
+
+export async function serveUiFile(c: Context) {
+  const file = UI_FILES[c.req.param("file") ?? ""]
+  if (!file) return c.notFound()
+  return c.body(await readFile(file.path, "utf8"), 200, { "content-type": file.type, "cache-control": "no-cache" })
+}
+
+export const securityHeaders: MiddlewareHandler = async (c, next) => {
+  await next()
+  c.header("x-content-type-options", "nosniff")
+  c.header("referrer-policy", "same-origin")
+  if (!c.res.headers.has("x-frame-options")) c.header("x-frame-options", "DENY")
+  if (c.res.headers.get("content-type")?.startsWith("text/html") && !c.res.headers.has("content-security-policy"))
+    c.header("content-security-policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 }
 
 const UI = { index: new URL("./ui/index.html", import.meta.url) }

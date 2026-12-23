@@ -1,6 +1,7 @@
 import { z } from "zod"
 import type { Db } from "./db.ts"
-import { ORG_ID, PROVIDER_ID } from "./den.ts"
+import { PROVIDER_ID } from "./den.ts"
+import { orgIdOf } from "./tenant.ts"
 import type { Member } from "./identity.ts"
 import { now } from "./ids.ts"
 import { many } from "./json.ts"
@@ -86,7 +87,7 @@ export function usageLimitStatus(db: Db, member: Member, at = now()) {
   const unpriced = unpricedSince(db, member, periodStart("month", at))
   return {
     serverTime: iso(at),
-    organizationId: ORG_ID,
+    organizationId: orgIdOf(db),
     memberId: member.id,
     state,
     coverage: {

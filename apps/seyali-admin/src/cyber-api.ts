@@ -29,7 +29,9 @@ import {
 import type { Db } from "./db.ts"
 import { clientIp, type NodeBindings } from "./http.ts"
 import { permissionsOf, type Authenticated } from "./identity.ts"
+import { planRules } from "./plans.ts"
 import { readSettings } from "./settings.ts"
+import { tenantOf } from "./tenant.ts"
 
 type Env = { Bindings: NodeBindings; Variables: { auth: Authenticated } }
 
@@ -47,6 +49,12 @@ export function vettedAccessRoutes(db: Db, resolver: TxtResolver = systemResolve
   const app = new Hono<Env>()
   app.onError(failure)
   app.get("/", (c) => c.json(memberView(db, c.get("auth").member)))
+  app.post("/applications", async (c, next) => {
+    const tenant = tenantOf(db)
+    if (tenant && tenant.kind !== "internal" && !planRules(tenant.plan()).vettedAccess)
+      return c.json({ error: `Vetted access is part of the Team and Enterprise plans. Your organization is on ${planRules(tenant.plan()).label}.` }, 403)
+    await next()
+  })
   app.post("/applications", async (c) => c.json({ application: applicantJson(db, submitApplication(db, actor(db, c), await body(c))) }, 201))
   app.put("/applications/:id", async (c) => c.json({ application: applicantJson(db, resubmitApplication(db, actor(db, c), c.req.param("id"), await body(c))) }))
   app.post("/applications/:id/verify-domain", async (c) => c.json(await checkDomain(db, actor(db, c), c.req.param("id"), resolver, false)))
@@ -60,11 +68,11 @@ export function vettedAccessRoutes(db: Db, resolver: TxtResolver = systemResolve
 const Status = z.enum(STATUSES)
 const ChecklistInput = z.object({ item: z.enum(CHECKLIST), checked: z.boolean() })
 
-export function cyberReviewRoutes(db: Db, resolver: TxtResolver = systemResolver) {
+export function cyberReviewRoutes(db: Db, resolver: TxtResolver = systemResolver, reviewers: Db = db) {
   const app = new Hono<Env>()
   app.onError(failure)
   app.use("*", async (c, next) => {
-    if (!permissionsOf(db, c.get("auth").member).has("cyber.review")) return c.json({ error: "You need the cyber.review permission. An owner grants it with the Cyber reviewer role." }, 403)
+    if (!permissionsOf(reviewers, c.get("auth").member).has("cyber.review")) return c.json({ error: "You need the cyber.review permission. An owner grants it with the Cyber reviewer role." }, 403)
     await next()
   })
   app.get("/summary", (c) => c.json({ pending: pendingCount(db) }))

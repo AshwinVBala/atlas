@@ -31,7 +31,8 @@ import {
 } from "@openwork/types/automations"
 import type { Db } from "./db.ts"
 import { transaction } from "./db.ts"
-import { ORG_ID, PROVIDER_ID, type RunnerAuth } from "./den.ts"
+import { PROVIDER_ID, type RunnerAuth } from "./den.ts"
+import { orgIdOf } from "./tenant.ts"
 import { getMember, listMembers, memberGroupIds, type Authenticated, type Member } from "./identity.ts"
 import { newId, now, safeEqual } from "./ids.ts"
 import { many, one, parseJson } from "./json.ts"
@@ -253,10 +254,10 @@ function errorOf(value: string | null) {
   return value === null ? null : automationErrorSchema.parse(parseJson(value))
 }
 
-export function automationJson(row: AutomationRow) {
+export function automationJson(row: AutomationRow, organizationId: string) {
   return {
     id: row.id,
-    organizationId: ORG_ID,
+    organizationId,
     ownerMemberId: row.owner_member_id,
     name: row.name,
     state: row.state,
@@ -335,7 +336,7 @@ export function latestRun(db: Db, automationId: string) {
 
 export function detailJson(db: Db, automation: AutomationRow) {
   const run = latestRun(db, automation.id)
-  return { automation: automationJson(automation), revision: revisionJson(mustRevision(db, automation.current_revision_id)), latestRun: run ? runJson(run) : null }
+  return { automation: automationJson(automation, orgIdOf(db)), revision: revisionJson(mustRevision(db, automation.current_revision_id)), latestRun: run ? runJson(run) : null }
 }
 
 const UNKEPT_FOR_MS = 24 * 60 * 60_000
@@ -375,7 +376,7 @@ export function receiptJson(db: Db, run: RunRow, automation: AutomationRow, at =
   const keepsNoData = ownerKeepsNoData(db, run)
   return {
     run: held?.summary ? { ...runView, resultSummary: held.summary } : runView,
-    automation: automationJson(automation),
+    automation: automationJson(automation, orgIdOf(db)),
     revision: revisionJson(mustRevision(db, run.revision_id)),
     events: events.map((row) => {
       const event = eventJson(row)
@@ -806,7 +807,7 @@ export function mintRunnerToken(db: Db, auth: Authenticated, registration: Autom
   ).run(registration.runnerId, auth.member.id, registration.platform, registration.appVersion, JSON.stringify(capabilities), at, at)
   const expiresAt = at + RUNNER_TOKEN_LIFETIME_MS
   const payload = Buffer.from(
-    JSON.stringify({ v: 2, a: audience, o: ORG_ID, m: auth.member.id, r: registration.runnerId, k: auth.key.id, c: capabilities, iat: at, exp: expiresAt }),
+    JSON.stringify({ v: 2, a: audience, o: orgIdOf(db), m: auth.member.id, r: registration.runnerId, k: auth.key.id, c: capabilities, iat: at, exp: expiresAt }),
   ).toString("base64url")
   return { token: `${payload}.${sign(db, payload)}`, expiresAt, eventsPath: EVENTS_PATH }
 }
@@ -823,7 +824,7 @@ export function runnerCredential(db: Db, token: string, at = now()): RunnerCrede
     return { kind: "invalid" }
   }
   const claims = TokenPayload.safeParse(decoded)
-  if (!claims.success || claims.data.o !== ORG_ID || claims.data.exp <= at) return { kind: "invalid" }
+  if (!claims.success || claims.data.o !== orgIdOf(db) || claims.data.exp <= at) return { kind: "invalid" }
   const runner = getRunner(db, claims.data.r)
   const member = getMember(db, claims.data.m)
   const key = one(KeyStateRow, db.prepare("SELECT revoked_at, expires_at FROM keys WHERE id = ? AND member_id = ?").get(claims.data.k, claims.data.m))
@@ -1108,7 +1109,7 @@ export function adminOverview(db: Db, at = now()) {
       executionTarget: revision.execution_target,
       model: modelOf(revision),
       nextDueAt: row.next_due_at,
-      attention: automationJson(row).needsAttentionReason,
+      attention: automationJson(row, orgIdOf(db)).needsAttentionReason,
       latestRun: run ? { id: run.id, status: run.status, error: errorOf(run.error), finishedAt: run.finished_at } : null,
     }
   })
