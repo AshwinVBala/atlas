@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
 import { Document, Info, type Entry } from "@opencode/schema/config"
 import { Config } from "@opencode/core/config"
 import { ConfigPolicyPlugin } from "@opencode/core/config/plugin/policy"
@@ -126,6 +129,47 @@ describe("Paraframes provider document", () => {
           },
         },
       },
+    })
+  })
+})
+
+describe("Paraframes key from a file", () => {
+  const withKeyFile = async (content: string, use: (file: string) => Promise<void>) => {
+    const dir = mkdtempSync(path.join(tmpdir(), "paraframes-key-"))
+    const file = path.join(dir, "model-key")
+    writeFileSync(file, content, { mode: 0o600 })
+    try {
+      await use(file)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  test("reads the key from PARAFRAMES_MODEL_API_KEY_FILE, and the variable wins when both are set", async () => {
+    await withKeyFile("sey_from_file\n", async (file) => {
+      expect(Paraframes.modelApiKey({ PARAFRAMES_MODEL_API_KEY_FILE: file })).toBe("sey_from_file")
+      expect(Paraframes.modelApiKey({ PARAFRAMES_MODEL_API_KEY: "sey_env", PARAFRAMES_MODEL_API_KEY_FILE: file })).toBe("sey_env")
+      expect(Paraframes.modelApiKey({ PARAFRAMES_MODEL_API_KEY_FILE: path.join(file, "missing") })).toBeUndefined()
+      expect(Paraframes.modelApiKey({})).toBeUndefined()
+    })
+  })
+
+  test("the provider, model discovery, and the console policy all use the key from the file", async () => {
+    await withKeyFile("sey_file_key", async (file) => {
+      const env = { PARAFRAMES_MODEL_BASE_URL: "https://ai.example.com/v1", PARAFRAMES_MODEL_API_KEY_FILE: file }
+      const seen: (string | null)[] = []
+      const fetcher = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        seen.push(new Headers(init?.headers).get("authorization"))
+        return String(input).endsWith("/models")
+          ? Response.json({ object: "list", data: [{ id: "m" }] })
+          : Response.json({ policies: [], defaultModel: null })
+      }) as typeof fetch
+      expect(await Paraframes.discoverModels(env, fetcher)).toEqual([{ id: "m" }])
+      expect(JSON.parse(Paraframes.providerDocument(env) ?? "{}").providers.paraframes.settings.apiKey).toBe("sey_file_key")
+      let stored: string | undefined
+      const cache = { read: async () => stored, write: async (text: string) => void (stored = text) }
+      expect(await Paraframes.fetchOrganizationPolicy(cache, env, fetcher)).toBeDefined()
+      expect(seen).toEqual(["Bearer sey_file_key", "Bearer sey_file_key"])
     })
   })
 })

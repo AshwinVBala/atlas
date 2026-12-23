@@ -111,6 +111,11 @@ export const SettingsSchema = z.object({
       maxFileBytes: z.number().int().min(MIB).max(HANDOFF_FILE_CEILING).default(100 * MIB),
     })
     .default({ enabled: true, maxFolderBytes: 2 * GIB, maxFileBytes: 100 * MIB }),
+  sandbox: z
+    .object({
+      enabled: z.boolean().nullable().default(null),
+    })
+    .default({ enabled: null }),
 })
 
 export type Settings = z.infer<typeof SettingsSchema>

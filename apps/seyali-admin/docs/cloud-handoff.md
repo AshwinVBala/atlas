@@ -94,6 +94,7 @@ Unknown fields in responses must be ignored. Unknown fields in requests are drop
 | `computer_off` | The person turned it off for this Mac. |
 | `cloud_unavailable` | The console has no cloud worker set up. |
 | `no_console_url` | The console has no address the cloud engine can reach Seyali Guard at. |
+| `sandbox_unavailable` | Cloud sessions must run in the console's sandbox, and its host cannot run it right now. |
 | `cloud_busy` | The cloud runs as many sessions as it may. It moves when a place frees up. |
 | `checkpoint_stale` | The newest checkpoint is older than the last finished step by more than 5 minutes, so moving would lose work. |
 | `member_inactive` | The account is suspended. |
@@ -203,7 +204,7 @@ The Mac counts as leaving until its next call with a runner token, a new event s
 
 Audited as `handoff.leave` with the number of sessions listed and moving, never their ids or names.
 
-Errors: `400 invalid_request`, `403 handoff_off`, `409 handoff_off_here`, `503 cloud_unavailable` or `503 no_console_url`. When the call fails or cannot be made, quit anyway: the two-minute rule still moves a session whose checkpoint is fresh.
+Errors: `400 invalid_request`, `403 handoff_off`, `409 handoff_off_here`, `503 cloud_unavailable`, `503 no_console_url` or `503 sandbox_unavailable`. When the call fails or cannot be made, quit anyway: the two-minute rule still moves a session whose checkpoint is fresh.
 
 ### `POST /v1/handoff/checkpoints`
 
@@ -247,7 +248,7 @@ Response `201`:
 
 `missing` lists the blobs to upload, each once, whatever number of files share it. Content the console already holds for this person is never listed. Upload them and commit before `expiresAt` (one hour); an uncommitted checkpoint is then deleted. Beginning a new checkpoint replaces this session's uncommitted one.
 
-Errors: `400 invalid_request` (a bad path, a duplicate, a malformed field), `403 handoff_off`, `409 handoff_off_here`, `503 cloud_unavailable` or `503 no_console_url`, `409 base_mismatch` (with the console's `checkpointId`: send a full manifest), `409 session_in_cloud` (with `handoff`), `413 file_too_large` (with `files: [{ path, size }]` and `maxFileBytes`), `413 checkpoint_too_large` (with `bytes`, `maxFolderBytes`), `413 too_many_files`.
+Errors: `400 invalid_request` (a bad path, a duplicate, a malformed field), `403 handoff_off`, `409 handoff_off_here`, `503 cloud_unavailable`, `503 no_console_url` or `503 sandbox_unavailable`, `409 base_mismatch` (with the console's `checkpointId`: send a full manifest), `409 session_in_cloud` (with `handoff`), `413 file_too_large` (with `files: [{ path, size }]` and `maxFileBytes`), `413 checkpoint_too_large` (with `bytes`, `maxFolderBytes`), `413 too_many_files`.
 
 ### `PUT /v1/handoff/blobs/{sha256}`
 
@@ -360,7 +361,11 @@ If any step fails, the handoff becomes `failed` with `error.code` `move_failed` 
 
 ## In the cloud
 
-**One engine per handoff.** Each cloud session runs in its own `seyali serve --stdio` on loopback, with its own HOME, TMPDIR and XDG folders under the handoff's folder, a minimal environment (`PATH`, `LANG`, those folders, `PARAFRAMES_MODEL_BASE_URL=<console>/v1`, `PARAFRAMES_MODEL_API_KEY=<the person's short-lived key>`) and a random server password. Model calls go through Seyali Guard with the person's own key, and the engine fetches the person's agent rules from the console, so the same models, budgets, DLP and rules apply as on the Mac. A separate engine per handoff keeps people's keys and rules apart, and deleting the handoff's folder deletes everything the engine wrote. The engine runs under the console's service account on its host, without an operating system sandbox, as cloud Automations do.
+**One engine per handoff.** Each cloud session runs in its own `seyali serve --stdio` on loopback, with its own HOME, TMPDIR and XDG folders under the handoff's folder, a minimal environment (`PATH`, `LANG`, those folders, `PARAFRAMES_MODEL_BASE_URL=<console>/v1`, `PARAFRAMES_MODEL_API_KEY_FILE` and `OPENCODE_SERVER_PASSWORD_FILE`) and a random server password. Model calls go through Seyali Guard with the person's own key, and the engine fetches the person's agent rules from the console, so the same models, budgets, DLP and rules apply as on the Mac. A separate engine per handoff keeps people's keys and rules apart, and deleting the handoff's folder deletes everything the engine wrote.
+
+**Secrets live in files, not in the environment.** Every engine runs as the console's own Unix user, and any process of a user can read another's environment in `/proc/<pid>/environ`. So the console writes the person's short-lived key to `<handoff>/secrets/model-key` and the engine's password to `<handoff>/secrets/server-password-<random>` (both mode 0600), and passes only their paths. The engine reads the key from the file on every use, so a renewed key needs no new variable. The console deletes the password file as soon as the engine is listening, and the sandbox lets a run read only the files it is given, never list the folder, so the agent's own commands cannot learn the engine's password and answer its own approvals. `PARAFRAMES_MODEL_API_KEY` and `OPENCODE_SERVER_PASSWORD` still work for engines a person starts on their own Mac.
+
+**The sandbox.** With **Security › Cloud sandbox** on (the default on a host that supports it), the engine starts through `sandbox/landlock-run.py`, so the engine and every command the agent runs can read the system and the shared toolbox, write only the handoff's `work`, `home`, `tmp` and `xdg` folders, and read only the secret files it is given. Other handoffs, cloud Automations, the console's database and keys, and the service user's home are out of reach. The folder the Mac sees as `/Users/...` is `<handoff>/work`, and `python`, `pip`, `uv`, `node` and `npm` come from the toolbox; `pip install`, `uv pip install` and `npm install -g` go into the session's own home. There is no `apt`. If the sandbox is on but the host cannot run it, sessions stay on their Macs with `reason: sandbox_unavailable`. The console's README describes what the sandbox does not cover.
 
 **How many.** At most `SEYALI_HANDOFF_CONCURRENCY` cloud sessions run at once (default: the cloud worker's concurrency). More wait as `checkpointed` with `reason: cloud_busy`.
 
@@ -504,7 +509,7 @@ Errors are JSON: `{ "error": "<code>", "message": "<sentence to show>", ...extra
 | 409 | `session_in_cloud` | The session is in the cloud; call `GET /v1/handoff/returns`. |
 | 409 | `return_not_ready` | Wait for `returnReady`. |
 | 413 | `file_too_large`, `checkpoint_too_large`, `too_many_files` | Over a limit; the message says which and how to fix it. |
-| 503 | `cloud_unavailable`, `no_console_url` | The console cannot run cloud sessions; stop saving checkpoints until settings say `available`. |
+| 503 | `cloud_unavailable`, `no_console_url`, `sandbox_unavailable` | The console cannot run cloud sessions; stop saving checkpoints until settings say `available`. |
 
 ## Engine facts the Mac relies on
 
@@ -513,7 +518,7 @@ These were checked against the engine (`vendor/opencode`, the `seyali` build) an
 - **Export** (`GET /api/experimental/session/{id}/export`) returns `{ "data": { "info", "messages" } }`. `info` is the session record (id, title, model, agent, permissions, metadata, location, times, tokens, cost). `messages` are the full messages (user text, assistant content with text, reasoning and tool parts with their input, output and status, model, tokens). Only **settled** messages are exported: an assistant message without `time.completed` (a step in progress) and running shell or compaction entries are left out. So an export taken mid-step resumes at the last step boundary, and a tool call waiting for approval is not in the export; the continued agent asks again. Child sessions (helpers) are not exported.
 - **Import** (`POST /api/experimental/session/import` with `info`, `messages` and `location`) keeps the session id and message ids. It refuses with `409` when the session id, or any message id, already exists. Deleting the session first (`DELETE /api/session/{id}`) frees both, after which the import succeeds with the same id.
 - **Continue**: after an import the session is idle. A new user message (`POST /api/session/{id}/prompt` with `{ id, text }`) starts the agent on the full history. Interrupting (`POST /api/session/{id}/interrupt`) marks the step in progress as failed with `aborted` and adds an `idle` message with outcome `interrupted`; the session is still exported and continued normally.
-- No engine change was needed.
+- The engine reads the person's key from `PARAFRAMES_MODEL_API_KEY_FILE` and the server password from `OPENCODE_SERVER_PASSWORD_FILE` when the variables themselves are not set. Cloud engines need a `seyali` built with that change.
 
 ## Cases to handle
 

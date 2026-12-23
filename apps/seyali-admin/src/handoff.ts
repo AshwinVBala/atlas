@@ -19,7 +19,8 @@ import { transaction, type Db } from "./db.ts"
 import { publicUrl, type RunnerAuth } from "./den.ts"
 import { audit } from "./events.ts"
 import { EngineError, launchEngine, type CloudEngine, type Launcher } from "./handoff-engine.ts"
-import { blobStore, BlobRejected, entryAt, isEntry, isSafeLink, isSafeRelativePath, isSha256, privateDir, restore, underLink, walk, type BlobStore, type Entry, type Skipped } from "./handoff-files.ts"
+import { prepareLayout, sessionLayout, writeSecret, type Sandbox, type SandboxPlan, type SessionLayout } from "./sandbox.ts"
+import { blobStore, BlobRejected, entryAt, isEntry, isSafeLink, isSafeRelativePath, isSha256, restore, underLink, walk, type BlobStore, type Entry, type Skipped } from "./handoff-files.ts"
 import {
   ACTIVE_STATES,
   activeHandoff,
@@ -126,6 +127,7 @@ const REASONS: Record<string, string> = {
   organization_off: "Your organization turned cloud handoff off.",
   computer_off: "Cloud handoff is off for this computer.",
   cloud_unavailable: "The console has no cloud worker, so sessions can't move to the cloud.",
+  sandbox_unavailable: "Cloud sessions must run in the console's sandbox, and the console's host can't run it right now. An admin can see why under Security.",
   no_console_url: "The console has no address the cloud copy can reach Seyali Guard at. An admin sets it in Security.",
   cloud_busy: "The cloud is running as many sessions as it may. This one moves when a place frees up.",
   checkpoint_stale: "The newest checkpoint is older than the session's last finished step, so moving it would lose work.",
@@ -181,6 +183,7 @@ export type HandoffOptions = {
   consoleUrl?: string | null
   concurrency?: number
   launch?: Launcher
+  sandbox?: Sandbox
   now?: () => number
   onError?: (error: unknown) => void
   observeMs?: number
@@ -189,7 +192,7 @@ export type HandoffOptions = {
   settleWaitMs?: number
 }
 
-type Dirs = { root: string; work: string; env: Record<string, string> }
+type Dirs = SessionLayout
 type Live = {
   handoffId: string
   memberId: string
@@ -254,6 +257,7 @@ export function createHandoffService(db: Db, hub: RemoteSessionHub, options: Han
     if (!settings().enabled) return "organization_off"
     if (!store || !options.bin) return "cloud_unavailable"
     if (!consoleUrl()) return "no_console_url"
+    if (sandboxPlan().kind === "blocked") return "sandbox_unavailable"
     return null
   }
   const requireStore = () => {
@@ -264,33 +268,14 @@ export function createHandoffService(db: Db, hub: RemoteSessionHub, options: Han
     audit(db, { actor, action, target: row.runner_id, detail: { handoffId: row.id, memberId: row.member_id, ...detail } })
   const memberEmail = (memberId: string) => getMember(db, memberId)?.email ?? memberId
 
-  const dirsOf = (handoffId: string): Dirs => {
-    const root = path.join(requireStore().root, handoffId)
-    const sub = (...parts: string[]) => path.join(root, ...parts)
-    return {
-      root,
-      work: sub("work"),
-      env: {
-        PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
-        LANG: "C.UTF-8",
-        HOME: sub("home"),
-        TMPDIR: sub("tmp"),
-        XDG_CONFIG_HOME: sub("xdg/config"),
-        XDG_DATA_HOME: sub("xdg/data"),
-        XDG_STATE_HOME: sub("xdg/state"),
-        XDG_CACHE_HOME: sub("xdg/cache"),
-        XDG_RUNTIME_DIR: sub("xdg/runtime"),
-      },
-    }
-  }
+  const dirsOf = (handoffId: string): Dirs => sessionLayout(path.join(requireStore().root, handoffId))
   const prepareDirs = async (handoffId: string, fresh: boolean) => {
     const dirs = dirsOf(handoffId)
     if (fresh) await rm(dirs.root, { recursive: true, force: true })
-    await privateDir(dirs.root)
-    for (const dir of [dirs.work, ...["HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR"].map((key) => dirs.env[key] ?? dirs.root)])
-      await privateDir(dir)
+    await prepareLayout(dirs)
     return dirs
   }
+  const sandboxPlan = (): SandboxPlan => options.sandbox?.plan() ?? { kind: "off" }
 
   const ownHandoff = (runner: RunnerAuth, handoffId: string) => {
     const row = getHandoff(db, handoffId)
@@ -421,7 +406,8 @@ export function createHandoffService(db: Db, hub: RemoteSessionHub, options: Han
     if (!options.bin || !base) throw new HandoffError(503, "cloud_unavailable", REASONS.cloud_unavailable ?? "")
     const key = issueKey(db, { memberId: row.member_id, kind: "personal", name: "Seyali cloud handoff", lifetimeMs: KEY_LIFETIME_MS })
     try {
-      const engine = await launch({ bin: options.bin, cwd: dirs.work, env: { ...dirs.env, PARAFRAMES_MODEL_BASE_URL: `${base}/v1`, PARAFRAMES_MODEL_API_KEY: key.secret } })
+      const keyFile = await writeSecret(dirs, "model-key", key.secret)
+      const engine = await launch({ bin: options.bin, cwd: dirs.work, env: { PARAFRAMES_MODEL_BASE_URL: `${base}/v1`, PARAFRAMES_MODEL_API_KEY_FILE: keyFile }, session: { layout: dirs, plan: sandboxPlan() } })
       return { engine, keyId: key.record.id, keyExpiresAt: clock() + KEY_LIFETIME_MS }
     } catch (error) {
       revokeKey(db, key.record.id)

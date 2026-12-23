@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
+import { rm } from "node:fs/promises"
 import { z } from "zod"
 import { isRecord, parseJson } from "./json.ts"
+import { sessionCommand, writeSecret, type SandboxPlan, type SessionCommand, type SessionLayout } from "./sandbox.ts"
 
 export type EngineModel = { providerID: string; id: string; variant?: string | undefined }
 
@@ -23,7 +25,7 @@ export interface CloudEngine {
   stop(): Promise<void>
 }
 
-export type EngineLaunch = { bin: string; cwd: string; env: Record<string, string> }
+export type EngineLaunch = { bin: string; cwd: string; env: Record<string, string>; session?: { layout: SessionLayout; plan: SandboxPlan } }
 export type Launcher = (input: EngineLaunch) => Promise<CloudEngine>
 
 export class EngineError extends Error {
@@ -59,11 +61,29 @@ function listeningUrl(line: string) {
   return url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) && url.port ? url.origin : null
 }
 
-export const launchEngine: Launcher = (input) => {
+const SERVE_ARGS = ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"]
+
+async function engineCommand(input: EngineLaunch, password: string): Promise<SessionCommand & { passwordFile: string | null }> {
+  if (!input.session) return { command: input.bin, args: SERVE_ARGS, env: { ...input.env, OPENCODE_SERVER_PASSWORD: password }, passwordFile: null }
+  const passwordFile = await writeSecret(input.session.layout, `server-password-${randomBytes(12).toString("hex")}`, password)
+  try {
+    const command = await sessionCommand(input.session.plan, input.session.layout, [input.bin, ...SERVE_ARGS], { ...input.env, OPENCODE_SERVER_PASSWORD_FILE: passwordFile })
+    return { ...command, passwordFile }
+  } catch (error) {
+    await rm(passwordFile, { force: true })
+    throw error
+  }
+}
+
+export const launchEngine: Launcher = async (input) => {
   const password = randomBytes(24).toString("base64url")
-  const child = spawn(input.bin, ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"], {
+  const command = await engineCommand(input, password).catch((error: unknown) => {
+    throw new EngineError(503, error instanceof Error ? error.message : "The engine could not be prepared.")
+  })
+  const forget = () => (command.passwordFile ? rm(command.passwordFile, { force: true }).catch(() => undefined) : Promise.resolve(undefined))
+  const child = spawn(command.command, command.args, {
     cwd: input.cwd,
-    env: { ...input.env, OPENCODE_SERVER_PASSWORD: password },
+    env: command.env,
     stdio: ["pipe", "pipe", "pipe"],
   })
   child.stdin.on("error", () => undefined)
@@ -90,6 +110,7 @@ export const launchEngine: Launcher = (input) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
+      void forget()
       void stop()
       reject(new EngineError(503, message))
     }
@@ -104,7 +125,7 @@ export const launchEngine: Launcher = (input) => {
         if (!url) continue
         settled = true
         clearTimeout(timer)
-        resolve(engineClient(url, password, stop))
+        void forget().then(() => resolve(engineClient(url, password, stop)))
         return
       }
       pending = pending.split("\n").at(-1) ?? ""

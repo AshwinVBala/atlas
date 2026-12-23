@@ -239,9 +239,11 @@ Runs execute in one of two places:
   key that lasts the run's time limit plus 5 minutes, runs `seyali run --standalone --format json --model
   paraframes/<model> --title <name>` with the instructions on stdin in a new private folder, and revokes the key
   and deletes the folder afterwards. The engine sees only `PATH`, `HOME`, `TMPDIR`, `XDG_*` (all inside that
-  folder), `PARAFRAMES_MODEL_BASE_URL` (the console's public address plus `/v1`) and `PARAFRAMES_MODEL_API_KEY`,
-  so Guard applies the owner's models, budgets and DLP, and the engine fetches the owner's agent rules. Runs stop at
-  their time limit or when cancelled. The worker needs the `seyali` CLI on the same host:
+  folder), `PARAFRAMES_MODEL_BASE_URL` (the console's public address plus `/v1`) and `PARAFRAMES_MODEL_API_KEY_FILE`,
+  a file in the run's folder that holds the key, so Guard applies the owner's models, budgets and DLP, and the
+  engine fetches the owner's agent rules. Runs stop at their time limit or when cancelled. With the
+  [cloud sandbox](#cloud-sandbox) on, each run is sandboxed. The worker needs the `seyali` CLI on the same host,
+  built from this repository (it reads the key from the file):
 
 | Variable | Meaning |
 | --- | --- |
@@ -308,8 +310,8 @@ the Mac's version, with the cloud's saved next to it as `name.cloud.ext`. The co
 - **In the cloud.** Each moved session runs in its own `seyali serve` on loopback, in `<root>/<handoff id>` (mode
   0700) with its own HOME and XDG folders, and the owner's own personal key that lasts a day and is revoked when
   the session comes back. Guard, budgets, DLP and the owner's agent rules apply as on the Mac. Approvals wait for
-  the phone, up to 30 minutes, then are denied. There is no operating system sandbox: the engine runs as the
-  console's user, as cloud Automations do.
+  the phone, up to 30 minutes, then are denied. The engine runs as the console's user, in the
+  [cloud sandbox](#cloud-sandbox) when it is on, as cloud Automations do.
 - **Retention.** Checkpoints and cloud copies are the member's temporary working state: never shown to admins,
   kept even under zero data retention, and deleted when the session comes back, when it is discarded, when the
   owner turns handoff off, after a day idle, or after 7 days at most. The audit log records moves, returns,
@@ -329,6 +331,90 @@ restored folder and the session's engine data). `du -sh $SEYALI_HANDOFF_ROOT` sh
 shows the total the console holds. Each cloud session is one engine process (a few hundred MB of memory). The
 console checks for offline Macs every 15 seconds and removes unused content in the hourly retention run. Cloud
 sessions survive a console restart: the console starts their engines again from their folders.
+
+## Cloud sandbox
+
+Cloud sessions and cloud Automations run on the console's own host as the console's own Unix user, next to the
+console's database, its keys and every other member's cloud work. The cloud sandbox keeps each run to its own
+files. It needs no root, containers or virtual machines: it uses Landlock, a Linux security module that any process
+can apply to itself, through `sandbox/landlock-run.py` (Python 3 standard library only, no build step).
+
+**What a run may touch.** Read and run: `/usr`, `/bin`, `/sbin`, `/lib*`, the world-readable entries directly in
+`/etc` and `/opt` (an entry only the service user's groups may read stays out), `/run/systemd/resolve` for DNS,
+`/proc`, `/sys`, the `seyali` binary, the toolbox, and certificate files named by `SSL_CERT_FILE`,
+`SSL_CERT_DIR`, `NODE_EXTRA_CA_CERTS` or `REQUESTS_CA_BUNDLE`. Read only: the secret files the run is given, by
+name (the folder that holds them cannot be listed). Read and write:
+its own `work` folder, private home, temporary folder and XDG folders, plus `/dev/null`, `/dev/zero`,
+`/dev/urandom`, `/dev/tty` and `/dev/pts`. Nothing else can be read, listed, written or run: not other sessions,
+not the console's folder or database, not the service user's home, not the shared `/tmp` or `/dev/shm`. Symbolic
+links, `..`, hard links and renames are checked against the same rules. Before the command starts, the launcher
+also:
+
+- drops every capability and sets `no_new_privs`, so set-user-ID programs such as `crontab` gain nothing;
+- installs a seccomp filter that refuses new Unix domain sockets, because Landlock does not cover connecting to
+  them and they lead outside the sandbox (the user's systemd and D-Bus, which can start processes unsandboxed,
+  `ssh-agent`, terminal multiplexers). Socket pairs still work. It also refuses `io_uring`, which can create sockets
+  without the socket system call, and the kernel keyring, which a user's processes share;
+- turns core dumps off and caps the size of any file a run writes (`SEYALI_SANDBOX_FILE_SIZE_GB`, default 16).
+
+Every process the run starts inherits all of it. Landlock also stops a sandboxed process from tracing or reading
+`/proc/<pid>/environ`, `cwd`, `root` and `fd` of any process outside its own sandbox, and the console keeps secrets
+out of environments anyway: the member's key and the engine's password are files in the run's `secrets` folder
+(see [docs/cloud-handoff.md](docs/cloud-handoff.md)).
+
+**Turning it on.** At start the console probes the host. If the probe succeeds and nobody has chosen yet,
+**Security › Cloud sandbox** turns on and stays on. While it is on but the host cannot run it (Landlock missing, its
+ABI older than 3, or no `python3`), cloud Automations fail with the reason and cloud handoff keeps sessions on their
+Macs (`sandbox_unavailable`); nothing runs unsandboxed. An owner or admin may turn it off. The Security and
+Computers pages show the state, the Landlock ABI and the toolbox; `seyali-admin sandbox status` prints the same on
+the host. The sandbox needs Linux 6.2 or later (Landlock ABI 3) with `landlock` in `/sys/kernel/security/lsm`;
+Ubuntu 24.04 has ABI 4. It restricts every filesystem right the running kernel's Landlock knows and uses no network
+or scope rules, so it behaves the same on every ABI from 3 up; the tests check ABI 3 and 4 on newer kernels too.
+
+**The toolbox.** Runs cannot use `apt`, and the system's Python has no `pytest`. The toolbox is a read-only set of
+tools every run shares, prepared once on the host without root:
+
+```bash
+SEYALI_ADMIN_DB=/var/lib/seyali/seyali-admin.db node bin/seyali-admin.ts sandbox prepare
+```
+
+It downloads uv from PyPI and checks it against the checksum PyPI publishes, installs a uv-managed CPython 3.12
+with `pip`, `pytest` and `uv`, and installs the current Node.js LTS from nodejs.org after checking it against the
+release's `SHASUMS256.txt`. It needs `pypi.org`, `files.pythonhosted.org`, `releases.astral.sh` and `nodejs.org`;
+behind a proxy, set `HTTPS_PROXY` and `NODE_USE_ENV_PROXY=1`. `SEYALI_TOOLBOX_NODE_VERSION` and
+`SEYALI_TOOLBOX_UV_VERSION` pin versions. Run it again to update, while no cloud run is active, since it
+replaces the tools in place; the console picks the toolbox up for the next run without a restart. To add tools, pass `--hook script` (repeatable): each script runs after the built-in
+tools with `SEYALI_TOOLBOX` set and the toolbox on `PATH`, and anything it puts in `$SEYALI_TOOLBOX/bin` is on
+every run's `PATH`.
+
+Inside a run, `PATH` is the run's own `~/.venv/bin` and `~/.local/bin`, then the toolbox, then `/usr/local/bin`,
+`/usr/bin`, `/bin`. On first use the run gets its own virtual environment in `~/.venv` that sees the toolbox's
+packages, so `python -m pytest` works and `pip install` and `uv pip install` install into the run's home.
+`npm install -g` installs into `~/.local`. Proxy and certificate variables set for the console pass through.
+
+| Variable | Meaning |
+| --- | --- |
+| `SEYALI_SANDBOX_TOOLBOX` | Where the toolbox lives, default `seyali-toolbox` next to the database |
+| `SEYALI_SANDBOX_PYTHON` | Python 3 that runs the launcher, default `/usr/bin/python3` |
+| `SEYALI_SANDBOX_FILE_SIZE_GB` | Largest file a run may write, default 16 |
+
+**What it does not cover.** Every run is still the console's Unix user, so:
+
+- A run can see the host's process list and command lines, and can signal, and so stop, any process of that user,
+  the console included. Landlock scopes signals only from ABI 6 (Linux 6.12).
+- The network is open: runs reach the console for models and the internet for packages, and they can reach any
+  service listening on the host's loopback. Other cloud engines on loopback need their own password, which only
+  they can read.
+- CPU, memory and disk are shared with the console. Limits per process are not set because Linux counts processes
+  per user, so a run that forks or allocates without end slows the whole host.
+- File names and sizes outside the sandbox can be probed with `stat`, though not read or listed.
+- `/dev/shm` is not available, so Python's `multiprocessing` locks fail inside a run.
+- The probe warns when `kernel.yama.ptrace_scope` is 0. Landlock keeps runs from tracing processes outside their
+  own sandbox either way, but set it to 1 or more.
+
+For stronger isolation an administrator of the host can add the service user to the `kvm` group, so each run gets
+its own virtual machine as the desktop's sandbox does (`packages/sandbox-microsandbox`), or give each run its own
+Unix user.
 
 ## Slack
 
@@ -400,7 +486,11 @@ pnpm --filter @openwork/seyali-admin test
 The tests run the whole service in memory against a fake upstream, DLP service, SIEM, and identity provider.
 `test/handoff-engine.test.ts` moves a real engine session to the cloud and back; it runs when
 `SEYALI_HANDOFF_ENGINE` names a `seyali` binary whose model hosts include `127.0.0.1` (build one with
-`make cli SEYALI_MODEL_HOSTS=127.0.0.1`), and is skipped otherwise.
+`make cli SEYALI_MODEL_HOSTS=127.0.0.1`), and is skipped otherwise. `test/sandbox.test.ts` checks the launcher on
+this machine's kernel and as Landlock ABI 4 and 3, and is skipped where Landlock is not usable.
+`test/sandbox-engine.test.ts` moves a session to a sandboxed cloud engine and runs a sandboxed cloud Automation,
+where the agent runs `pytest`, is refused a file outside its folder, and installs local wheels with `pip` and `uv`;
+it also needs `SEYALI_SANDBOX_TOOLBOX` naming a toolbox made with `seyali-admin sandbox prepare`.
 `test/electron-runner.test.ts` drives the desktop app's own session runner (`apps/desktop/electron`) against the
 console; it needs the desktop's runner packages built, which `npm run test:electron-runner` does first, and is
 skipped by `test` when they are not.

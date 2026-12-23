@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { mkdtemp, readdir, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -10,14 +11,16 @@ import { authenticate, getMember } from "../src/identity.ts"
 import { spawnProcess, startCloudWorker, type Exit, type Spawn, type SpawnInput } from "../src/worker.ts"
 import { automationSetup, PUBLIC_URL } from "./helpers.ts"
 
-type Launch = { input: SpawnInput; keyWorked: boolean; signals: string[] }
+type Launch = { input: SpawnInput; key: string; keyWorked: boolean; signals: string[] }
 
 function fakeEngine(db: Parameters<typeof authenticate>[0], script: { lines?: readonly string[]; code?: number; hang?: boolean }) {
   const launches: Launch[] = []
   const spawn: Spawn = (input) => {
     const stdout = new PassThrough()
     const stderr = new PassThrough()
-    const launch: Launch = { input, keyWorked: authenticate(db, input.env.PARAFRAMES_MODEL_API_KEY ?? "", ["personal"]) !== undefined, signals: [] }
+    const keyFile = input.env.PARAFRAMES_MODEL_API_KEY_FILE
+    const key = keyFile ? readFileSync(keyFile, "utf8") : ""
+    const launch: Launch = { input, key, keyWorked: authenticate(db, key, ["personal"]) !== undefined, signals: [] }
     launches.push(launch)
     let settle: (exit: Exit) => void = () => undefined
     const exited = new Promise<Exit>((resolve) => {
@@ -87,11 +90,13 @@ test("the cloud worker runs a cloud Automation with the owner's own short-lived 
   assert.equal(launch.input.stdin, "Check whether the main build is green", "instructions go on stdin, never on the command line")
   const runDir = path.join(root, "runs", run.id)
   assert.equal(launch.input.cwd, path.join(runDir, "work"))
-  assert.deepEqual(Object.keys(launch.input.env).sort(), ["HOME", "PARAFRAMES_MODEL_API_KEY", "PARAFRAMES_MODEL_BASE_URL", "PATH", "TMPDIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "XDG_STATE_HOME"])
+  assert.deepEqual(Object.keys(launch.input.env).sort(), ["HOME", "LANG", "PARAFRAMES_MODEL_API_KEY_FILE", "PARAFRAMES_MODEL_BASE_URL", "PATH", "TMPDIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "XDG_STATE_HOME"])
   assert.equal(launch.input.env.PARAFRAMES_MODEL_BASE_URL, `${PUBLIC_URL}/v1`)
   assert.equal(launch.input.env.HOME, path.join(runDir, "home"))
+  assert.equal(launch.input.env.PARAFRAMES_MODEL_API_KEY_FILE, path.join(runDir, "secrets", "model-key"), "the key is in a file, never in the environment")
+  assert.ok(!Object.values(launch.input.env).includes(launch.key))
   assert.ok(launch.keyWorked, "the engine's key is a live personal key")
-  assert.equal(authenticate(t.db, launch.input.env.PARAFRAMES_MODEL_API_KEY ?? "", ["personal"]), undefined, "and it is revoked when the run ends")
+  assert.equal(authenticate(t.db, launch.key, ["personal"]), undefined, "and it is revoked when the run ends")
   assert.deepEqual(await readdir(path.join(root, "runs")), [], "the run's folder is removed")
 
   const receipt = automationRunReceiptSchema.parse((await t.den(`/v1/automation-runs/${run.id}`, dev.key)).body)
@@ -117,7 +122,7 @@ test("a cloud run that overruns its limit is stopped, and a cancelled one is sto
     assert.equal((await t.den(`/v1/automation-runs/${cancelled.id}/cancel`, dev.key, { body: {} })).status, 200)
     const stopped = automationRunSchema.parse(await waitForRun(t.db, cancelled.id, 5_000, 10))
     assert.deepEqual([stopped.status, stopped.error?.code], ["cancelled", "cancelled"])
-    assert.equal(authenticate(t.db, engine.launches[1]?.input.env.PARAFRAMES_MODEL_API_KEY ?? "", ["personal"]), undefined)
+    assert.equal(authenticate(t.db, engine.launches[1]?.key ?? "", ["personal"]), undefined)
   } finally {
     await worker.stop()
     await rm(root, { recursive: true, force: true })

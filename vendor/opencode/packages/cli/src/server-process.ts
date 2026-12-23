@@ -87,6 +87,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
       if (options.mode === "stdio") {
         delete process.env.OPENCODE_PASSWORD
         delete process.env.OPENCODE_SERVER_PASSWORD
+        delete process.env.OPENCODE_SERVER_PASSWORD_FILE
       }
       const password =
         options.mode === "service"

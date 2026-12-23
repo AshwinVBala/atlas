@@ -9,6 +9,7 @@ import type { Db } from "./db.ts"
 import { publicUrl } from "./den.ts"
 import { issueKey, revokeKey } from "./identity.ts"
 import { isRecord, parseJson, record, text } from "./json.ts"
+import { prepareLayout, sessionCommand, sessionLayout, writeSecret, type Sandbox } from "./sandbox.ts"
 import { readSettings } from "./settings.ts"
 
 export type Exit = { code: number | null; error?: string }
@@ -29,6 +30,7 @@ export type WorkerOptions = {
   concurrency?: number
   consoleUrl?: string
   spawn?: Spawn
+  sandbox?: Sandbox
   pollMs?: number
   heartbeatMs?: number
   killGraceMs?: number
@@ -108,24 +110,10 @@ async function tail(stream: Readable) {
 async function prepareRunDir(root: string, runId: string) {
   const runs = path.join(root, "runs")
   await mkdir(runs, { recursive: true, mode: 0o700 })
-  const dir = path.join(runs, runId)
-  await rm(dir, { recursive: true, force: true })
-  await mkdir(dir, { mode: 0o700 })
-  const sub = (...parts: string[]) => path.join(dir, ...parts)
-  for (const part of ["home", "work", "tmp", "xdg/config", "xdg/data", "xdg/state", "xdg/cache", "xdg/runtime"]) await mkdir(sub(part), { recursive: true, mode: 0o700 })
-  return {
-    dir,
-    cwd: sub("work"),
-    env: {
-      HOME: sub("home"),
-      TMPDIR: sub("tmp"),
-      XDG_CONFIG_HOME: sub("xdg/config"),
-      XDG_DATA_HOME: sub("xdg/data"),
-      XDG_STATE_HOME: sub("xdg/state"),
-      XDG_CACHE_HOME: sub("xdg/cache"),
-      XDG_RUNTIME_DIR: sub("xdg/runtime"),
-    },
-  }
+  const layout = sessionLayout(path.join(runs, runId))
+  await rm(layout.root, { recursive: true, force: true })
+  await prepareLayout(layout)
+  return layout
 }
 
 export async function runCloudJob(db: Db, claimed: Claimed, options: WorkerOptions & { workerId: string; register?: (kill: () => void) => () => void }) {
@@ -164,20 +152,24 @@ export async function runCloudJob(db: Db, claimed: Claimed, options: WorkerOptio
     finish("failed", { code: "execution_runtime_unavailable", message: "The console has no public address, so the cloud worker cannot reach Seyali Guard. Set it in Security.", retryable: false })
     return
   }
+  const plan = options.sandbox?.plan() ?? { kind: "off" as const }
+  if (plan.kind === "blocked") {
+    finish("failed", { code: "execution_runtime_unavailable", message: plan.reason.slice(0, 2_000), retryable: false })
+    return
+  }
   const key = issueKey(db, { memberId: automation.owner_member_id, kind: "personal", name: "Seyali cloud worker", lifetimeMs: revision.maximum_runtime_ms + KEY_SLACK_MS })
   let workDir: string | null = null
   const timers: NodeJS.Timeout[] = []
   let unregister: () => void = () => undefined
   try {
-    const prepared = await prepareRunDir(options.root, run.id)
-    workDir = prepared.dir
-    const child = (options.spawn ?? spawnProcess)({
-      command: options.bin,
-      args: engineArgs(model.modelId, model.variant, automation.name),
-      cwd: prepared.cwd,
-      env: { PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin", ...prepared.env, PARAFRAMES_MODEL_BASE_URL: `${base}/v1`, PARAFRAMES_MODEL_API_KEY: key.secret },
-      stdin: revision.instructions,
+    const layout = await prepareRunDir(options.root, run.id)
+    workDir = layout.root
+    const keyFile = await writeSecret(layout, "model-key", key.secret)
+    const command = await sessionCommand(plan, layout, [options.bin, ...engineArgs(model.modelId, model.variant, automation.name)], {
+      PARAFRAMES_MODEL_BASE_URL: `${base}/v1`,
+      PARAFRAMES_MODEL_API_KEY_FILE: keyFile,
     })
+    const child = (options.spawn ?? spawnProcess)({ command: command.command, args: command.args, cwd: layout.work, env: command.env, stdin: revision.instructions })
     const halt: { reason: StopReason | null } = { reason: null }
     const kill = (reason: StopReason) => {
       if (halt.reason) return

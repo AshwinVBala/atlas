@@ -17,20 +17,23 @@ import { authenticate } from "./identity.ts"
 import { isRecord } from "./json.ts"
 import { createPushService, deviceInputSchema, deviceJson, devicePatchSchema, memberDevices, ownDevice, registerDevice, removeDevice, updateDevice, type PushOptions, type PushService } from "./push.ts"
 import { createRemoteSessionHub, MAX_WAIT_MS, RemoteSessionError, type RemoteSessionHub, type RequestCall, type SessionTarget } from "./remote-sessions.ts"
+import { createSandbox, type Sandbox } from "./sandbox.ts"
 import { readSettings } from "./settings.ts"
 import { eventStream, sseMessage } from "./sse.ts"
 
-export type Services = { hub: RemoteSessionHub; push: PushService; handoff: HandoffService }
+export type Services = { hub: RemoteSessionHub; push: PushService; handoff: HandoffService; sandbox: Sandbox }
 
-export function createServices(db: Db, options: { now?: () => number; push?: PushOptions; handoff?: HandoffOptions } = {}): Services {
+export function createServices(db: Db, options: { now?: () => number; push?: PushOptions; handoff?: HandoffOptions; sandbox?: Sandbox } = {}): Services {
+  const sandbox = options.sandbox ?? createSandbox(db, null)
   const push = createPushService(db, { onError: (error) => console.error("Push notification failed", error), ...options.push })
   const hub = createRemoteSessionHub(db, { ...(options.now ? { now: options.now } : {}), notify: (memberId, intent) => push.notify(memberId, intent) })
   const handoff = createHandoffService(db, hub, {
     onError: (error) => console.error("Cloud handoff", error),
     ...(options.now ? { now: options.now } : {}),
+    sandbox,
     ...(options.handoff ?? { root: null }),
   })
-  return { hub, push, handoff }
+  return { hub, push, handoff, sandbox }
 }
 
 export function remoteSessionErrorResponse(c: Context, error: RemoteSessionError) {

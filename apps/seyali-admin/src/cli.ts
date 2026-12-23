@@ -10,6 +10,8 @@ import { audit, flushSiem } from "./events.ts"
 import type { HandoffOptions } from "./handoff.ts"
 import { createMember, findMemberByEmail, issueKey, listMembers } from "./identity.ts"
 import { createServices } from "./remote-sessions-api.ts"
+import { createSandbox, DEFAULT_FILE_SIZE_BYTES, defaultPython, defaultToolbox, LAUNCHER, probeSandbox, toolboxState, type Sandbox, type SandboxHost } from "./sandbox.ts"
+import { prepareToolbox } from "./sandbox-toolbox.ts"
 import { readSettings } from "./settings.ts"
 import { startCloudWorker } from "./worker.ts"
 import { startSlackBot } from "./slack.ts"
@@ -20,18 +22,23 @@ const USAGE = `seyali-admin: Seyali Admin Console and Seyali Guard
 
   seyali-admin bootstrap --owner you@paraframes.org   create the first owner and print an admin API key
   seyali-admin serve                                   run the console, the admin API, and Seyali Guard
+  seyali-admin sandbox status                          show whether this host can sandbox cloud sessions
+  seyali-admin sandbox prepare [--hook script]...      download the toolbox cloud sessions use (Python, pytest, uv, Node.js)
 
 Environment: SEYALI_ADMIN_DB (default ./seyali-admin.db), HOST (default 127.0.0.1), PORT (default 8787)
 Cloud worker (optional): SEYALI_WORKER_BIN (the seyali CLI), SEYALI_WORKER_ROOT (a private, writable folder),
   SEYALI_WORKER_CONCURRENCY (default 2), SEYALI_WORKER_CONSOLE_URL (default: the console's public address)
 Cloud handoff: SEYALI_HANDOFF_ROOT (default <SEYALI_WORKER_ROOT>/handoff, else seyali-handoff next to the database),
-  SEYALI_HANDOFF_CONCURRENCY (default: SEYALI_WORKER_CONCURRENCY)`
+  SEYALI_HANDOFF_CONCURRENCY (default: SEYALI_WORKER_CONCURRENCY)
+Cloud sandbox: SEYALI_SANDBOX_TOOLBOX (default seyali-toolbox next to the database), SEYALI_SANDBOX_PYTHON (default /usr/bin/python3),
+  SEYALI_SANDBOX_FILE_SIZE_GB (largest file a sandboxed command may write, default 16)`
 
 export async function main(argv: string[]) {
   const [command, ...rest] = argv
   const db = () => openDb(process.env.SEYALI_ADMIN_DB ?? "seyali-admin.db")
   if (command === "bootstrap") return bootstrap(db(), rest)
   if (command === "serve") return run(db(), process.env.SEYALI_ADMIN_DB ?? "seyali-admin.db")
+  if (command === "sandbox") return sandboxCommand(rest, process.env.SEYALI_ADMIN_DB ?? "seyali-admin.db")
   console.log(USAGE)
   return command === undefined || command === "help" || command === "--help" ? 0 : 1
 }
@@ -53,10 +60,62 @@ function bootstrap(db: Db, argv: string[]) {
   return 0
 }
 
+async function sandboxHost(dbPath: string): Promise<SandboxHost> {
+  const python = defaultPython()
+  const gb = Number(process.env.SEYALI_SANDBOX_FILE_SIZE_GB ?? 16)
+  return {
+    python,
+    launcher: LAUNCHER,
+    toolbox: defaultToolbox(dbPath),
+    probe: await probeSandbox(python),
+    fileSizeBytes: Number.isFinite(gb) && gb > 0 ? Math.round(gb * 1024 ** 3) : DEFAULT_FILE_SIZE_BYTES,
+  }
+}
+
+async function sandboxCommand(argv: string[], dbPath: string) {
+  const [action, ...rest] = argv
+  const host = await sandboxHost(dbPath)
+  if (action === "status") {
+    const probe = host.probe
+    const toolbox = toolboxState(host.toolbox)
+    const lines = [
+      `Landlock: ${probe.landlock ? `available, ABI ${probe.abi ?? "unknown"}` : `not usable (${probe.reason ?? "unknown reason"})`}`,
+      `Seccomp filter: ${probe.seccomp ? "available" : "not usable"}`,
+      `Kernel: ${probe.kernel || "unknown"} ${probe.arch}`,
+      `Yama ptrace_scope: ${probe.ptraceScope ?? "not present"}${probe.ptraceScope === 0 ? " (set it to 1 or more)" : ""}`,
+      `Launcher: ${host.python} ${host.launcher}`,
+      `Toolbox: ${toolbox.path}`,
+      toolbox.ready && toolbox.manifest
+        ? `  ready: Python ${toolbox.manifest.python.version}, Node.js ${toolbox.manifest.node.version}, uv ${toolbox.manifest.uv.version}, prepared ${new Date(toolbox.manifest.preparedAt).toISOString()}`
+        : `  not ready: ${toolbox.reason ?? "unknown"}`,
+      `Sandbox: ${probe.ok ? "cloud sessions can run sandboxed" : "cloud sessions cannot run sandboxed on this host"}`,
+    ]
+    process.stdout.write(`${lines.join("\n")}\n`)
+    return probe.ok ? 0 : 1
+  }
+  if (action === "prepare") {
+    const { values } = parseArgs({ args: rest, options: { hook: { type: "string", multiple: true } } })
+    try {
+      const manifest = await prepareToolbox({ toolbox: host.toolbox, python: host.python, hooks: values.hook ?? [], log: (line) => process.stdout.write(`${line}\n`) })
+      process.stdout.write(`Toolbox ready in ${host.toolbox}: Python ${manifest.python.version}, Node.js ${manifest.node.version}, uv ${manifest.uv.version}\n`)
+      return 0
+    } catch (error) {
+      console.error(`The toolbox could not be prepared: ${error instanceof Error ? error.message : String(error)}`)
+      return 1
+    }
+  }
+  console.error("Use seyali-admin sandbox status or seyali-admin sandbox prepare [--hook script]")
+  return 1
+}
+
 async function run(db: Db, dbPath: string) {
   const port = Number(process.env.PORT ?? 8787)
   const hostname = process.env.HOST ?? "127.0.0.1"
-  const services = createServices(db, { handoff: handoffOptions(dbPath) })
+  const host = await sandboxHost(dbPath)
+  const sandbox = createSandbox(db, host)
+  sandbox.adopt()
+  reportSandbox(sandbox)
+  const services = createServices(db, { handoff: handoffOptions(dbPath), sandbox })
   const app = createApp(db, { services })
   await services.handoff.start()
   const server = serve({ fetch: app.fetch, port, hostname })
@@ -79,7 +138,7 @@ async function run(db: Db, dbPath: string) {
     }
     void services.handoff.tick().catch((error: unknown) => console.error("Cloud handoff failed", error))
   }, 15_000)
-  const worker = cloudWorker(db)
+  const worker = cloudWorker(db, sandbox)
   const slack = startSlackBot(db, { onError: (error) => console.error("Slack", error) })
   await new Promise<void>((resolve) => {
     const stop = () => {
@@ -103,7 +162,15 @@ async function run(db: Db, dbPath: string) {
   return 0
 }
 
-function cloudWorker(db: Db) {
+function reportSandbox(sandbox: Sandbox) {
+  const status = sandbox.status()
+  if (status.state === "on") process.stdout.write(`Cloud sandbox on (Landlock ABI ${status.landlock?.abi ?? "unknown"}${status.toolbox?.ready ? ", toolbox ready" : ", no toolbox"})\n`)
+  else if (status.state === "blocked") console.error(`Cloud sandbox is on but unavailable, so cloud runs will fail: ${status.reason ?? "unknown reason"}`)
+  else process.stdout.write(`Cloud sandbox off${status.reason ? `: ${status.reason}` : ""}\n`)
+  for (const warning of status.warnings) console.error(`Cloud sandbox: ${warning}`)
+}
+
+function cloudWorker(db: Db, sandbox: Sandbox) {
   const bin = process.env.SEYALI_WORKER_BIN?.trim()
   const root = process.env.SEYALI_WORKER_ROOT?.trim()
   if (!bin || !root) return null
@@ -113,6 +180,7 @@ function cloudWorker(db: Db) {
     bin,
     root,
     concurrency: Number.isInteger(concurrency) && concurrency > 0 ? concurrency : 2,
+    sandbox,
     ...(consoleUrl ? { consoleUrl } : {}),
     onError: (error) => console.error("Cloud worker", error),
   })

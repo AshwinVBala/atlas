@@ -114,7 +114,7 @@ export function ledger() {
 /** Posts one session's counts to the console that serves the member's model endpoint. */
 export function sender(env: NodeJS.ProcessEnv = process.env, fetcher: typeof fetch = fetch) {
   const baseURL = env.PARAFRAMES_MODEL_BASE_URL?.trim()
-  const key = env.PARAFRAMES_MODEL_API_KEY?.trim()
+  const key = Paraframes.modelApiKey(env)
   if (!baseURL || !key || !Paraframes.hostAllowed(baseURL)) return undefined
   const url = new URL("/seyali/v1/coding-events", baseURL)
   return (sessionID: string, counts: Counts) =>

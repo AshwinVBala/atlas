@@ -496,6 +496,17 @@ async function security(main) {
         el("button", { class: "primary", onclick: () => act(() => api("PATCH", "/settings", { handoff: { enabled: handoffOn.checked, maxFolderBytes: Math.round(Number(folderGb.value) * 1024 ** 3), maxFileBytes: Math.round(Number(fileMb.value) * 1024 ** 2) } }), "Cloud handoff settings saved") }, "Save cloud handoff settings"),
       ),
     )
+    const sb = await api("GET", "/sandbox")
+    const sandboxOn = el("input", { type: "checkbox", checked: sb.setting ?? sb.landlock?.available ?? false })
+    add(main,
+      el("h2", {}, "Cloud sandbox"),
+      el("p", { class: "muted" }, "Cloud sessions and cloud Automations run on this console's host, as the console's own user. The sandbox uses Landlock, part of the Linux kernel, so each run reads the system and the shared toolbox, writes only its own folder, private home and temporary folder, and cannot read other members' sessions, the console's database and keys, or the service user's home. Its network stays open, and it can still see and stop other processes of the console's user. While the sandbox is on but this host cannot run it, cloud runs fail with the reason instead of running unsandboxed."),
+      field("Sandbox cloud sessions", el("label", { class: "row" }, sandboxOn, "On")),
+      field("Status", sandboxSummary(sb)),
+      el("div", { class: "row" },
+        el("button", { class: "primary", onclick: () => act(() => api("PATCH", "/settings", { sandbox: { enabled: sandboxOn.checked } }), "Cloud sandbox setting saved") }, "Save cloud sandbox setting"),
+      ),
+    )
     const [{ keys: scim }, { keys: adminKeys }] = await Promise.all([api("GET", "/scim-tokens"), can("settings.manage") ? api("GET", "/admin-keys") : { keys: [] }])
     add(main, 
       el("h2", {}, "SCIM provisioning"),
@@ -508,7 +519,7 @@ async function security(main) {
 }
 
 async function computersPage(main) {
-  const [{ computers, devices }, handoff] = await Promise.all([api("GET", "/computers"), api("GET", "/handoffs")])
+  const [{ computers, devices }, handoff, sb] = await Promise.all([api("GET", "/computers"), api("GET", "/handoffs"), api("GET", "/sandbox")])
   const disconnect = can("members.signout")
   const status = (c) => c.disconnectedAt ? el("span", { class: "chip bad" }, "disconnected") : c.online ? el("span", { class: "chip ok" }, "online") : el("span", { class: "chip" }, "offline")
   add(main,
@@ -530,7 +541,8 @@ async function computersPage(main) {
         )
       : el("p", { class: "muted" }, "No computers yet. They appear here once someone signs in to Seyali Agent."),
     el("h2", {}, "Cloud handoff"),
-    el("p", { class: "muted" }, `Sessions that moved, or may move, to the cloud while their Mac is offline. Only sizes and states are shown, never content. ${handoff.cloud.available ? "" : "The cloud worker is not set up, so sessions stay on their Macs. "}Stored checkpoints and cloud changes take ${bytes(handoff.storedBytes)}.`),
+    el("p", { class: "muted" }, `Sessions that moved, or may move, to the cloud while their Mac is offline. Only sizes and states are shown, never content. ${handoff.cloud.available ? "" : handoff.cloud.reason === "sandbox_unavailable" ? "The cloud sandbox is on but this host cannot run it, so sessions stay on their Macs. " : "The cloud worker is not set up, so sessions stay on their Macs. "}Stored checkpoints and cloud changes take ${bytes(handoff.storedBytes)}.`),
+    el("div", { class: "row" }, el("strong", {}, "Cloud sandbox"), sandboxSummary(sb)),
     handoff.handoffs.length
       ? el("table", {},
           el("tr", {}, ["Member", "Computer", "State", "Files", "Size", "Age", "Deleted by", ""].map((h) => el("th", {}, h))),
@@ -562,6 +574,21 @@ async function computersPage(main) {
           )),
         )
       : el("p", { class: "muted" }, "No phones registered."),
+  )
+}
+
+function sandboxSummary(sb) {
+  const state = sb.state === "on"
+    ? el("span", { class: "chip ok" }, `on, Landlock ABI ${sb.landlock?.abi ?? "?"}`)
+    : sb.state === "blocked" ? el("span", { class: "chip bad" }, "on, but unavailable") : el("span", { class: "chip warn" }, "off")
+  const toolbox = sb.toolbox?.ready
+    ? `Toolbox: Python ${sb.toolbox.manifest.python.version}, Node.js ${sb.toolbox.manifest.node.version}, uv ${sb.toolbox.manifest.uv.version}.`
+    : sb.toolbox ? sb.toolbox.reason : null
+  return el("div", {},
+    state,
+    sb.reason ? el("div", { class: "muted" }, sb.reason) : null,
+    toolbox ? el("div", { class: "muted" }, toolbox) : null,
+    sb.warnings.map((warning) => el("div", { class: "muted" }, warning)),
   )
 }
 

@@ -1,6 +1,7 @@
 export * as Paraframes from "./paraframes.js"
 
 import { createHash } from "node:crypto"
+import { readFileSync } from "node:fs"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { Schema } from "effect"
@@ -117,6 +118,25 @@ export function policyDocument() {
   return JSON.stringify({ policies: policies() })
 }
 
+/**
+ * The member's key for the ParaFrames endpoint: `PARAFRAMES_MODEL_API_KEY`, or else the contents of the file named by
+ * `PARAFRAMES_MODEL_API_KEY_FILE`. A console that runs engines for several people on one host passes a file, so the
+ * key never appears in the engine's environment, which other processes of the same user can read. The file is read
+ * on every call, so the console can replace a key without restarting the engine. Undefined when neither is set or
+ * the file cannot be read.
+ */
+export function modelApiKey(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const direct = env.PARAFRAMES_MODEL_API_KEY?.trim()
+  if (direct) return direct
+  const file = env.PARAFRAMES_MODEL_API_KEY_FILE?.trim()
+  if (!file) return undefined
+  try {
+    return readFileSync(file, "utf8").trim() || undefined
+  } catch {
+    return undefined
+  }
+}
+
 export interface DiscoveredModel {
   readonly id: string
   readonly name?: string
@@ -144,9 +164,10 @@ export async function discoverModels(
 ): Promise<readonly DiscoveredModel[]> {
   const baseURL = env.PARAFRAMES_MODEL_BASE_URL?.trim()
   if (!baseURL || list(env.PARAFRAMES_MODELS).length || !hostAllowed(baseURL)) return []
+  const key = modelApiKey(env)
   try {
     const response = await fetcher(`${baseURL.replace(/\/+$/, "")}/models`, {
-      headers: env.PARAFRAMES_MODEL_API_KEY ? { authorization: `Bearer ${env.PARAFRAMES_MODEL_API_KEY}` } : {},
+      headers: key ? { authorization: `Bearer ${key}` } : {},
       redirect: "error",
       signal: AbortSignal.timeout(5_000),
     })
@@ -166,8 +187,8 @@ export async function discoverModels(
 }
 
 /**
- * Config text for the default `paraframes` provider, read from `PARAFRAMES_MODEL_BASE_URL`,
- * `PARAFRAMES_MODEL_API_KEY` and the comma-separated `PARAFRAMES_MODELS`, or else the `discovered` models. It ranks
+ * Config text for the default `paraframes` provider, read from `PARAFRAMES_MODEL_BASE_URL`, the key (see
+ * `modelApiKey`) and the comma-separated `PARAFRAMES_MODELS`, or else the `discovered` models. It ranks
  * below every config file, so `~/.config/seyali/opencode.json` can add or rename models. Undefined without a base URL.
  * A discovered model whose endpoint says what it reads gets those input capabilities, so the engine replaces an image
  * with a note for a model that cannot see it instead of sending it.
@@ -179,6 +200,7 @@ export function providerDocument(
 ) {
   const baseURL = env.PARAFRAMES_MODEL_BASE_URL?.trim()
   if (!baseURL) return undefined
+  const key = modelApiKey(env)
   const named: readonly DiscoveredModel[] = list(env.PARAFRAMES_MODELS).map((id) => ({ id, name: id }))
   const models = Object.fromEntries(
     (named.length ? named : discovered).map((model) => [
@@ -194,7 +216,7 @@ export function providerDocument(
         package: "@opencode/ai/providers/openai-compatible",
         settings: {
           baseURL,
-          ...(env.PARAFRAMES_MODEL_API_KEY ? { apiKey: env.PARAFRAMES_MODEL_API_KEY } : {}),
+          ...(key ? { apiKey: key } : {}),
         },
         models,
       },
@@ -257,7 +279,7 @@ export async function fetchOrganizationPolicy(
   fetcher: typeof fetch = fetch,
 ): Promise<OrganizationPolicy | undefined> {
   const baseURL = env.PARAFRAMES_MODEL_BASE_URL?.trim()
-  const key = env.PARAFRAMES_MODEL_API_KEY?.trim()
+  const key = modelApiKey(env)
   if (!baseURL || !key || !hostAllowed(baseURL)) return undefined
   const owner = createHash("sha256").update(key).digest("hex")
   try {

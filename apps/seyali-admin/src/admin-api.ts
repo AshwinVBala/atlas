@@ -77,6 +77,7 @@ const SETTINGS_PERMISSION: Record<string, Permission> = {
   mobileApp: "security.manage",
   remoteSessions: "security.manage",
   handoff: "security.manage",
+  sandbox: "security.manage",
 }
 
 export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = fetch) {
@@ -552,6 +553,7 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
     return c.json({ computerId: runner.id, disconnected: true })
   })
   app.get("/handoffs", can("members.read"), (c) => c.json(services.handoff.admin()))
+  app.get("/sandbox", can("members.read"), (c) => c.json(services.sandbox.status()))
   app.post("/handoffs/:id/discard", can("members.signout"), async (c) => {
     try {
       return c.json(await services.handoff.adminDiscard(c.get("auth").member.email, c.req.param("id")))

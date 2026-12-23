@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { createHash, generateKeyPairSync } from "node:crypto"
+import { readFileSync } from "node:fs"
 import { mkdtemp, readdir, readFile, rm, stat, writeFile, mkdir } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -420,10 +421,13 @@ test("two minutes offline moves only running sessions that have a checkpoint, fr
     const engine = w.engines[0]
     assert.ok(engine)
     assert.equal(engine.launch.env.PARAFRAMES_MODEL_BASE_URL, `${PUBLIC_URL}/v1`)
-    assert.match(engine.launch.env.PARAFRAMES_MODEL_API_KEY ?? "", /^sey_/)
+    assert.match(readFileSync(engine.launch.env.PARAFRAMES_MODEL_API_KEY_FILE ?? "", "utf8"), /^sey_/)
+    assert.equal(engine.launch.env.PARAFRAMES_MODEL_API_KEY, undefined, "the key is in a file, never in the environment")
     assert.ok(engine.launch.cwd.startsWith(path.join(w.root, running.handoffId)))
     assert.equal((await stat(path.join(w.root, running.handoffId))).mode & 0o777, 0o700)
-    assert.deepEqual(Object.keys(engine.launch.env).sort(), ["HOME", "LANG", "PARAFRAMES_MODEL_API_KEY", "PARAFRAMES_MODEL_BASE_URL", "PATH", "TMPDIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "XDG_STATE_HOME"])
+    assert.deepEqual(Object.keys(engine.launch.env).sort(), ["PARAFRAMES_MODEL_API_KEY_FILE", "PARAFRAMES_MODEL_BASE_URL"])
+    assert.equal(engine.launch.session?.layout.env.HOME, path.join(w.root, running.handoffId, "home"))
+    assert.deepEqual(engine.launch.session?.plan, { kind: "off" }, "without a sandbox setting or host, the engine runs as before")
     assert.equal(await readFile(path.join(engine.launch.cwd, "src/app.ts"), "utf8"), FILES["src/app.ts"])
     const continued = engine.prompts.at(-1)
     assert.ok(continued)
