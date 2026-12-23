@@ -163,8 +163,9 @@ for (const [http, error] of [[404, "command_not_found"], [409, "command_session_
     const journal = await journalFixture(t)
     const original = (await journal.store.load()).commands[0].reportedProgress
     const posts = []
-    const report = (id, body) => { posts.push({ id, body }); return json({ error }, http) }
-    const hot = startRunner(journal, native, report)
+    let hot = null
+    const report = (id, body) => { posts.push({ id, body, pending: hot?.counts.pending }); return json({ error }, http) }
+    hot = startRunner(journal, native, report)
     await until(async () => (await journal.store.load()).commands[0].reportRetirement === error, "expected retirement")
     const retiredBytes = await readFile(journal.path, "utf8")
     assertV01880JournalShape(retiredBytes)
@@ -180,10 +181,8 @@ for (const [http, error] of [[404, "command_not_found"], [409, "command_session_
     assert.deepEqual(native.hits.map(h => [h.cursor, h.limit]), [[0, 200], [0, 50]])
     const stamp = async () => { const { ino, mtimeMs } = await stat(journal.path); return { ino, mtimeMs } }
     const retiredStamp = await stamp()
-    await delay(60)
-    const pending = hot.counts.pending
-    await delay(75)
-    assert.equal(hot.counts.pending, pending, "retired command leaves no fast request poll active")
+    await delay(135)
+    assert.equal(hot.counts.pending, posts[0].pending, "retired command leaves no fast request poll active")
     hot.runner.stop()
     const cold = startRunner(journal, native, report)
     await until(() => cold.counts.work > 0, "cold runner authenticated")

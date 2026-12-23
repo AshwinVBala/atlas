@@ -2214,16 +2214,21 @@ export function createDesktopAutomationRunner(options) {
    * active remote use: a session is being watched, or one was delivered or
    * asked about recently. Otherwise the regular work poll picks them up.
    */
+  const inActiveRemoteUse = (state) => {
+    const entry = state.recoveryKey ? sessionRunners.get(state.recoveryKey) : null
+    return state.watchers.size > 0
+      || (state.recoveryKey && ((entry?.watching ?? true) || (entry?.nextReportRetryAt ?? Infinity) <= now()))
+      || Date.now() - state.lastRemoteActivityAt < requestPoll.activeWindowMs
+  }
+
   const remoteSessionRequestLoop = async (state) => {
     while (isCurrent(state)) {
-      const entry = state.recoveryKey ? sessionRunners.get(state.recoveryKey) : null
-      const active = state.watchers.size > 0
-        || (state.recoveryKey && ((entry?.watching ?? true) || (entry?.nextReportRetryAt ?? Infinity) <= now()))
-        || Date.now() - state.lastRemoteActivityAt < requestPoll.activeWindowMs
-      if (active) {
+      if (inActiveRemoteUse(state)) {
         await reconcileSessions(state).catch((error) => {
           if (isCurrent(state)) options.log?.(`remote session recovery failed: ${serializedError(error)}`)
         })
+      }
+      if (inActiveRemoteUse(state)) {
         try {
           await drainRemoteSessionRequests(state)
         } catch (error) {
