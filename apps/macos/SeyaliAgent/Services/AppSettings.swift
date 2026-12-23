@@ -149,6 +149,12 @@ enum AppSettings {
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
     }
 
+    /// Cloud handoff's private files: file hashes, the newest checkpoint of each session, the Mac's own session
+    /// exports kept before a return (7 days), and returns in progress. One folder per account.
+    static var handoffDirectory: URL {
+        applicationSupport.appendingPathComponent("Seyali Agent/handoff", isDirectory: true)
+    }
+
     static var engineSupportDirectory: URL {
         applicationSupport.appendingPathComponent("Seyali Agent/engine", isDirectory: true)
     }

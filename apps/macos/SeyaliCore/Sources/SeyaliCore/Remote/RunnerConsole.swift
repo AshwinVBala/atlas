@@ -10,12 +10,15 @@ public struct RunnerHTTPError: Error, Equatable, LocalizedError, Sendable {
     public var message: String
     /// Sent with `command_session_stale`.
     public var lastObservedAt: Int64?
+    /// The whole error body, for routes that send more fields (cloud handoff's `missing`, `checkpointId`, `files`).
+    public var details: JSONValue?
 
-    public init(status: Int, code: String?, message: String, lastObservedAt: Int64? = nil) {
+    public init(status: Int, code: String?, message: String, lastObservedAt: Int64? = nil, details: JSONValue? = nil) {
         self.status = status
         self.code = code
         self.message = message
         self.lastObservedAt = lastObservedAt
+        self.details = details
     }
 
     public var errorDescription: String? {
@@ -26,7 +29,7 @@ public struct RunnerHTTPError: Error, Equatable, LocalizedError, Sendable {
         let value = try? JSONValue.parse(body)
         let message = value?["message"]?.stringValue ?? ""
         return RunnerHTTPError(status: status, code: value?["error"]?.stringValue, message: message,
-                               lastObservedAt: value?["lastObservedAt"]?.doubleValue.map { Int64($0) })
+                               lastObservedAt: value?["lastObservedAt"]?.doubleValue.map { Int64($0) }, details: value)
     }
 }
 

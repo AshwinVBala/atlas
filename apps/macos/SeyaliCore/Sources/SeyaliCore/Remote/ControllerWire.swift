@@ -58,11 +58,15 @@ public struct ControllerFolder: Codable, Hashable, Sendable, Identifiable {
 public struct ControllerComputer: Codable, Hashable, Sendable, Identifiable {
     public enum Platform: Hashable, Sendable {
         case mac, windows, linux, other
+        /// The console's "Cloud": sessions that moved there from a Mac while it was away.
+        case cloud
     }
 
     public var computerId: String
     public var label: String
     public var platform: String?
+    /// `computer` or `cloud`; older consoles leave it out.
+    public var kind: String?
     public var appVersion: String?
     public var online: Bool
     public var lastSeenAt: String?
@@ -78,10 +82,11 @@ public struct ControllerComputer: Codable, Hashable, Sendable, Identifiable {
     public var id: String { computerId }
 
     public init(computerId: String, label: String, platform: String?, online: Bool, effectiveAccess: String = "all",
-                workspaces: [ControllerFolder] = [], lastSeenAt: String? = nil) {
+                workspaces: [ControllerFolder] = [], lastSeenAt: String? = nil, kind: String? = nil) {
         self.computerId = computerId
         self.label = label
         self.platform = platform
+        self.kind = kind
         self.appVersion = nil
         self.online = online
         self.lastSeenAt = lastSeenAt
@@ -99,6 +104,7 @@ public struct ControllerComputer: Codable, Hashable, Sendable, Identifiable {
         computerId = try container.decode(String.self, forKey: .computerId)
         label = try container.decodeIfPresent(String.self, forKey: .label) ?? "Computer"
         platform = try container.decodeIfPresent(String.self, forKey: .platform)
+        kind = try container.decodeIfPresent(String.self, forKey: .kind)
         appVersion = try container.decodeIfPresent(String.self, forKey: .appVersion)
         online = try container.decodeIfPresent(Bool.self, forKey: .online) ?? false
         lastSeenAt = try container.decodeIfPresent(String.self, forKey: .lastSeenAt)
@@ -111,7 +117,11 @@ public struct ControllerComputer: Codable, Hashable, Sendable, Identifiable {
         workspaces = try container.decodeIfPresent([ControllerFolder].self, forKey: .workspaces) ?? []
     }
 
+    /// True for the console's Cloud, which only continues sessions that moved there.
+    public var isCloud: Bool { kind == "cloud" }
+
     public var platformKind: Platform {
+        if isCloud { return .cloud }
         switch platform {
         case "darwin": return .mac
         case "win32": return .windows
@@ -122,8 +132,9 @@ public struct ControllerComputer: Codable, Hashable, Sendable, Identifiable {
 
     public var lastSeen: Date? { ControllerTime.date(lastSeenAt) }
 
-    /// True when a new task can start here: online and not turned off by its owner or the organization.
-    public var takesTasks: Bool { online && effectiveAccess != "off" }
+    /// True when a new task can start here: online, not turned off by its owner or the organization, and not the Cloud,
+    /// which refuses new tasks (`cloud_continues_only`).
+    public var takesTasks: Bool { online && effectiveAccess != "off" && !isCloud }
 }
 
 /// A model a computer offers in one folder.

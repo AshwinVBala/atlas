@@ -1,0 +1,16 @@
+{
+  "handoff": {
+    "handoffId": "hof_TLTgwpAVGVGRSiY-",
+    "workspaceId": "ws_8f2c0a9d1e3b4c5d6e7f8091",
+    "sessionId": "ses_handofffixture1",
+    "state": "local",
+    "sessionStatus": "running",
+    "checkpoint": null,
+    "reason": null,
+    "error": null,
+    "movedAt": null,
+    "returnReady": false,
+    "updatedAt": 1797985642527,
+    "expiresAt": 1798590442527
+  }
+}

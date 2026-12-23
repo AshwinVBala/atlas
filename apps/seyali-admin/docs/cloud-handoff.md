@@ -32,7 +32,8 @@ The Electron desktop app never calls these endpoints, and nothing in the remote-
 Mac online, session running
   after each finished agent step:  checkpoint (session export + changed files)  ->  console stores it
   when the session starts, waits or goes idle:  status report
-Mac stops reporting for 2 minutes while the session was running or waiting
+Mac stops reporting for 2 minutes while the session was running or waiting,
+or the person quits Seyali Agent and the Mac says it is leaving (POST /v1/handoff/leave)
   console restores the folder from the checkpoint into a private cloud folder,
   imports the session into its own engine, sends "Continue where you left off."
   the phone sees the session on the computer "Cloud": follow, send, stop, Allow once / Deny
@@ -96,6 +97,8 @@ Unknown fields in responses must be ignored. Unknown fields in requests are drop
 | `cloud_busy` | The cloud runs as many sessions as it may. It moves when a place frees up. |
 | `checkpoint_stale` | The newest checkpoint is older than the last finished step by more than 5 minutes, so moving would lose work. |
 | `member_inactive` | The account is suspended. |
+
+`POST /v1/handoff/leave` can also answer `no_checkpoint` (the session has no committed checkpoint) and `session_idle` (its newest status is `idle`) for a session that stays on the Mac.
 
 ## Turning it on
 
@@ -172,6 +175,35 @@ Request: `{ "enabled": true }`. Response: the same shape as `GET`. Audited as `h
 `status` is `running`, `waiting` (waiting for the person to approve or answer) or `idle`. `lastStepAt` is the time the newest step finished, or null before the first. `folderName` is the folder's display name (at most 120 characters); the phone shows it for the cloud copy.
 
 Response: `{ "handoff": <Handoff> | null }`. Null when handoff is off, or for an idle session the console does not track. A running session with no checkpoint yet becomes a `local` handoff. Reports for a session that is in the cloud change nothing and return its handoff, so the Mac learns where it is.
+
+### `POST /v1/handoff/leave`
+
+The Mac is about to stop reporting: the person quits Seyali Agent (or closes its window, which quits it) while a session is running or waiting. Save a final checkpoint of each such session first, then call this. The console counts the Mac as offline for two minutes already, so its working sessions move at once instead of after the [offline delay](#when-a-session-moves).
+
+```json
+{ "sessions": [{ "workspaceId": "wsp_8f2c", "sessionId": "ses_01JQ7", "lastStepAt": 1766440000000 }] }
+```
+
+`sessions` lists 1 to 100 sessions the Mac wants moved, each with the time its newest step finished (`lastStepAt`, or null), which updates the handoff as a status report would. The leaving mark applies to the whole Mac: every `checkpointed` session of it that is running or waiting moves, listed or not, as it would after two minutes offline.
+
+Response:
+
+```json
+{
+  "items": [
+    { "workspaceId": "wsp_8f2c", "sessionId": "ses_01JQ7", "moving": true, "handoff": <Handoff>, "reason": null },
+    { "workspaceId": "wsp_8f2c", "sessionId": "ses_9QK2A", "moving": false, "handoff": <Handoff>, "reason": { "code": "checkpoint_stale", "message": "..." } }
+  ]
+}
+```
+
+`moving` is true when the session is moving or already in the cloud. Otherwise `reason` says why it stays: `no_checkpoint` (no committed checkpoint, `handoff` may be null), `session_idle`, or a code from the [reason table](#states). `cloud_busy` still moves when a place frees up, while the Mac stays away. Calling again is harmless and answers the same.
+
+The Mac counts as leaving until its next call with a runner token, a new event stream, or a new runner token for the same computer (the app opening again). That call is the Mac coming back: sessions that moved come back through the normal [return](#coming-back), and sessions that did not move stay on the Mac.
+
+Audited as `handoff.leave` with the number of sessions listed and moving, never their ids or names.
+
+Errors: `400 invalid_request`, `403 handoff_off`, `409 handoff_off_here`, `503 cloud_unavailable` or `503 no_console_url`. When the call fails or cannot be made, quit anyway: the two-minute rule still moves a session whose checkpoint is fresh.
 
 ### `POST /v1/handoff/checkpoints`
 
@@ -304,7 +336,7 @@ Call it when the person deletes a session on the Mac, and when the person choose
 
 Every 15 seconds the console looks at each `checkpointed` handoff and moves it when all of this holds:
 
-1. **The Mac is offline, and has been for 2 minutes.** The Mac counts as offline from the earlier of:
+1. **The Mac is offline, and has been for 2 minutes**, or it said it is leaving with `POST /v1/handoff/leave` and has not called since (then it moves at once). The Mac counts as offline from the earlier of:
    - the remote-sessions presence: 10 seconds after its last event stream closed, or 150 seconds after its last call when it has no stream;
    - 60 seconds after its last call or new event stream. A Mac that sleeps or loses its network often leaves its event stream half open on the console's side for many minutes, so the console does not wait for the stream to close; this is why the Mac sends heartbeats.
 
@@ -432,7 +464,7 @@ They are deleted:
 
 What remains after deletion is a record without content (ids, state, counts, sizes, times), kept 7 days for the Computers page, then deleted. Records of handoffs that never moved are deleted at once.
 
-The audit log records `handoff.moved`, `handoff.return_ready`, `handoff.returned` (with counts of writes, deletes and conflicts), `handoff.discarded`, `handoff.expired`, `handoff.failed`, `handoff.computer_enabled` and `handoff.computer_disabled`, with ids and counts only: never paths, file names, titles, prompts or content. Checkpoints themselves are not audited.
+The audit log records `handoff.leave` (with counts of sessions listed and moving), `handoff.moved`, `handoff.return_ready`, `handoff.returned` (with counts of writes, deletes and conflicts), `handoff.discarded`, `handoff.expired`, `handoff.failed`, `handoff.computer_enabled` and `handoff.computer_disabled`, with ids and counts only: never paths, file names, titles, prompts or content. Checkpoints themselves are not audited.
 
 Inside the cloud the person's model calls go through Seyali Guard like any other, so the organization's transcript and zero-data-retention rules apply to them unchanged; the phone's tail of a zero-retention person is not kept, as for a Mac.
 
@@ -487,7 +519,7 @@ These were checked against the engine (`vendor/opencode`, the `seyali` build) an
 
 - **The Mac comes back while the session is `moving`.** The move finishes, then the session comes straight back. Keep calling `GET /v1/handoff/returns` and do not run the session meanwhile.
 - **The Mac kept running while it looked offline.** Model calls go through the console, so a Mac that cannot reach the console cannot make progress either; at most its step in progress fails. The return replaces the Mac's copy of the session with the cloud's, so the Mac's own steps after the checkpoint are dropped from the conversation (kept in the local export of step 3) and file changes it made count as conflicts.
-- **The person quits the app while a session runs.** The session counts as working and moves after the offline delay, which is the point of the feature. To keep a session from moving, stop it, or turn handoff off for the Mac.
+- **The person quits the app while a session runs.** The Mac saves a final checkpoint and calls `POST /v1/handoff/leave`, so the session moves at once. After a force quit or a crash nothing is sent, and the session moves after the offline delay from its last checkpoint. To keep a session from moving, stop it, or turn handoff off for the Mac.
 - **The person deletes a session that is in the cloud.** Call `POST /v1/handoff/discard` for it.
 - **The person signs out or the Mac is disconnected.** Handoffs stay; they come back when the Mac signs in again, or expire after 7 days.
 - **A session idle in the cloud.** It stays until the Mac returns; the phone can send it new work in the meantime.

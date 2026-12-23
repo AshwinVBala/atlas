@@ -1,0 +1,24 @@
+{
+  "error": "session_in_cloud",
+  "message": "This session is in the cloud. Bring it back before saving checkpoints.",
+  "handoff": {
+    "handoffId": "hof_TLTgwpAVGVGRSiY-",
+    "workspaceId": "ws_8f2c0a9d1e3b4c5d6e7f8091",
+    "sessionId": "ses_handofffixture1",
+    "state": "cloud",
+    "sessionStatus": "running",
+    "checkpoint": {
+      "checkpointId": "chk_igtd_33U_yvXFGXZ",
+      "stepAt": 1797985642525,
+      "committedAt": 1797985642558,
+      "files": 4,
+      "bytes": 56
+    },
+    "reason": null,
+    "error": null,
+    "movedAt": 1797985642570,
+    "returnReady": false,
+    "updatedAt": 1797985642590,
+    "expiresAt": 1798590442570
+  }
+}

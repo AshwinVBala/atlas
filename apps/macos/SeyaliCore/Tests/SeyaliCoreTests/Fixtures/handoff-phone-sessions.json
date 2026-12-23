@@ -1,0 +1,67 @@
+{
+  "ceiling": "all",
+  "optIn": false,
+  "computers": [
+    {
+      "computerId": "seyali-cloud-mem_csBttke_FUaSPl12",
+      "label": "Cloud",
+      "platform": null,
+      "kind": "cloud",
+      "appVersion": "console",
+      "online": true,
+      "lastSeenAt": "2026-12-23T00:27:22.582Z",
+      "supportsAccess": true,
+      "canAnswer": true,
+      "access": "all",
+      "chosen": true,
+      "effectiveAccess": "all",
+      "sessionsUpdatedAt": "2026-12-23T00:27:22.587Z",
+      "workspaces": [
+        {
+          "workspaceId": "ws_8f2c0a9d1e3b4c5d6e7f8091",
+          "name": "launch",
+          "active": false
+        }
+      ]
+    },
+    {
+      "computerId": "mac-3f2a9c1e-5b7d-4e0a-9c11-2b8e6f40d7a1",
+      "label": "Mac",
+      "platform": "darwin",
+      "kind": "computer",
+      "appVersion": "1.0.0",
+      "online": true,
+      "lastSeenAt": "2026-12-23T00:27:22.568Z",
+      "supportsAccess": true,
+      "canAnswer": true,
+      "access": "created",
+      "chosen": true,
+      "effectiveAccess": "created",
+      "sessionsUpdatedAt": null,
+      "workspaces": []
+    }
+  ],
+  "sessions": [
+    {
+      "key": "srf_hEQdbLL6aHTB5IhYSCDbAqBBMyfiNWhC",
+      "sessionRef": "srf_hEQdbLL6aHTB5IhYSCDbAqBBMyfiNWhC",
+      "computerId": "seyali-cloud-mem_csBttke_FUaSPl12",
+      "computerLabel": "Cloud",
+      "workspaceId": "ws_8f2c0a9d1e3b4c5d6e7f8091",
+      "workspaceName": "launch",
+      "sessionId": "ses_handofffixture1",
+      "title": "Write the output",
+      "origin": "local",
+      "reach": "reachable",
+      "commandId": "rsc_c90ae21531f6c48e6a5b33b616d9f824",
+      "state": "running",
+      "waitingFor": null,
+      "pending": null,
+      "pendingDetail": null,
+      "latestStep": null,
+      "preview": null,
+      "error": null,
+      "updatedAt": "2026-12-23T00:27:22.597Z"
+    }
+  ]
+}

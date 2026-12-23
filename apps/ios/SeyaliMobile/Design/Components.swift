@@ -288,6 +288,7 @@ struct PlatformIcon: View {
         case .mac: return "laptopcomputer"
         case .windows: return "pc"
         case .linux, .other: return "desktopcomputer"
+        case .cloud: return "cloud"
         }
     }
 }

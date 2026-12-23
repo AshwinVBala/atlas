@@ -129,6 +129,7 @@ struct PreferencesView: View {
                 }
             }
             RemoteAccessCard()
+            HandoffSettingsCard()
         }
     }
 

@@ -58,6 +58,9 @@ struct ChatBanners: View {
                     model.chat.notice = nil
                 })
             }
+            if let id = model.chat.selectedSessionID, let outcome = model.handoff.returned[id] {
+                HandoffReturnBanner(outcome: outcome)
+            }
         }
     }
 }
@@ -92,12 +95,16 @@ struct DockedComposer: View {
 
     var body: some View {
         VStack(spacing: Theme.Space.sm) {
-            if let request = model.chat.activePermission {
-                PermissionCard(request: request) { decision in
-                    Task { await model.chat.answer(request, decision: decision) }
+            if let id = model.chat.selectedSessionID, model.chat.selectedHeldInCloud {
+                CloudSessionCard(sessionID: id)
+            } else {
+                if let request = model.chat.activePermission {
+                    PermissionCard(request: request) { decision in
+                        Task { await model.chat.answer(request, decision: decision) }
+                    }
                 }
+                ComposerCard(minLines: 2)
             }
-            ComposerCard(minLines: 2)
         }
         .frame(maxWidth: Theme.Layout.readingWidth + 40)
         .padding(.horizontal, Theme.Space.xl)

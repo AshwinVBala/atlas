@@ -9,7 +9,7 @@ public struct EngineClient: Sendable {
 
     public let baseURL: URL
     private let password: String
-    private let transport: any HTTPTransport
+    let transport: any HTTPTransport
 
     public init(baseURL: URL, password: String, transport: any HTTPTransport = URLSessionTransport(session: URLSessionTransport.loopbackSession())) {
         self.baseURL = baseURL

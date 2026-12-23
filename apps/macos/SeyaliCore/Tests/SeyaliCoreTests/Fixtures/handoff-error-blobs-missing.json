@@ -1,0 +1,10 @@
+{
+  "error": "blobs_missing",
+  "message": "Upload 4 more blobs before committing.",
+  "missing": [
+    "05dc6bf6a1b0c768c2e857aa3852baff8384397d8b03afddc79271ba3430174c",
+    "299001868fb8c02fd431c336c6d058f5558c5dff5b5af5e6fe04b870a6a9cbba",
+    "9b035db4e8a97cfe94aee61b16c2f9112420e4b0a11e702eea7098020f923c89",
+    "450139bb520552a0c552e3cf75d11ad68c26c57093e75698c5d5577fd5720edd"
+  ]
+}

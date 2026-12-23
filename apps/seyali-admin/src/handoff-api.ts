@@ -4,7 +4,7 @@ import { Readable } from "node:stream"
 import type { Context, Hono, MiddlewareHandler } from "hono"
 import { z } from "zod"
 import type { DenEnv } from "./den.ts"
-import { Acknowledgement, BeginCheckpoint, DiscardRequest, HandoffError, RETURN_WAIT_MAX_MS, StatusReport, type HandoffService } from "./handoff.ts"
+import { Acknowledgement, BeginCheckpoint, DiscardRequest, HandoffError, LeaveRequest, RETURN_WAIT_MAX_MS, StatusReport, type HandoffService } from "./handoff.ts"
 
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   const result = schema.safeParse(value)
@@ -31,6 +31,7 @@ export function registerHandoffRunnerRoutes(app: Hono<DenEnv>, handoff: HandoffS
   app.get("/v1/handoff/settings", runner, (c) => c.json(handoff.settings(c.get("runner"))))
   app.put("/v1/handoff/settings", runner, async (c) => c.json(await handoff.setComputer(c.get("runner"), parse(z.object({ enabled: z.boolean() }), await json(c)).enabled)))
   app.put("/v1/handoff/status", runner, async (c) => c.json(handoff.status(c.get("runner"), parse(StatusReport, await json(c)))))
+  app.post("/v1/handoff/leave", runner, async (c) => c.json(handoff.leave(c.get("runner"), parse(LeaveRequest, await json(c)))))
   app.post("/v1/handoff/checkpoints", runner, async (c) => c.json(handoff.begin(c.get("runner"), parse(BeginCheckpoint, await json(c))), 201))
   app.post("/v1/handoff/checkpoints/:id/commit", runner, async (c) => c.json(await handoff.commit(c.get("runner"), c.req.param("id"))))
   app.put("/v1/handoff/blobs/:sha256", runner, async (c) => {

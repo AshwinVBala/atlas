@@ -1,0 +1,5 @@
+{
+  "error": "base_mismatch",
+  "message": "The base checkpoint is not this session's latest one. Send a full manifest with baseCheckpointId null.",
+  "checkpointId": "chk_igtd_33U_yvXFGXZ"
+}

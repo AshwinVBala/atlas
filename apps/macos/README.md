@@ -27,10 +27,11 @@ apps/macos/
     Assets.xcassets/         App icon (filled at build time) and the neutral accent color
   SeyaliCore/                Swift package, Foundation only: everything testable without a Mac UI
     Sources/SeyaliCore/      Console client, sign-in, engine client, event stream, transcript, MCP, artifact host,
-                             remote-session runner (Remote/Runner*)
+                             remote-session runner (Remote/Runner*), cloud handoff (Handoff/Handoff*)
     Tests/SeyaliCoreTests/   XCTest suite and JSON fixtures recorded from the real console and engine
   Support/                   Info.plist, app and engine entitlements, placeholder icon
-  Scripts/                   Build phases: app-icon.sh and embed-engine.sh
+  Scripts/                   Build phases (app-icon.sh, embed-engine.sh); record-handoff-fixtures.mts records the
+                             handoff-* test fixtures from the real console; handoff-live.mts runs HandoffLiveTests' world
 ```
 
 ## Build and run
@@ -77,6 +78,14 @@ apps/macos/
    `POST /api/v1/members/<id>/keys` and the admin key. `RunnerAttachLiveTests` needs both the console and the engine
    variables: it types sessions on the real engine, then opens them from the phone's client through the console and
    the runner, including a Mac that answers late and one that refuses.
+
+   `HandoffLiveTests` runs cloud handoff end to end. Start its world with
+   `SEYALI_HANDOFF_ENGINE=<seyali binary> node apps/macos/Scripts/handoff-live.mts` (Node 24, from the repository
+   root; the Linux build in `vendor/opencode/packages/cli/dist/cli-linux-x64/bin/seyali` allows loopback model hosts).
+   It starts a console with cloud handoff, a "Mac" engine and a scripted model, and prints the variables to set:
+   `env $(node apps/macos/Scripts/handoff-live.mts | head -6 | xargs) swift test --filter HandoffLiveTests` in a
+   second terminal, or save the output to a file first. The test starts a task, saves a checkpoint after its first
+   step, quits (moving it at once), lets the cloud change files, and brings it back with one conflict.
 
 For development, a Debug build reads `SEYALI_ENGINE_PATH` (set it in the scheme's Run environment) to start an
 engine from another path.
@@ -149,7 +158,10 @@ pages and nothing else.
 - **Model picker.** A popover with a search field and the models grouped by maker: the organization's own models
   under its name first, then each vendor named before the `/` of a model id (`openai/gpt-6-luna` is under OpenAI).
 - **Settings.** Command-comma opens Settings inside the window, with "Back to app", Preferences (console address,
-  agent restart, folder, logs), Account and Usage.
+  agent restart, folder, logs, iPhone access, cloud handoff), Account and Usage.
+- **Quitting and closing the window.** The app has one window, and closing it quits the app, as before. Both go
+  through the same quit: with a session working and cloud handoff on, the app holds the quit for at most eight seconds
+  ("Moving N sessions to the cloud...") while it saves a last checkpoint and asks the console to continue the session.
 
 Tokens live in `SeyaliAgent/Design/Theme.swift` and mirror `apps/app/src/app/index.css` and
 `apps/app/src/styles/colors.css`: the Radix slate scale for surfaces, lines and ink in light and dark, `--radius`
@@ -367,6 +379,80 @@ command twice. An unreadable journal stops remote sessions rather than being rep
 **Settings.** Preferences has an iPhone card: iPhone access (Off, Sessions started on iPhone, All sessions; choices the
 organization does not allow are disabled and its limit shows with a lock), and the connection with when the console
 last answered. Until the person chooses, what the organization sets applies.
+
+### Cloud handoff
+
+A session keeps going in the cloud (the console's host) when the Mac goes away: lid closed, sleep, shutdown, network
+lost, or the person quitting Seyali Agent. It comes back when the Mac does. The contract is
+`apps/seyali-admin/docs/cloud-handoff.md`. The code is `SeyaliCore/Sources/SeyaliCore/Handoff/Handoff*.swift`
+(Foundation only, tested on Linux) and `SeyaliAgent/Services/HandoffController.swift`. Every call uses the remote
+access runner token.
+
+**Turning it on.** Preferences, Cloud: "Continue in the cloud when this Mac is away or Seyali Agent quits", stored per
+Mac on the console (`PUT /v1/handoff/settings`). The card shows the organization's limits and its lock when the
+organization turned the feature off, and for each working session when its newest checkpoint was saved and its
+size, or why it could not be saved (a file over the limit, a folder too large).
+
+**While a session works.** The app follows the engine's events: `session.execution.started` and
+`permission.asked` or `.replied` send a status report (`running` or `waiting`), and the execution events that end a
+run send `idle`. Every 20 seconds it repeats the status of each working session: the console counts a Mac silent
+for a minute as away even when its event stream still looks open. One second after each `session.step.ended` it
+saves a checkpoint:
+
+1. The engine's export of the session (`GET /api/experimental/session/:id/export`), serialized once, hashed and
+   uploaded as those bytes.
+2. The folder's files: in a git folder, what `git ls-files --cached --others --exclude-standard -z` lists (git from
+   Homebrew, the Command Line Tools or Xcode, never the `/usr/bin/git` stub that offers an install), with the
+   patterns of `.git/info/exclude` and the global excludes file; elsewhere every file except `node_modules/`,
+   `.build/`, `DerivedData/`, `dist/`, `build/`, `.venv/`, `__pycache__/` and `.DS_Store`. Never `.git`; symbolic
+   links are sent as links, never followed; permission bits travel. A file over the organization's limit, a folder
+   over its limit or a name the console would refuse stops the checkpoint with a sentence, before anything is sent.
+3. Hashes (sha256, CryptoKit) only for files whose size, modification time, inode or mode changed since the last
+   look; the rest come from a cache in `~/Library/Application Support/Seyali Agent/handoff/<account>`.
+4. A delta against the session's newest committed checkpoint (new or changed paths, deleted paths), or a full
+   manifest the first time and after `base_mismatch`. Only the blobs the console lists as missing are uploaded,
+   files over 16 MB streamed from disk, then the checkpoint is committed. Nothing changed (same export, same files)
+   sends nothing.
+
+A checkpoint costs one export and a directory walk (or one `git ls-files`) per step, plus reading the files that
+changed. While one is uploading the next step's checkpoint waits and runs after it. Before the Mac sleeps or shuts
+down, the app saves a last checkpoint of each working session, for at most two seconds.
+
+**Quitting.** `applicationShouldTerminate` answers `.terminateLater` when a session is running or waiting and
+handoff is on. The app stops remote access's polling, saves a last checkpoint of each working session and calls
+`POST /v1/handoff/leave`, which tells the console the Mac is leaving so the sessions move at once rather than after
+two minutes. The whole quit takes at most eight seconds; offline or on failure it quits anyway, and the console's
+two-minute rule still moves a session whose checkpoint is fresh. A force quit or a crash sends nothing and falls back
+to that rule with the newest checkpoint.
+
+**In the cloud.** The sidebar shows a cloud instead of the state dot ("Running in the cloud. Follow it on your
+iPhone."), and the composer is replaced by a card that says where the session is, with **Bring back now**. The Mac
+never prompts, runs or saves a session while the console holds it.
+
+**Coming back.** When remote access starts and whenever it reconnects (wake, network back), and every 30 seconds
+while a session is away, the app calls `GET /v1/handoff/returns`, which also tells the console the Mac is back. For
+each package that is ready (`HandoffReturner`):
+
+1. It downloads the package and every blob, checking each sha256.
+2. It applies the files three ways against the checkpoint the cloud started from. A path the Mac left as it was takes
+   the cloud's write or delete; a path that already has the cloud's version is left alone; a path both changed keeps
+   the Mac's version and gets the cloud's next to it as `name.cloud.ext` (`Makefile.cloud`, `.env.cloud`; when that
+   name is taken by something else, `name.cloud-2.ext` and so on). A delete happens only when the Mac's file still
+   matches the checkpoint. Each write goes to a temporary file in the same folder and is renamed over the path.
+   Paths with `..`, absolute paths, links pointing outside the folder and anything under a symbolic link are refused:
+   nothing is written outside the folder.
+3. It replaces the session: stops the Mac's copy if it runs, keeps its export in
+   `~/Library/Application Support/Seyali Agent/handoff/<account>/exports` for 7 days (0600), deletes it from the
+   engine and imports the cloud's (`POST /api/experimental/session/import`) under the same id. If the import fails,
+   the Mac's copy is imported back.
+4. When the cloud was mid-task it sends the continue prompt, with "Files both changed: ..." when there were
+   conflicts, so the task goes on here.
+5. It acknowledges (`POST /v1/handoff/sessions/:id/ack` with the conflict count); the console deletes the cloud copy.
+
+Each step is recorded, so a failure part way acknowledges nothing, shows the error on the session with **Try
+again** and **Discard the cloud's work**, and a retry goes on from the step that failed. After a return the chat shows
+"Continued in the cloud while this Mac was away. N files changed. M conflicts: ..." with **Show in Finder** for the
+`.cloud` files. Deleting a session on the Mac discards its cloud copy and checkpoints too.
 
 ### Automations and usage
 

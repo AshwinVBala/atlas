@@ -45,6 +45,12 @@ final class ChatModel {
     /// this Mac's folders and sessions.
     @ObservationIgnored var onWorkspacesChanged: (() -> Void)?
     @ObservationIgnored var onSessionsChanged: (() -> Void)?
+    /// Every engine event, for cloud handoff (steps finishing, sessions starting, waiting and going idle).
+    @ObservationIgnored var onEngineEvent: ((EngineEvent) -> Void)?
+    /// Told when the person deletes a session, so its cloud copy is discarded too.
+    @ObservationIgnored var onSessionDeleted: ((EngineSession, String?) -> Void)?
+    /// True while a session belongs to the cloud: the Mac must not prompt it.
+    @ObservationIgnored var isHeldInCloud: (String) -> Bool = { _ in false }
 
     @ObservationIgnored private let engine: EngineController
     @ObservationIgnored private var modelSource: () -> [ModelOption] = { [] }
@@ -161,6 +167,7 @@ final class ChatModel {
 
     private func handle(_ event: EngineEvent) {
         if event.type == "server.connected" { return }
+        onEngineEvent?(event)
         if var current = transcript {
             if current.apply(event) { transcript = current }
         }
@@ -386,7 +393,7 @@ final class ChatModel {
         workspaces.filter { (workspaceList.isExpanded($0) || $0 == folder) && !missingWorkspaces.contains($0) }
     }
 
-    private func workspace(ofSession id: String) -> String? {
+    func workspace(ofSession id: String) -> String? {
         workspaces.first { sessionsByWorkspace[$0]?.contains(where: { $0.id == id }) == true }
     }
 
@@ -508,11 +515,18 @@ final class ChatModel {
         do {
             let workspace = workspace(of: session)
             try await client.delete(sessionID: session.id)
+            onSessionDeleted?(session, workspace)
             if selectedSessionID == session.id { newSession() }
             if let workspace = workspace { await refreshSessions(in: workspace) }
         } catch {
             notice = "The session could not be deleted: \(error.localizedDescription)"
         }
+    }
+
+    /// A session came back from the cloud: list it again and reload it when it is open.
+    func reloadReturned(sessionID: String, workspace: String) async {
+        await refreshSessions(in: workspace)
+        if selectedSessionID == sessionID { await reloadTranscript(sessionID) }
     }
 
     private func loadSelected() {
@@ -543,8 +557,13 @@ final class ChatModel {
 
     // MARK: Composer
 
+    /// True while the open session runs in the cloud.
+    var selectedHeldInCloud: Bool {
+        selectedSessionID.map(isHeldInCloud) ?? false
+    }
+
     var canSend: Bool {
-        !sending && engine.client != nil && selectedModel != nil && preparingImages == 0 && imageNote == nil
+        !sending && engine.client != nil && !selectedHeldInCloud && selectedModel != nil && preparingImages == 0 && imageNote == nil
             && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)
     }
 

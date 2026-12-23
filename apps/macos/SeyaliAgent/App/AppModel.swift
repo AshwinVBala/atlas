@@ -32,12 +32,15 @@ final class AppModel {
     let usage = UsageModel()
     /// This Mac as a computer the person's iPhone can reach.
     let remote = RemoteAccess()
+    /// Sessions that continue in the cloud while this Mac is away, and come back.
+    let handoff = HandoffController()
 
     @ObservationIgnored private let webSignIn = WebSignIn()
 
     init() {
         chat = ChatModel(engine: engine)
         remote.attach(engine: engine, chat: chat, models: { [weak self] in self?.modelOptions ?? [] })
+        handoff.attach(engine: engine, chat: chat, remote: remote)
         remote.onSignedOut = { [weak self] in
             Task { await self?.finishSignOut(revoke: false, message: "Your sign-in has ended. Sign in again.") }
         }
@@ -109,6 +112,7 @@ final class AppModel {
         chat.loadWorkspaces()
         engine.start(console: console, apiKey: token, workingDirectory: chat.folder)
         chat.attach(models: { [weak self] in self?.modelOptions ?? [] })
+        handoff.signedIn(console: console, organization: account?.organization.id ?? "", member: account?.user.id ?? "")
         remote.signedIn(console: console, token: token, organization: account?.organization.id ?? "")
         Task { await refreshAccount() }
     }
@@ -208,6 +212,7 @@ final class AppModel {
         if let signedIn = AppSettings.signedInConsole { Keychain.delete(account: signedIn.absoluteString) }
         AppSettings.signedInConsole = nil
         AppSettings.account = nil
+        handoff.signedOut()
         remote.signedOut()
         engine.stop()
         chat.reset()

@@ -1,0 +1,61 @@
+{
+  "handoffId": "hof_TLTgwpAVGVGRSiY-",
+  "workspaceId": "ws_8f2c0a9d1e3b4c5d6e7f8091",
+  "sessionId": "ses_handofffixture1",
+  "baseCheckpointId": "chk_igtd_33U_yvXFGXZ",
+  "createdAt": 1797985643638,
+  "resume": true,
+  "cloudStatus": "running",
+  "continuePrompt": "Continue where you left off. While this Mac was offline the session ran in a cloud copy of its folder at /tmp/seyali-handoff-fixtures-Rkc9lD/hof_TLTgwpAVGVGRSiY-/work, and it is back on the Mac now: paths under that cloud folder are under this folder again. The cloud's file changes were applied. Where the Mac had also changed a file, the Mac's version was kept and the cloud's version is saved next to it with .cloud in its name.",
+  "session": {
+    "sha256": "b8c6464c0bc1a2b631a0e5458a33e6ad8e84c1bf4d66a48bc999d8ed2259222d",
+    "size": 906
+  },
+  "changes": [
+    {
+      "path": "README.md",
+      "action": "write",
+      "kind": "file",
+      "sha256": "a1dcda90e84f82a35e3518e6071a9d9fe485ec4ca40080a404f8a36279fb9440",
+      "size": 13,
+      "mode": 420,
+      "target": null,
+      "base": null
+    },
+    {
+      "path": "notes.md",
+      "action": "delete",
+      "base": {
+        "kind": "file",
+        "sha256": "05dc6bf6a1b0c768c2e857aa3852baff8384397d8b03afddc79271ba3430174c",
+        "target": null
+      }
+    },
+    {
+      "path": "out.txt",
+      "action": "write",
+      "kind": "file",
+      "sha256": "98ea6e4f216f2fb4b69fff9b3a44842c38686ca685f3f55dc48c5d3fb1107be4",
+      "size": 3,
+      "mode": 420,
+      "target": null,
+      "base": null
+    },
+    {
+      "path": "src/app.ts",
+      "action": "write",
+      "kind": "file",
+      "sha256": "f37dbd8c7a953e0450e1e99cce8f31693d2984efa558e329b6306452f6c2d422",
+      "size": 25,
+      "mode": 420,
+      "target": null,
+      "base": {
+        "kind": "file",
+        "sha256": "9b035db4e8a97cfe94aee61b16c2f9112420e4b0a11e702eea7098020f923c89",
+        "target": null
+      }
+    }
+  ],
+  "skipped": [],
+  "expiresAt": 1798590442570
+}

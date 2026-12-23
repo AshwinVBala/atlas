@@ -299,7 +299,8 @@ struct WorkspaceSessionRows: View {
 
     private func row(_ session: EngineSession) -> some View {
         SessionRow(session: session, now: now, selected: isSelected(session),
-                   waiting: model.chat.permissions.contains(where: { $0.sessionID == session.id })) {
+                   waiting: model.chat.permissions.contains(where: { $0.sessionID == session.id }),
+                   cloud: model.handoff.label(for: session.id)) {
             model.openSession(session.id, in: workspace)
         }
         .contextMenu {
@@ -324,6 +325,8 @@ struct SessionRow: View {
     let now: Date
     let selected: Bool
     let waiting: Bool
+    /// Where the cloud has the session ("Running in the cloud"), or nil while it is on this Mac.
+    var cloud: String?
     let action: () -> Void
 
     var body: some View {
@@ -352,7 +355,11 @@ struct SessionRow: View {
 
     @ViewBuilder
     private var status: some View {
-        if waiting {
+        if cloud != nil {
+            Image(systemName: "cloud")
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.mutedForeground)
+        } else if waiting {
             Circle().fill(Theme.warningDot).frame(width: 7, height: 7)
         } else if session.isBusy {
             ProgressView().controlSize(.mini)
@@ -364,6 +371,7 @@ struct SessionRow: View {
     }
 
     private var help: String {
+        if let cloud = cloud { return "\(cloud). Follow it on your iPhone." }
         if waiting { return "Waiting for your answer" }
         if session.isBusy { return "Working" }
         if session.outcome == "failed" { return "The last run failed" }

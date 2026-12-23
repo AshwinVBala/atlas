@@ -28,6 +28,11 @@ struct MainView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.canvas)
             .ignoresSafeArea(.container, edges: .top)
+            .overlay {
+                if let count = model.handoff.leavingCount {
+                    HandoffQuitOverlay(count: count)
+                }
+            }
             .onChange(of: model.engine.generation) { _, _ in
                 model.engineChanged()
             }

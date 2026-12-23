@@ -293,6 +293,18 @@ public actor RunnerService {
         partition = key
     }
 
+    /// The runner token for other runner routes (cloud handoff), minted when needed. Works after `stop()` too, so the
+    /// app can still save a last checkpoint while it quits; not after an admin disconnected the Mac or the key ended.
+    public func runnerToken() async throws -> String {
+        guard !halted else { throw RunnerFailure("runner_stopped", "Remote access is stopped on this Mac.") }
+        return try await currentToken()
+    }
+
+    /// The console refused `token` (401): mint a new one on the next call.
+    public func tokenRejected(_ rejected: String) {
+        if token == rejected { token = nil }
+    }
+
     /// Runs a call with the runner token, minting a new one once when the console answers 401.
     func authorized<T>(_ call: (String) async throws -> T) async throws -> T {
         guard !halted else { throw RunnerFailure("runner_stopped", "Remote access is stopped on this Mac.") }

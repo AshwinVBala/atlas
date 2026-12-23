@@ -53,10 +53,24 @@ struct SeyaliAgentApp: App {
     }
 }
 
-/// Stops the engine when the app quits.
+/// Moves working sessions to the cloud before the app quits, then stops the engine.
+///
+/// Closing the window quits the app, as it always has for this single-window app, so closing it and Command-Q do the
+/// same thing: with a session working and cloud handoff on, the app holds the quit for at most eight seconds while it
+/// saves a last checkpoint and asks the console to continue the session, showing "Moving N sessions to the cloud".
+/// Offline or on failure it quits anyway; the console's two-minute rule still moves a session with a fresh checkpoint.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var model: AppModel?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let handoff = model?.handoff, handoff.shouldMoveOnQuit else { return .terminateNow }
+        Task { @MainActor in
+            await handoff.moveForQuit()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
         model?.shutdown()

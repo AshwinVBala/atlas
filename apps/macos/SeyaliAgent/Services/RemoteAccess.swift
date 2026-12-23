@@ -16,6 +16,9 @@ final class RemoteAccess {
     private(set) var lastConnectedAt: Date? = AppSettings.remoteLastConnected
     /// Called when the console no longer accepts the personal key.
     @ObservationIgnored var onSignedOut: (() -> Void)?
+    /// Called when the runner starts and whenever the Mac reconnects (wake, network back), so cloud handoff can bring
+    /// sessions back before anything resumes.
+    @ObservationIgnored var onConnected: (() -> Void)?
 
     @ObservationIgnored private var service: RunnerService?
     @ObservationIgnored private var account: (console: URL, token: String, organization: String)?
@@ -78,6 +81,20 @@ final class RemoteAccess {
     func reconnect() {
         let service = self.service
         Task { await service?.reconnect() }
+        onConnected?()
+    }
+
+    /// The runner token's source while remote access runs, for cloud handoff's calls.
+    var tokens: (any HandoffTokenSource)? { service }
+
+    /// The app is quitting: stop polling and listening, but keep the runner so a last checkpoint can still be sent
+    /// with its token.
+    func quitting() async {
+        observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+        observers = []
+        monitor?.cancel()
+        monitor = nil
+        await service?.stop()
     }
 
     func localChanged(folders: Bool) {
@@ -106,7 +123,10 @@ final class RemoteAccess {
                 log: { RemoteAccess.log($0) })
             self.service = service
             observe()
-            Task { await service.start() }
+            Task {
+                await service.start()
+                self.onConnected?()
+            }
         } catch {
             status.connection = .offline(error.localizedDescription)
         }

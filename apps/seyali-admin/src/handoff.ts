@@ -130,6 +130,8 @@ const REASONS: Record<string, string> = {
   cloud_busy: "The cloud is running as many sessions as it may. This one moves when a place frees up.",
   checkpoint_stale: "The newest checkpoint is older than the session's last finished step, so moving it would lose work.",
   member_inactive: "This account is suspended.",
+  no_checkpoint: "This session has no saved checkpoint yet, so it stays on this Mac.",
+  session_idle: "This session isn't working, so it stays on this Mac.",
 }
 
 export const relativePath = z.string().max(4_096).refine(isSafeRelativePath, "Not a safe relative path inside the folder")
@@ -160,6 +162,12 @@ export const StatusReport = z.object({
   lastStepAt: z.number().int().nonnegative().nullable().default(null),
 })
 export const Acknowledgement = z.object({ conflicts: z.number().int().min(0).max(MAX_FILES).default(0), applied: z.literal(true) })
+export const LeaveRequest = z.object({
+  sessions: z
+    .array(z.object({ workspaceId: id, sessionId: id, lastStepAt: z.number().int().nonnegative().nullable().default(null) }))
+    .min(1)
+    .max(100),
+})
 export const DiscardRequest = z.union([z.object({ handoffId: z.string().trim().min(1).max(80) }), z.object({ workspaceId: id, sessionId: id })])
 const SessionExport = z.object({
   info: z.object({ id: z.string().min(1), title: z.string().optional(), parentID: z.string().nullish(), location: z.object({ directory: z.string() }).optional() }),
@@ -213,6 +221,7 @@ export function createHandoffService(db: Db, hub: RemoteSessionHub, options: Han
   const lives = new Map<string, Live>()
   const computers = new Map<string, Computer>()
   const locks = new Map<string, Promise<void>>()
+  const leaving = new Map<string, number>()
   const inflight = new Set<Promise<void>>()
   const starting = new Set<string>()
   const pollMs = options.pollMs ?? 500
@@ -759,7 +768,20 @@ export function createHandoffService(db: Db, hub: RemoteSessionHub, options: Han
       }
     })
 
+  const leftAt = (runnerId: string) => {
+    const left = leaving.get(runnerId)
+    if (left === undefined) return null
+    const contact = hub.lastContact(runnerId)
+    if (contact !== null && contact > left) {
+      leaving.delete(runnerId)
+      return null
+    }
+    return left
+  }
+
   const macOfflineSince = (runner: RunnerRecord, at: number) => {
+    const left = leftAt(runner.id)
+    if (left !== null) return left - OFFLINE_MOVE_MS
     const presence = hub.offlineSince(runner, at)
     const contact = hub.lastContact(runner.id)
     const silent = contact !== null && at - contact >= CONTACT_WINDOW_MS ? contact + CONTACT_WINDOW_MS : null
@@ -798,6 +820,12 @@ export function createHandoffService(db: Db, hub: RemoteSessionHub, options: Han
       const runner = getRunner(db, row.runner_id)
       if (runner && macBack(row, runner, at)) startReturn(row)
     }
+  }
+
+  const leaveReason = (row: HandoffRow | undefined) => {
+    if (!row || row.state === "local" || !row.checkpoint_id) return "no_checkpoint"
+    if (row.session_status === "idle") return "session_idle"
+    return row.reason
   }
 
   const blocked = (row: HandoffRow, room: number) => {
@@ -1020,6 +1048,31 @@ export function createHandoffService(db: Db, hub: RemoteSessionHub, options: Han
       const at = clock()
       const lastStepAt = input.lastStepAt === null ? row.last_step_at : Math.max(row.last_step_at ?? 0, input.lastStepAt)
       return { handoff: view(updateHandoff(db, row.id, { session_status: input.status, last_step_at: lastStepAt, updated_at: at, ...(row.state === "local" ? { expires_at: at + RETENTION_MS } : {}) })) }
+    },
+
+    leave(runner: RunnerAuth, input: z.infer<typeof LeaveRequest>) {
+      requireEnabled(runner)
+      const listed = input.sessions.map((session) => {
+        const row = activeHandoff(db, runner.runnerId, session.workspaceId, session.sessionId)
+        if (!row || inCloud(row) || session.lastStepAt === null) return { session, row }
+        return { session, row: updateHandoff(db, row.id, { last_step_at: Math.max(row.last_step_at ?? 0, session.lastStepAt) }) }
+      })
+      leaving.set(runner.runnerId, clock())
+      triggers()
+      const items = listed.map(({ session, row }) => {
+        const current = row ? getHandoff(db, row.id) : undefined
+        const moving = current !== undefined && (inCloud(current) || starting.has(current.id))
+        const code = moving ? null : leaveReason(current)
+        return {
+          workspaceId: session.workspaceId,
+          sessionId: session.sessionId,
+          moving,
+          handoff: current ? view(current) : null,
+          reason: code ? { code, message: REASONS[code] ?? code } : null,
+        }
+      })
+      audit(db, { actor: runner.member.email, action: "handoff.leave", target: runner.runnerId, detail: { sessions: items.length, moving: items.filter((item) => item.moving).length } })
+      return { items }
     },
 
     begin(runner: RunnerAuth, input: z.infer<typeof BeginCheckpoint>) {

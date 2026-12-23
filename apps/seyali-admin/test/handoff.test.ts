@@ -7,7 +7,7 @@ import { test } from "node:test"
 import { memberSessionListResponseSchema } from "@openwork/types/den/remote-sessions"
 import { z } from "zod"
 import type { CloudEngine, EngineLaunch, EngineModel } from "../src/handoff-engine.ts"
-import { CONTACT_WINDOW_MS, OFFLINE_MOVE_MS, RETENTION_MS, type HandoffOptions } from "../src/handoff.ts"
+import { CHECKPOINT_TOLERANCE_MS, CONTACT_WINDOW_MS, OFFLINE_MOVE_MS, RETENTION_MS, type HandoffOptions } from "../src/handoff.ts"
 import { createServices } from "../src/remote-sessions-api.ts"
 import { compileRule, ignoredBy } from "../src/handoff-files.ts"
 import { isRecord, record } from "../src/json.ts"
@@ -593,6 +593,79 @@ test("when the Mac returns the cloud run pauses, packages its changes, and the a
     assert.equal(JSON.parse(audit[0]?.detail ?? "{}").conflicts, 1)
     const again = await w.den(`/v1/handoff/sessions/${saved.handoffId}/return`, token)
     assert.equal(again.status, 409)
+  } finally {
+    await w.cleanup()
+  }
+})
+
+test("a Mac that quits moves its working sessions at once, says why others stay, and brings them back when it reopens", async () => {
+  const w = await world()
+  try {
+    const token = await w.mac()
+    await enabled(w, token)
+    const running = await checkpoint(w, token, { sessionId: "ses_launch" })
+    await checkpoint(w, token, { sessionId: "ses_idle", status: "idle" })
+    await w.den("/v1/handoff/status", token, { method: "PUT", body: { workspaceId: "ws_launch", sessionId: "ses_unsaved", folderName: "launch", status: "running", lastStepAt: w.clock.now() } })
+    const sessions = ["ses_launch", "ses_idle", "ses_unsaved", "ses_unknown"].map((sessionId) => ({ workspaceId: "ws_launch", sessionId, lastStepAt: w.clock.now() }))
+    const left = await w.den("/v1/handoff/leave", token, { body: { sessions } })
+    assert.equal(left.status, 200, JSON.stringify(left.body))
+    const Item = z.object({ sessionId: z.string(), moving: z.boolean(), handoff: z.object({ handoffId: z.string() }).nullable(), reason: z.object({ code: z.string(), message: z.string() }).nullable() })
+    const items = new Map(z.array(Item).parse(left.body.items).map((item) => [item.sessionId, item]))
+    assert.equal(items.get("ses_launch")?.moving, true)
+    assert.equal(items.get("ses_launch")?.reason, null)
+    assert.equal(items.get("ses_idle")?.reason?.code, "session_idle")
+    assert.equal(items.get("ses_unsaved")?.reason?.code, "no_checkpoint")
+    assert.equal(items.get("ses_unknown")?.handoff, null)
+    assert.equal(items.get("ses_unknown")?.reason?.code, "no_checkpoint")
+    await w.services.handoff.settle()
+    const state = () => z.object({ state: z.string() }).parse(w.db.prepare("SELECT state FROM handoffs WHERE id = ?").get(running.handoffId)).state
+    assert.equal(state(), "cloud", "the move starts without the two-minute wait")
+    assert.equal(w.engines.length, 1)
+
+    const again = await w.den("/v1/handoff/leave", token, { body: { sessions: sessions.slice(0, 1) } })
+    assert.equal(again.status, 200)
+    assert.equal(again.body.items[0].moving, true, "asking twice is harmless")
+    assert.equal(again.body.items[0].handoff.state, "cloud")
+    assert.equal(w.engines.length, 1)
+    const audit = z.array(z.object({ detail: z.string() })).parse(w.db.prepare("SELECT detail FROM audit WHERE action = 'handoff.leave'").all())
+    assert.deepEqual(JSON.parse(audit[0]?.detail ?? "{}"), { sessions: 4, moving: 1 }, "counts only, never ids or names")
+
+    w.advance(1_000)
+    const reopened = await w.mac()
+    assert.notEqual(reopened, token)
+    await w.tick()
+    assert.equal(state(), "returning", "a new runner token for the same Mac starts the return")
+    const back = await w.den("/v1/handoff/returns?waitMs=5000", reopened)
+    assert.equal(back.body.items[0].returnReady, true, JSON.stringify(back.body))
+  } finally {
+    await w.cleanup()
+  }
+})
+
+test("a leaving Mac keeps a session whose checkpoint is stale, and counts as back with its next call", async () => {
+  const w = await world()
+  try {
+    const token = await w.mac()
+    const off = await w.den("/v1/handoff/leave", token, { body: { sessions: [{ workspaceId: "ws_launch", sessionId: "ses_launch" }] } })
+    assert.equal(off.status, 409)
+    assert.equal(off.body.error, "handoff_off_here")
+    await enabled(w, token)
+    const empty = await w.den("/v1/handoff/leave", token, { body: { sessions: [] } })
+    assert.equal(empty.status, 400)
+    const saved = await checkpoint(w, token)
+    w.advance(CHECKPOINT_TOLERANCE_MS + 60_000)
+    const stale = await w.den("/v1/handoff/leave", token, { body: { sessions: [{ workspaceId: "ws_launch", sessionId: "ses_launch", lastStepAt: w.clock.now() }] } })
+    assert.equal(stale.status, 200, JSON.stringify(stale.body))
+    assert.equal(stale.body.items[0].moving, false)
+    assert.equal(stale.body.items[0].reason.code, "checkpoint_stale")
+    await w.services.handoff.settle()
+    const state = () => z.object({ state: z.string() }).parse(w.db.prepare("SELECT state FROM handoffs WHERE id = ?").get(saved.handoffId)).state
+    assert.equal(state(), "checkpointed")
+    w.advance(1_000)
+    await checkpoint(w, token, { base: saved.checkpointId, files: {} })
+    await w.tick()
+    assert.equal(state(), "checkpointed", "the Mac called again, so it is no longer leaving")
+    assert.equal(w.engines.length, 0)
   } finally {
     await w.cleanup()
   }

@@ -80,6 +80,14 @@ from `UserDefaults` under `com.apple.configuration.managed`. A managed address c
 - Streams run only while the app is in the foreground. Going to the background closes them; coming back reconnects
   and reloads the list.
 
+## Sessions in the cloud
+
+When a Mac goes away (or Seyali Agent quits) while a session works, the console continues the session in the cloud
+([cloud handoff](../seyali-admin/docs/cloud-handoff.md)) and lists it under a computer named "Cloud", with
+`kind: "cloud"` and a cloud icon. The phone follows it, sends to it, stops it and answers its approvals as on a Mac.
+The Cloud is left out of the New task picker, since the console only continues sessions there
+(`cloud_continues_only`), and its section says the sessions go back to the Mac when it is online.
+
 ## Push notifications
 
 The console sends a notification when a session the phone started or attached needs an approval, asks a question,

@@ -150,6 +150,7 @@ struct ComputerSection: View {
     }
 
     private var footer: String? {
+        if group.computer.isCloud { return "These sessions continue here while your Mac is away, and go back to it when it's online." }
         switch group.computer.effectiveAccess {
         case "off": return "Phone access is off on this computer. Turn it on in Seyali Agent on the computer."
         case "created": return "This computer shows only the sessions you start from your phone."

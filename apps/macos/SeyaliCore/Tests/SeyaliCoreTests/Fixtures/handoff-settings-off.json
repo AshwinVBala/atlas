@@ -1,0 +1,30 @@
+{
+  "organization": {
+    "enabled": true
+  },
+  "computer": {
+    "enabled": false
+  },
+  "cloud": {
+    "available": true,
+    "reason": null
+  },
+  "limits": {
+    "maxFolderBytes": 2147483648,
+    "maxFileBytes": 104857600,
+    "maxFiles": 100000,
+    "maxSessionBytes": 268435456
+  },
+  "offlineMoveMs": 120000,
+  "retentionMs": 604800000,
+  "defaultIgnores": [
+    "node_modules/",
+    ".build/",
+    "DerivedData/",
+    "dist/",
+    "build/",
+    ".venv/",
+    "__pycache__/",
+    ".DS_Store"
+  ]
+}

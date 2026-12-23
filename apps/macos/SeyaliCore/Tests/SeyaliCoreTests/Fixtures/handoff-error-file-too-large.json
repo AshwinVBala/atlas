@@ -1,0 +1,11 @@
+{
+  "error": "file_too_large",
+  "message": "A file is over the 1.0 MB limit for one file: video.mov. Ignore them in .gitignore or move them out of the folder.",
+  "files": [
+    {
+      "path": "video.mov",
+      "size": 5242880
+    }
+  ],
+  "maxFileBytes": 1048576
+}
