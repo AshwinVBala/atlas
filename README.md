@@ -144,7 +144,7 @@ and `AGENTS.md`).
 
 | Path | What lives there |
 | --- | --- |
-| `apps/` | the desktop app: React UI (`apps/app`), Electron shell (`apps/desktop`), and `openwork-server` (`apps/server`) (MIT) |
+| `apps/` | the desktop app: React UI (`apps/app`), Electron shell (`apps/desktop`), and `openwork-server` (`apps/server`); the native Seyali Agent apps for Mac (`apps/macos`) and Windows (`apps/windows`, WinUI 3, which is replacing the Electron Windows build) (MIT) |
 | `packages/` | shared core packages (MIT) |
 | `ee/` | OpenWork Den — the org control plane, MCP gateway, and inference (EE License, see [Licensing](#licensing)) |
 | `evals/` | executable test specs built on `@openwork/testkit` — see [`evals/README.md`](./evals/README.md) |

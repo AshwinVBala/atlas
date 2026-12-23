@@ -1,0 +1,160 @@
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Design tokens of the React app (apps/app/src/app/index.css, styles/colors.css), as the Mac app uses them (Theme.swift).
+         Radix slate neutrals; the primary action is the foreground ink on the background (V2). -->
+    <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+            <SolidColorBrush x:Key="SeyaliCanvasBrush" Color="#FFF9F9FB" />
+            <SolidColorBrush x:Key="SeyaliSurfaceBrush" Color="#FFFCFCFD" />
+            <SolidColorBrush x:Key="SeyaliMutedBrush" Color="#FFF0F0F3" />
+            <SolidColorBrush x:Key="SeyaliSubtleBrush" Color="#FFE8E8EC" />
+            <SolidColorBrush x:Key="SeyaliBorderBrush" Color="#FFE0E1E6" />
+            <SolidColorBrush x:Key="SeyaliHairlineBrush" Color="#FFF3F4F6" />
+            <SolidColorBrush x:Key="SeyaliInputBrush" Color="#FFD9D9E0" />
+            <SolidColorBrush x:Key="SeyaliRingBrush" Color="#FFB9BBC6" />
+            <SolidColorBrush x:Key="SeyaliForegroundBrush" Color="#FF1C2024" />
+            <SolidColorBrush x:Key="SeyaliMutedForegroundBrush" Color="#FF60646C" />
+            <SolidColorBrush x:Key="SeyaliFaintBrush" Color="#FF80838D" />
+            <SolidColorBrush x:Key="SeyaliPrimaryBrush" Color="#FF1C2024" />
+            <SolidColorBrush x:Key="SeyaliPrimaryForegroundBrush" Color="#FFFCFCFD" />
+            <SolidColorBrush x:Key="SeyaliDestructiveBrush" Color="#FFE5484D" />
+            <SolidColorBrush x:Key="SeyaliDestructiveTextBrush" Color="#FFCE2C31" />
+            <SolidColorBrush x:Key="SeyaliSuccessBrush" Color="#FF30A46C" />
+            <SolidColorBrush x:Key="SeyaliSuccessTextBrush" Color="#FF218358" />
+            <SolidColorBrush x:Key="SeyaliWarningBrush" Color="#FFAB6400" />
+            <SolidColorBrush x:Key="SeyaliWarningDotBrush" Color="#FFFFC53D" />
+            <SolidColorBrush x:Key="SeyaliAvatarFillBrush" Color="#FFE6F4FE" />
+            <SolidColorBrush x:Key="SeyaliAvatarInkBrush" Color="#FF0D74CE" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+            <SolidColorBrush x:Key="SeyaliCanvasBrush" Color="#FF18191B" />
+            <SolidColorBrush x:Key="SeyaliSurfaceBrush" Color="#FF111113" />
+            <SolidColorBrush x:Key="SeyaliMutedBrush" Color="#FF212225" />
+            <SolidColorBrush x:Key="SeyaliSubtleBrush" Color="#FF272A2D" />
+            <SolidColorBrush x:Key="SeyaliBorderBrush" Color="#FF2E3135" />
+            <SolidColorBrush x:Key="SeyaliHairlineBrush" Color="#FF262626" />
+            <SolidColorBrush x:Key="SeyaliInputBrush" Color="#FF363A3F" />
+            <SolidColorBrush x:Key="SeyaliRingBrush" Color="#FF5A6169" />
+            <SolidColorBrush x:Key="SeyaliForegroundBrush" Color="#FFEDEEF0" />
+            <SolidColorBrush x:Key="SeyaliMutedForegroundBrush" Color="#FFB0B4BA" />
+            <SolidColorBrush x:Key="SeyaliFaintBrush" Color="#FF777B84" />
+            <SolidColorBrush x:Key="SeyaliPrimaryBrush" Color="#FFEDEEF0" />
+            <SolidColorBrush x:Key="SeyaliPrimaryForegroundBrush" Color="#FF111113" />
+            <SolidColorBrush x:Key="SeyaliDestructiveBrush" Color="#FFE5484D" />
+            <SolidColorBrush x:Key="SeyaliDestructiveTextBrush" Color="#FFFF9592" />
+            <SolidColorBrush x:Key="SeyaliSuccessBrush" Color="#FF30A46C" />
+            <SolidColorBrush x:Key="SeyaliSuccessTextBrush" Color="#FF3DD68C" />
+            <SolidColorBrush x:Key="SeyaliWarningBrush" Color="#FFFFCA16" />
+            <SolidColorBrush x:Key="SeyaliWarningDotBrush" Color="#FFFFC53D" />
+            <SolidColorBrush x:Key="SeyaliAvatarFillBrush" Color="#FF0D2847" />
+            <SolidColorBrush x:Key="SeyaliAvatarInkBrush" Color="#FF70B8FF" />
+        </ResourceDictionary>
+    </ResourceDictionary.ThemeDictionaries>
+
+    <!-- Radii (V4): controls 8, buttons 10, cards 12, the content panel 16, the composer 18, windows 24. -->
+    <CornerRadius x:Key="SeyaliControlRadius">8</CornerRadius>
+    <CornerRadius x:Key="SeyaliButtonRadius">10</CornerRadius>
+    <CornerRadius x:Key="SeyaliCardRadius">12</CornerRadius>
+    <CornerRadius x:Key="SeyaliPanelRadius">16</CornerRadius>
+    <CornerRadius x:Key="SeyaliComposerRadius">18</CornerRadius>
+    <CornerRadius x:Key="SeyaliWindowRadius">24</CornerRadius>
+
+    <!-- Type (V1): Segoe UI Variable, 13px body, hierarchy from weight before size, headings at most 20px. -->
+    <x:Double x:Key="SeyaliBodySize">13</x:Double>
+    <x:Double x:Key="SeyaliReadingSize">14</x:Double>
+    <x:Double x:Key="SeyaliSmallSize">12</x:Double>
+    <x:Double x:Key="SeyaliTinySize">11</x:Double>
+    <x:Double x:Key="SeyaliTitleSize">20</x:Double>
+    <FontFamily x:Key="SeyaliMonoFont">Cascadia Mono, Consolas</FontFamily>
+    <FontFamily x:Key="SeyaliIconFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+
+    <!-- Layout -->
+    <x:Double x:Key="SeyaliSidebarWidth">280</x:Double>
+    <x:Double x:Key="SeyaliRowHeight">32</x:Double>
+    <x:Double x:Key="SeyaliReadingWidth">760</x:Double>
+    <x:Double x:Key="SeyaliComposerWidth">640</x:Double>
+
+    <Style x:Key="SeyaliBodyText" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="{StaticResource SeyaliBodySize}" />
+        <Setter Property="Foreground" Value="{ThemeResource SeyaliForegroundBrush}" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style x:Key="SeyaliMutedText" TargetType="TextBlock" BasedOn="{StaticResource SeyaliBodyText}">
+        <Setter Property="Foreground" Value="{ThemeResource SeyaliMutedForegroundBrush}" />
+    </Style>
+    <Style x:Key="SeyaliSmallText" TargetType="TextBlock" BasedOn="{StaticResource SeyaliMutedText}">
+        <Setter Property="FontSize" Value="{StaticResource SeyaliSmallSize}" />
+    </Style>
+    <Style x:Key="SeyaliTitleText" TargetType="TextBlock" BasedOn="{StaticResource SeyaliBodyText}">
+        <Setter Property="FontSize" Value="{StaticResource SeyaliTitleSize}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="CharacterSpacing" Value="-15" />
+    </Style>
+    <Style x:Key="SeyaliSectionText" TargetType="TextBlock" BasedOn="{StaticResource SeyaliBodyText}">
+        <Setter Property="FontSize" Value="{StaticResource SeyaliReadingSize}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style x:Key="SeyaliMonoText" TargetType="TextBlock" BasedOn="{StaticResource SeyaliBodyText}">
+        <Setter Property="FontFamily" Value="{StaticResource SeyaliMonoFont}" />
+        <Setter Property="FontSize" Value="{StaticResource SeyaliSmallSize}" />
+        <Setter Property="IsTextSelectionEnabled" Value="True" />
+    </Style>
+    <Style x:Key="SeyaliIcon" TargetType="FontIcon">
+        <Setter Property="FontFamily" Value="{StaticResource SeyaliIconFont}" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="Foreground" Value="{ThemeResource SeyaliMutedForegroundBrush}" />
+    </Style>
+
+    <!-- Buttons: the React Button variants. Primary is ink on background; secondary is outlined; ghost has no fill. -->
+    <Style x:Key="SeyaliPrimaryButton" TargetType="Button">
+        <Setter Property="Background" Value="{ThemeResource SeyaliPrimaryBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource SeyaliPrimaryForegroundBrush}" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="CornerRadius" Value="{StaticResource SeyaliButtonRadius}" />
+        <Setter Property="MinHeight" Value="32" />
+        <Setter Property="Padding" Value="12,0" />
+        <Setter Property="FontSize" Value="{StaticResource SeyaliBodySize}" />
+        <Setter Property="FontWeight" Value="Medium" />
+    </Style>
+    <Style x:Key="SeyaliSecondaryButton" TargetType="Button">
+        <Setter Property="Background" Value="{ThemeResource SeyaliSurfaceBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource SeyaliForegroundBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource SeyaliBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="{StaticResource SeyaliButtonRadius}" />
+        <Setter Property="MinHeight" Value="32" />
+        <Setter Property="Padding" Value="12,0" />
+        <Setter Property="FontSize" Value="{StaticResource SeyaliBodySize}" />
+        <Setter Property="FontWeight" Value="Medium" />
+    </Style>
+    <Style x:Key="SeyaliGhostButton" TargetType="Button">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{ThemeResource SeyaliForegroundBrush}" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="CornerRadius" Value="{StaticResource SeyaliControlRadius}" />
+        <Setter Property="Padding" Value="10,0" />
+        <Setter Property="MinHeight" Value="32" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="HorizontalContentAlignment" Value="Left" />
+        <Setter Property="FontSize" Value="{StaticResource SeyaliBodySize}" />
+    </Style>
+    <Style x:Key="SeyaliDangerButton" TargetType="Button" BasedOn="{StaticResource SeyaliSecondaryButton}">
+        <Setter Property="Foreground" Value="{ThemeResource SeyaliDestructiveTextBrush}" />
+    </Style>
+    <Style x:Key="SeyaliIconButton" TargetType="Button">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="CornerRadius" Value="{StaticResource SeyaliControlRadius}" />
+        <Setter Property="Width" Value="28" />
+        <Setter Property="Height" Value="28" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Foreground" Value="{ThemeResource SeyaliMutedForegroundBrush}" />
+    </Style>
+    <Style x:Key="SeyaliCard" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource SeyaliSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource SeyaliBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="{StaticResource SeyaliCardRadius}" />
+    </Style>
+</ResourceDictionary>

@@ -1,0 +1,159 @@
+<UserControl
+    x:Class="SeyaliAgent.Views.ChatView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:SeyaliAgent.Views"
+    xmlns:vm="using:SeyaliCore.ViewModels">
+    <UserControl.Resources>
+        <!-- One step of a turn (T1, C4): a leading slot, a sentence, technical details behind a quiet button (P3). -->
+        <DataTemplate x:Key="StepTemplate" x:DataType="vm:StepViewModel">
+            <local:StepView Step="{x:Bind}" />
+        </DataTemplate>
+        <!-- The person's message: right-aligned in a muted bubble, with the images they attached above it. -->
+        <DataTemplate x:Key="UserTurn" x:DataType="vm:TurnViewModel">
+            <StackPanel HorizontalAlignment="Right" Margin="80,0,0,0" Spacing="6">
+                <local:AttachmentGallery Attachments="{x:Bind Attachments, Mode=OneWay}" HorizontalAlignment="Right" />
+                <Border Background="{ThemeResource SeyaliMutedBrush}" CornerRadius="{StaticResource SeyaliPanelRadius}" Padding="14,10"
+                        HorizontalAlignment="Right" Visibility="{x:Bind Text, Mode=OneWay, Converter={StaticResource VisibleWhenText}}">
+                    <TextBlock Text="{x:Bind Text, Mode=OneWay}" FontSize="14" TextWrapping="Wrap" IsTextSelectionEnabled="True" Foreground="{ThemeResource SeyaliForegroundBrush}" />
+                </Border>
+            </StackPanel>
+        </DataTemplate>
+        <!-- A note from the engine, or a command the person ran, in the quiet ink. -->
+        <DataTemplate x:Key="NoticeTurn" x:DataType="vm:TurnViewModel">
+            <StackPanel Spacing="6">
+                <TextBlock Text="{x:Bind Text, Mode=OneWay}" Style="{StaticResource SeyaliMutedText}" IsTextSelectionEnabled="True"
+                           Visibility="{x:Bind Text, Mode=OneWay, Converter={StaticResource VisibleWhenText}}" />
+                <ItemsControl ItemsSource="{x:Bind Steps, Mode=OneWay}" ItemTemplate="{StaticResource StepTemplate}" />
+            </StackPanel>
+        </DataTemplate>
+        <!-- The agent's answer: steps (a rail while it works, one folded line once done), the reply, errors, then copy, time and model. -->
+        <DataTemplate x:Key="AgentTurn" x:DataType="vm:TurnViewModel">
+            <StackPanel Spacing="12">
+                <StackPanel Visibility="{x:Bind Live, Mode=OneWay}" Spacing="4">
+                    <ItemsControl ItemsSource="{x:Bind Steps, Mode=OneWay}" ItemTemplate="{StaticResource StepTemplate}" />
+                    <StackPanel Orientation="Horizontal" Spacing="8" Visibility="{x:Bind ShowWorking, Mode=OneWay}">
+                        <ProgressRing Width="14" Height="14" IsActive="True" />
+                        <TextBlock Text="Working" Style="{StaticResource SeyaliMutedText}" />
+                    </StackPanel>
+                </StackPanel>
+                <StackPanel Visibility="{x:Bind Live, Mode=OneWay, Converter={StaticResource VisibleUnless}}" Spacing="6">
+                    <Button Style="{StaticResource SeyaliGhostButton}" Padding="0" HorizontalAlignment="Left" MinHeight="24"
+                            Visibility="{x:Bind Steps, Mode=OneWay, Converter={StaticResource VisibleWhen}}" Click="ToggleSteps" Tag="{x:Bind}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Text="{x:Bind Summary, Mode=OneWay}" Style="{StaticResource SeyaliMutedText}" />
+                            <FontIcon FontSize="9" Style="{StaticResource SeyaliIcon}" Glyph="{x:Bind local:ChatView.Chevron(StepsExpanded), Mode=OneWay}" />
+                        </StackPanel>
+                    </Button>
+                    <ItemsControl Margin="4,0,0,0" ItemsSource="{x:Bind Steps, Mode=OneWay}" ItemTemplate="{StaticResource StepTemplate}"
+                                  Visibility="{x:Bind StepsExpanded, Mode=OneWay}" />
+                </StackPanel>
+                <local:MarkdownView Blocks="{x:Bind ReplyBlocks, Mode=OneWay}" />
+                <ItemsControl ItemsSource="{x:Bind Errors, Mode=OneWay}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="x:String">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon FontSize="13" Style="{StaticResource SeyaliIcon}" Glyph="&#xE783;" Foreground="{ThemeResource SeyaliDestructiveTextBrush}" />
+                                <TextBlock Text="{x:Bind}" Style="{StaticResource SeyaliBodyText}" Foreground="{ThemeResource SeyaliDestructiveTextBrush}" IsTextSelectionEnabled="True" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <StackPanel Orientation="Horizontal" Spacing="8" Margin="-4,0,0,0" Visibility="{x:Bind ShowFooter, Mode=OneWay}">
+                    <Button Style="{StaticResource SeyaliIconButton}" Click="CopyReply" Tag="{x:Bind}" ToolTipService.ToolTip="Copy" AutomationProperties.Name="Copy the reply">
+                        <FontIcon Style="{StaticResource SeyaliIcon}" Glyph="&#xE8C8;" FontSize="12" />
+                    </Button>
+                    <TextBlock Text="{x:Bind FinishedTime, Mode=OneWay}" Style="{StaticResource SeyaliSmallText}" Foreground="{ThemeResource SeyaliFaintBrush}" VerticalAlignment="Center" />
+                    <Border Background="{ThemeResource SeyaliMutedBrush}" CornerRadius="6" Padding="8,2" VerticalAlignment="Center"
+                            Visibility="{x:Bind ModelName, Mode=OneWay, Converter={StaticResource VisibleWhenText}}">
+                        <TextBlock Text="{x:Bind ModelName, Mode=OneWay}" Style="{StaticResource SeyaliSmallText}" />
+                    </Border>
+                </StackPanel>
+            </StackPanel>
+        </DataTemplate>
+        <local:TurnTemplateSelector x:Key="TurnTemplates" User="{StaticResource UserTurn}" Notice="{StaticResource NoticeTurn}" Agent="{StaticResource AgentTurn}" />
+    </UserControl.Resources>
+
+    <Grid Padding="0,0,8,8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <!-- The top bar: the session's title and the folder it works in. -->
+        <StackPanel Orientation="Horizontal" Spacing="6" Height="40" Padding="16,0">
+            <TextBlock Text="{x:Bind Chat.Title, Mode=OneWay}" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" Foreground="{ThemeResource SeyaliForegroundBrush}" TextTrimming="CharacterEllipsis" />
+            <TextBlock Text="{x:Bind FolderSubtitle, Mode=OneWay}" Style="{StaticResource SeyaliMutedText}" VerticalAlignment="Center" />
+        </StackPanel>
+        <Border Grid.Row="1" Background="{ThemeResource SeyaliSurfaceBrush}" BorderBrush="{ThemeResource SeyaliHairlineBrush}" BorderThickness="1"
+                CornerRadius="{StaticResource SeyaliPanelRadius}">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <!-- Notices sit above the conversation, which stays in place (P11). -->
+                <StackPanel>
+                    <local:NoticeBar x:Name="EngineNotice" Text="{x:Bind Model.EngineProblem, Mode=OneWay}" ActionTitle="Restart" />
+                    <local:NoticeBar x:Name="ChatNotice" Text="{x:Bind Chat.Notice, Mode=OneWay}" CanDismiss="True" />
+                </StackPanel>
+                <!-- Home: "What do you need done?", the composer and four suggestions. -->
+                <ScrollViewer Grid.Row="1" Visibility="{x:Bind Chat.ShowsConversation, Mode=OneWay, Converter={StaticResource VisibleUnless}}">
+                    <StackPanel MaxWidth="640" Padding="32,120,32,32" Spacing="24">
+                        <TextBlock Text="What do you need done?" Style="{StaticResource SeyaliTitleText}" HorizontalAlignment="Center" />
+                        <local:ComposerView Chat="{x:Bind Chat}" App="{x:Bind Model}" MinLines="3" />
+                        <Grid x:Name="Suggestions" ColumnSpacing="8" RowSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="40" />
+                                <RowDefinition Height="40" />
+                            </Grid.RowDefinitions>
+                        </Grid>
+                    </StackPanel>
+                </ScrollViewer>
+                <!-- The conversation, with the approval card and the composer docked under it (T4, T5). -->
+                <Grid Grid.Row="1" Visibility="{x:Bind Chat.ShowsConversation, Mode=OneWay}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <ProgressRing Width="20" Height="20" IsActive="{x:Bind Chat.LoadingTranscript, Mode=OneWay}" Visibility="{x:Bind Chat.LoadingTranscript, Mode=OneWay}" />
+                    <ListView x:Name="Transcript" SelectionMode="None" IsItemClickEnabled="False" ItemsSource="{x:Bind Chat.Turns}"
+                              ItemTemplateSelector="{StaticResource TurnTemplates}" Padding="24,24,24,8">
+                        <ListView.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <ItemsStackPanel ItemsUpdatingScrollMode="KeepLastItemInView" />
+                            </ItemsPanelTemplate>
+                        </ListView.ItemsPanel>
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Padding" Value="0" />
+                                <Setter Property="Margin" Value="0,0,0,24" />
+                                <Setter Property="MaxWidth" Value="760" />
+                                <Setter Property="IsTabStop" Value="False" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.Footer>
+                            <StackPanel MaxWidth="760" Spacing="8">
+                                <StackPanel Orientation="Horizontal" Spacing="8" Visibility="{x:Bind Chat.ShowWorkingRow, Mode=OneWay}">
+                                    <ProgressRing Width="14" Height="14" IsActive="True" />
+                                    <TextBlock Text="Working" Style="{StaticResource SeyaliMutedText}" />
+                                </StackPanel>
+                                <!-- T2: red is for the error that ends the turn. -->
+                                <TextBlock Text="{x:Bind Chat.Failure, Mode=OneWay}" Visibility="{x:Bind Chat.Failure, Mode=OneWay, Converter={StaticResource VisibleWhenText}}"
+                                           Style="{StaticResource SeyaliBodyText}" Foreground="{ThemeResource SeyaliDestructiveTextBrush}" IsTextSelectionEnabled="True" />
+                            </StackPanel>
+                        </ListView.Footer>
+                    </ListView>
+                    <StackPanel Grid.Row="1" MaxWidth="800" Padding="24,4,24,16" Spacing="8">
+                        <local:PermissionCard Chat="{x:Bind Chat}" />
+                        <local:ComposerView Chat="{x:Bind Chat}" App="{x:Bind Model}" MinLines="2" />
+                    </StackPanel>
+                </Grid>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

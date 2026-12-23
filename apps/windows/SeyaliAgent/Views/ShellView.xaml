@@ -1,0 +1,165 @@
+<UserControl
+    x:Class="SeyaliAgent.Views.ShellView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:SeyaliAgent.Views"
+    xmlns:vm="using:SeyaliCore.ViewModels">
+    <UserControl.Resources>
+        <!-- One template per sidebar row kind: a folder with its dot, name and chevron (dimmed when gone), a session with its age. -->
+        <DataTemplate x:Key="WorkspaceRow" x:DataType="vm:SidebarWorkspace">
+            <Grid Height="32" Padding="10,0,4,0" ColumnSpacing="10" Opacity="{x:Bind local:ShellView.MissingOpacity(IsMissing)}" ToolTipService.ToolTip="{x:Bind Help}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="18" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Ellipse Width="14" Height="14" Fill="{x:Bind Color, Converter={StaticResource ColorBrush}}" />
+                <TextBlock Grid.Column="1" Text="{x:Bind Name}" FontSize="13" FontWeight="{x:Bind local:ShellView.Weight(IsActive)}"
+                           Foreground="{ThemeResource SeyaliForegroundBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                <FontIcon Grid.Column="2" FontSize="10" Style="{StaticResource SeyaliIcon}" Glyph="{x:Bind local:ShellView.Chevron(IsExpanded, IsMissing)}" />
+            </Grid>
+        </DataTemplate>
+        <DataTemplate x:Key="SessionRow" x:DataType="vm:SidebarSession">
+            <Grid Height="32" Padding="38,0,8,0" ColumnSpacing="8" ToolTipService.ToolTip="{x:Bind Help}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="{x:Bind Title}" FontSize="13" FontWeight="{x:Bind local:ShellView.Weight(IsSelected)}" TextTrimming="CharacterEllipsis"
+                           Foreground="{ThemeResource SeyaliForegroundBrush}" VerticalAlignment="Center" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <ProgressRing Width="10" Height="10" IsActive="{x:Bind IsBusy}" Visibility="{x:Bind IsBusy}" />
+                    <FontIcon FontSize="11" Style="{StaticResource SeyaliIcon}" Glyph="&#xE753;" Visibility="{x:Bind InCloud}" />
+                    <Ellipse Width="7" Height="7" Fill="{ThemeResource SeyaliWarningDotBrush}" Visibility="{x:Bind NeedsApproval}" />
+                </StackPanel>
+                <TextBlock Grid.Column="2" Text="{x:Bind Age}" Style="{StaticResource SeyaliSmallText}" Foreground="{ThemeResource SeyaliFaintBrush}" VerticalAlignment="Center" />
+            </Grid>
+        </DataTemplate>
+        <DataTemplate x:Key="EmptyRow" x:DataType="vm:SidebarEmpty">
+            <TextBlock Margin="38,0,0,0" Height="32" Padding="0,7,0,0" Text="No sessions yet." Style="{StaticResource SeyaliMutedText}" />
+        </DataTemplate>
+        <DataTemplate x:Key="AddRow" x:DataType="vm:SidebarAddFolder">
+            <StackPanel Orientation="Horizontal" Spacing="10" Height="32" Padding="10,0" ToolTipService.ToolTip="The agent reads and changes files in the folders you add.">
+                <FontIcon Style="{StaticResource SeyaliIcon}" Glyph="&#xE8F4;" />
+                <TextBlock Text="Add a folder" Style="{StaticResource SeyaliBodyText}" VerticalAlignment="Center" />
+            </StackPanel>
+        </DataTemplate>
+        <local:SidebarTemplateSelector x:Key="SidebarTemplates" Workspace="{StaticResource WorkspaceRow}" Session="{StaticResource SessionRow}"
+                                       Empty="{StaticResource EmptyRow}" Add="{StaticResource AddRow}" />
+    </UserControl.Resources>
+
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition x:Name="SidebarColumn" Width="280" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator Modifiers="Control" Key="N" Invoked="NewSessionShortcut" />
+            <KeyboardAccelerator Modifiers="Control" Key="O" Invoked="AddFolderShortcut" />
+            <KeyboardAccelerator Modifiers="Control,Shift" Key="S" Invoked="ToggleSidebarShortcut" />
+        </Grid.KeyboardAccelerators>
+
+        <!-- Sidebar: brand, navigation, workspaces and sessions, and the account. -->
+        <Grid x:Name="Sidebar" Background="{ThemeResource SeyaliCanvasBrush}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <StackPanel Orientation="Horizontal" Spacing="8" Padding="20,0" Height="40">
+                <Image Source="ms-appx:///Assets/AppLogo.png" Width="20" Height="20" />
+                <TextBlock Text="Seyali Agent" FontSize="15" FontWeight="Medium" CharacterSpacing="-25" VerticalAlignment="Center" Foreground="{ThemeResource SeyaliForegroundBrush}" />
+            </StackPanel>
+            <StackPanel Grid.Row="1" Padding="10,8,10,0" Spacing="2">
+                <Button Style="{StaticResource SeyaliGhostButton}" Click="NewSession" Background="{x:Bind NewSessionFill, Mode=OneWay}">
+                    <Grid ColumnSpacing="10" HorizontalAlignment="Stretch">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="18" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <FontIcon Style="{StaticResource SeyaliIcon}" Glyph="&#xE70F;" />
+                        <TextBlock Grid.Column="1" Text="New session" />
+                        <TextBlock Grid.Column="2" Text="Ctrl+N" Style="{StaticResource SeyaliSmallText}" Foreground="{ThemeResource SeyaliFaintBrush}" />
+                    </Grid>
+                </Button>
+                <Button Style="{StaticResource SeyaliGhostButton}" Click="ShowArtifacts" Background="{x:Bind ArtifactsFill, Mode=OneWay}">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <FontIcon Style="{StaticResource SeyaliIcon}" Glyph="&#xF0E2;" Width="18" />
+                        <TextBlock Text="Artifacts" />
+                    </StackPanel>
+                </Button>
+                <Button Style="{StaticResource SeyaliGhostButton}" Click="ShowAutomations" Background="{x:Bind AutomationsFill, Mode=OneWay}">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <FontIcon Style="{StaticResource SeyaliIcon}" Glyph="&#xE823;" Width="18" />
+                        <TextBlock Text="Automations" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+            <Grid Grid.Row="2" Padding="20,16,10,4">
+                <Border Background="{ThemeResource SeyaliMutedBrush}" CornerRadius="6" Padding="8,3" HorizontalAlignment="Left">
+                    <TextBlock Text="Workspaces" FontSize="12" FontWeight="Medium" Foreground="{ThemeResource SeyaliForegroundBrush}" />
+                </Border>
+                <Button HorizontalAlignment="Right" Style="{StaticResource SeyaliIconButton}" Click="AddFolder" ToolTipService.ToolTip="Add folder (Ctrl+O)" AutomationProperties.Name="Add folder">
+                    <FontIcon Style="{StaticResource SeyaliIcon}" Glyph="&#xE710;" FontSize="12" />
+                </Button>
+            </Grid>
+            <ListView x:Name="Rows" Grid.Row="3" Padding="10,4" SelectionMode="None" IsItemClickEnabled="True" ItemClick="RowClicked"
+                      ItemsSource="{x:Bind Model.Chat.SidebarItems}" ItemTemplateSelector="{StaticResource SidebarTemplates}"
+                      RightTapped="RowRightTapped">
+                <ListView.ItemContainerStyle>
+                    <Style TargetType="ListViewItem">
+                        <Setter Property="Padding" Value="0" />
+                        <Setter Property="MinHeight" Value="32" />
+                        <Setter Property="CornerRadius" Value="{StaticResource SeyaliControlRadius}" />
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    </Style>
+                </ListView.ItemContainerStyle>
+            </ListView>
+            <Grid Grid.Row="4" Height="64" Padding="14,0" ColumnSpacing="10" BorderBrush="{ThemeResource SeyaliHairlineBrush}" BorderThickness="0,1,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Grid Width="32" Height="32">
+                    <Ellipse Fill="{ThemeResource SeyaliAvatarFillBrush}" />
+                    <TextBlock Text="{x:Bind Model.AccountInitial, Mode=OneWay}" Foreground="{ThemeResource SeyaliAvatarInkBrush}" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <!-- A dot when the agent is starting or stopped, with the reason on hover. -->
+                    <Ellipse Width="9" Height="9" HorizontalAlignment="Right" VerticalAlignment="Bottom" Fill="{ThemeResource SeyaliWarningDotBrush}"
+                             Visibility="{x:Bind Model.EngineStatus, Mode=OneWay, Converter={StaticResource VisibleWhenText}}" ToolTipService.ToolTip="{x:Bind Model.EngineStatus, Mode=OneWay}" />
+                </Grid>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind Model.AccountName, Mode=OneWay}" FontWeight="Medium" FontSize="13" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource SeyaliForegroundBrush}" />
+                    <TextBlock Text="Seyali Admin Console" Style="{StaticResource SeyaliSmallText}" />
+                </StackPanel>
+                <Button Grid.Column="2" Style="{StaticResource SeyaliIconButton}" ToolTipService.ToolTip="Account and settings" AutomationProperties.Name="Account and settings">
+                    <FontIcon Style="{StaticResource SeyaliIcon}" Glyph="&#xE712;" />
+                    <Button.Flyout>
+                        <MenuFlyout Placement="TopEdgeAlignedRight">
+                            <MenuFlyoutItem Text="Settings" Click="ShowPreferences" />
+                            <MenuFlyoutItem Text="Usage" Click="ShowUsage" />
+                            <MenuFlyoutItem Text="Account" Click="ShowAccount" />
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Text="Sign out..." Click="SignOut" />
+                        </MenuFlyout>
+                    </Button.Flyout>
+                </Button>
+            </Grid>
+        </Grid>
+
+        <ContentControl x:Name="Page" Grid.Column="1" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" IsTabStop="False" />
+
+        <!-- Quitting: sessions move to the cloud before the engine stops. -->
+        <Grid x:Name="Leaving" Grid.ColumnSpan="2" Visibility="Collapsed" Background="{ThemeResource SeyaliCanvasBrush}" Opacity="0.96">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="12">
+                <ProgressRing IsActive="True" Width="24" Height="24" />
+                <TextBlock Text="Moving your running sessions to the cloud" Style="{StaticResource SeyaliSectionText}" HorizontalAlignment="Center" />
+                <TextBlock Text="They keep going there and come back when you open Seyali Agent again." Style="{StaticResource SeyaliMutedText}" HorizontalAlignment="Center" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</UserControl>

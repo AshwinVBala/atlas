@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>SeyaliCore.ViewModels</RootNamespace>
+    <Description>The view models behind Seyali Agent's windows, with no UI framework types, so they are tested on any OS.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SeyaliCore\SeyaliCore.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="SeyaliCore.Tests" />
+  </ItemGroup>
+</Project>

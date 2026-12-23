@@ -5,9 +5,9 @@ Seyali Agent is ParaFrames' replacement for Claude Code and Codex. It ships as t
 | Program | Who uses it | Built from |
 |---|---|---|
 | **`seyali`**, a terminal agent (`seyali`, `seyali run "…"`, `seyali models`) | developers | `vendor/opencode` (OpenCode v2.4.6, MIT, vendored) |
-| **Seyali Agent** for Windows, a desktop app (`.exe` installer) | developers and interns | `apps/desktop`, `apps/app`, `apps/server` (OpenWork, MIT) |
+| **Seyali Agent** for Windows, a native WinUI 3 desktop app | developers and interns | `apps/windows` (C#, MIT) |
 
-The Windows app runs the same `seyali` binary as its engine, and it can install `seyali` on the user's PATH. Seyali Agent for Mac is a separate native SwiftUI app in `apps/macos`; its own docs cover building and shipping it.
+The Windows app runs the same `seyali` binary as its engine, bundled next to `SeyaliAgent.exe`. It is a native WinUI 3 app in `apps/windows`, the counterpart of the native SwiftUI Mac app in `apps/macos`; [`apps/windows/README.md`](apps/windows/README.md) covers building and shipping it. The Electron app (`apps/desktop`, `apps/app`, `apps/server`) is the previous Windows build. It stays in the repository while the native app replaces it, and its installer steps below still work.
 
 ```
  laptop                                           ParaFrames network
@@ -104,9 +104,17 @@ dist/seyali/cli/linux-x64/seyali --version    # seyali v0.1.0
 
 `x64` builds need AVX2, which almost every machine from 2015 on has. For older CPUs, build the `-baseline` variant (`TARGET=linux-x64-baseline`).
 
-### The Seyali Agent installer for Windows
+### Seyali Agent for Windows (native)
 
-The Electron app in `apps/desktop` is the Windows build of Seyali Agent. The Mac app is the native app in `apps/macos`, built with Xcode.
+The Windows build of Seyali Agent is the native WinUI 3 app in `apps/windows`, built with Visual Studio 2022 on a Windows PC.
+[`apps/windows/README.md`](apps/windows/README.md) lists the workloads, how to put `seyali.exe` next to the app
+(`make cli TARGET=windows-x64`, or `apps/windows/Scripts/Get-Engine.ps1`), and how to build, test, publish and sign it.
+The Mac app is the native app in `apps/macos`, built with Xcode.
+
+### The Electron installer for Windows (being replaced)
+
+The Electron app in `apps/desktop` is the previous Windows build of Seyali Agent. The native app in `apps/windows`
+replaces it; until then these steps still build its installer.
 
 Run on a Windows 10/11 x64 machine, in Git Bash:
 
@@ -179,6 +187,9 @@ This runs the engine's config and policy tests (including `core/test/config/para
 
    - People sign in with their company account (`@paraframes.org`, `@intern.paraframes.org` or `@guest.paraframes.org`).
    - Developers: **File → Install "seyali" Command in PATH** links the app's engine as `%LOCALAPPDATA%\Programs\Seyali Agent\bin\seyali.cmd` and adds it to the user's PATH.
+   - With the native app (`apps/windows`), the console address comes from the sign-in screen, or IT sets it for everyone
+     with the `ConsoleURL` string value under `HKLM\Software\Policies\ParaFrames\Seyali Agent` (see
+     [`apps/windows/README.md`](apps/windows/README.md)). The bootstrap file above is for the Electron build.
    - Mac users install the native app from `apps/macos`.
 3. **Terminal-only developers:** copy `seyali` onto their PATH, or install it with your MDM.
 4. **Push a system policy with MDM** (recommended). It ranks above the baseline, so this is also where IT relaxes or tightens rules:
