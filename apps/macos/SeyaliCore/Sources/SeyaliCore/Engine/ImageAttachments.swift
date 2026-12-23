@@ -22,6 +22,15 @@ public enum ImageAttachments {
     public static let sendableMimes: Set<String> = ["image/png", "image/jpeg", "image/gif", "image/webp"]
 
     /// The type a file name extension stands for, or nil when it is not an image the composer takes.
+    /// Whether ⌘V should attach the clipboard's image rather than paste its text. Screenshot tools and browsers put a
+    /// file name, path or link next to the picture, so text alone doesn't mean the person copied text: only text with
+    /// more than one line, or longer than a path would be, keeps the paste as text.
+    public static func pastesAsImage(hasImage: Bool, text: String?) -> Bool {
+        guard hasImage else { return false }
+        guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return true }
+        return !text.contains(where: \.isNewline) && text.count <= 1024
+    }
+
     public static func mime(forExtension ext: String) -> String? {
         switch ext.lowercased() {
         case "png": return "image/png"

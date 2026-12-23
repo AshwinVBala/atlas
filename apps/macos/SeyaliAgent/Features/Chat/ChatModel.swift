@@ -612,16 +612,12 @@ final class ChatModel {
             attach(urls: urls)
             return true
         }
-        guard pasteboard.string(forType: .string) == nil else { return false }
         let types: [(NSPasteboard.PasteboardType, String)] = [(.png, "png"), (NSPasteboard.PasteboardType(UTType.jpeg.identifier), "jpg"),
                                                              (NSPasteboard.PasteboardType(UTType.heic.identifier), "heic"), (.tiff, "tiff")]
-        for (type, ext) in types {
-            if let data = pasteboard.data(forType: type) {
-                attach(data: data, name: "Pasted image.\(ext)")
-                return true
-            }
-        }
-        return false
+        guard let (data, ext) = types.lazy.compactMap({ type, ext in pasteboard.data(forType: type).map { ($0, ext) } }).first,
+              ImageAttachments.pastesAsImage(hasImage: true, text: pasteboard.string(forType: .string)) else { return false }
+        attach(data: data, name: "Pasted image.\(ext)")
+        return true
     }
 
     /// Files or pictures dropped on the composer. False when none of them is a file or an image.

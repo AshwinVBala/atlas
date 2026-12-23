@@ -6,6 +6,17 @@ final class ImageAttachmentsTests: XCTestCase {
     private let base = URL(string: "http://127.0.0.1:41000")!
     private let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52])
 
+    func testPastesTheImageWhenTheTextBesideItIsOnlyANameOrLink() {
+        XCTAssertTrue(ImageAttachments.pastesAsImage(hasImage: true, text: nil))
+        XCTAssertTrue(ImageAttachments.pastesAsImage(hasImage: true, text: "  "))
+        XCTAssertTrue(ImageAttachments.pastesAsImage(hasImage: true, text: "CleanShot 2026-12-23 at 09.15.02.png"))
+        XCTAssertTrue(ImageAttachments.pastesAsImage(hasImage: true, text: "/Users/dev/Desktop/Screenshot.png"))
+        XCTAssertTrue(ImageAttachments.pastesAsImage(hasImage: true, text: "https://example.test/chart.png"))
+        XCTAssertFalse(ImageAttachments.pastesAsImage(hasImage: true, text: "First paragraph.\nSecond paragraph."))
+        XCTAssertFalse(ImageAttachments.pastesAsImage(hasImage: true, text: String(repeating: "word ", count: 300)))
+        XCTAssertFalse(ImageAttachments.pastesAsImage(hasImage: false, text: nil))
+    }
+
     func testRecognizesImagesByTheirBytesAndExtensions() {
         XCTAssertEqual(ImageAttachments.detectMime(png), "image/png")
         XCTAssertEqual(ImageAttachments.detectMime(Data([0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10])), "image/jpeg")
