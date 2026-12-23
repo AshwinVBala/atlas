@@ -11,8 +11,9 @@ import { createServices, type Services } from "./remote-sessions-api.ts"
 import { scimRoutes } from "./scim.ts"
 import { securityScanRoutes } from "./security-scan-api.ts"
 import { SsoError, ssoRoutes } from "./sso.ts"
+import type { TxtResolver } from "./cyber-access.ts"
 
-export type AppOptions = GuardOptions & { services?: Services }
+export type AppOptions = GuardOptions & { services?: Services; resolveTxt?: TxtResolver }
 
 export function createApp(db: Db, options: AppOptions = {}) {
   const services = options.services ?? createServices(db)
@@ -50,8 +51,8 @@ export function createApp(db: Db, options: AppOptions = {}) {
   app.route("/mcp", mcpRoutes(db, options.fetcher))
   app.route("/v1/security-scans", securityScanRoutes(db, services.scans))
   app.route("/v1", guardRoutes(db, options))
-  app.route("/seyali/v1", memberRoutes(db))
-  app.route("/api/v1", adminRoutes(db, services, options.fetcher))
+  app.route("/seyali/v1", memberRoutes(db, options.resolveTxt))
+  app.route("/api/v1", adminRoutes(db, services, options.fetcher, options.resolveTxt))
   app.route("/auth", ssoRoutes(db, options.fetcher))
   app.route("/scim/v2", scimRoutes(db))
   return app

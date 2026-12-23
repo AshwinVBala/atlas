@@ -5,6 +5,7 @@ import path from "node:path"
 import { z } from "zod"
 import { parseJson } from "./json.ts"
 import { toolboxNode, toolboxPython, toolboxUv, type ToolboxManifest } from "./sandbox.ts"
+import { buildLauncher, toolboxLauncher } from "./sandbox-launcher.ts"
 
 const PYTHON_SERIES = "3.12"
 const PYTHON_PACKAGES = ["pip", "pytest", "uv"]
@@ -153,12 +154,14 @@ export async function prepareToolbox(options: PrepareOptions): Promise<ToolboxMa
   await rm(staging, { recursive: true, force: true })
   await mkdir(staging, { recursive: true, mode: 0o700 })
   try {
+    log(`Sandbox launcher: compiling ${toolboxLauncher(full.toolbox)}`)
+    const launcher = await buildLauncher(path.dirname(toolboxLauncher(full.toolbox)))
     const uv = await installUv(full, staging, log)
     const python = await installPython(full, staging, log)
     const node = await installNode(full, staging, log)
     await mkdir(path.join(full.toolbox, "bin"), { recursive: true, mode: 0o755 })
     const hooks = await runHooks(full.toolbox, options.hooks ?? [], log)
-    const manifest: ToolboxManifest = { version: 1, preparedAt: Date.now(), python: { version: python }, node: { version: node }, uv: { version: uv }, hooks }
+    const manifest: ToolboxManifest = { version: 1, preparedAt: Date.now(), python: { version: python }, node: { version: node }, uv: { version: uv }, hooks, launcher: launcher.digest }
     await writeFile(path.join(full.toolbox, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o644 })
     return manifest
   } finally {

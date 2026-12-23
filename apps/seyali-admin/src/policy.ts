@@ -5,6 +5,10 @@ import { BodyRow } from "./rows.ts"
 import { now } from "./ids.ts"
 import { memberGroupIds, type Member } from "./identity.ts"
 import { MIN_RETENTION_DAYS, readSettings } from "./settings.ts"
+import { globMatch } from "./glob.ts"
+import { vettedAccess } from "./cyber-grants.ts"
+
+export { globMatch }
 
 export const Effect = z.enum(["allow", "ask", "deny"])
 export type Effect = z.infer<typeof Effect>
@@ -120,8 +124,10 @@ export function effectiveAgentPolicy(db: Db, member: Member): AgentPolicy {
   )
 }
 
+export type ModelVerdict = { ok: true; grantId?: string } | { ok: false; reason: string; code?: "vetted_access_required" }
+
 export interface ModelAccess {
-  allowed(model: string): { ok: true } | { ok: false; reason: string }
+  allowed(model: string): ModelVerdict
   defaultModel: string | null
   defaultEffort: Effort | null
   maxEffort: Effort | null
@@ -141,7 +147,7 @@ export function effectiveModelAccess(db: Db, member: Member): ModelAccess {
       if (!allow.some((pattern) => globMatch(pattern, model))) return { ok: false, reason: `${model} is not enabled for you` }
       if (member.seat_tier !== "premium" && org.premium.some((pattern) => globMatch(pattern, model)))
         return { ok: false, reason: `${model} needs a Premium seat` }
-      return { ok: true }
+      return vettedAccess(db, member, model)
     },
     defaultModel: groupDefault ?? org.defaultModel,
     defaultEffort: groupEffort ?? org.defaultEffort,
@@ -168,10 +174,3 @@ function union(...lists: readonly (readonly string[])[]) {
   return [...new Set(lists.flat())]
 }
 
-export function globMatch(pattern: string, value: string) {
-  const source = pattern
-    .split("*")
-    .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
-    .join(".*")
-  return new RegExp(`^${source}$`, "i").test(value)
-}

@@ -12,14 +12,11 @@ import { z } from "zod"
 import { markCloudWorkerSeen, startCloudRun, waitForRun } from "../src/automations.ts"
 import { authenticate, getMember } from "../src/identity.ts"
 import { createServices } from "../src/remote-sessions-api.ts"
-import { createSandbox, defaultPython, LAUNCHER, prepareLayout, probeSandbox, sessionCommand, sessionLayout, toolboxState, writeSecret, type SandboxHost, type SandboxPlan, type SessionLayout } from "../src/sandbox.ts"
+import { createSandbox, endSession, prepareLayout, sessionCommand, sessionLayout, toolboxState, writeSecret, type SandboxHost, type SandboxPlan, type SessionCommand, type SessionLayout } from "../src/sandbox.ts"
 import { readSettings, updateSettings } from "../src/settings.ts"
 import { startCloudWorker, type Spawn, type SpawnInput } from "../src/worker.ts"
 import { automationSetup, PUBLIC_URL, setup } from "./helpers.ts"
-
-const python = defaultPython()
-const probe = await probeSandbox(python)
-const skip = probe.ok ? false : `Landlock is not usable here: ${probe.reason ?? "unknown"}`
+import { fakeHost as fakeOf, launcher, probe, skipReason as skip, testHost } from "./sandbox-host.ts"
 
 type Result = { code: number | null; stdout: string; stderr: string }
 
@@ -35,7 +32,7 @@ function collect(child: ChildProcess): Promise<Result> {
 
 async function world(maxAbi: number | undefined) {
   const root = await mkdtemp(path.join(tmpdir(), "seyali-sandbox-"))
-  const host: SandboxHost = { python, launcher: LAUNCHER, toolbox: path.join(root, "toolbox"), probe, fileSizeBytes: 4096, ...(maxAbi ? { maxAbi } : {}) }
+  const host: SandboxHost = testHost({ toolbox: path.join(root, "toolbox"), fileSizeBytes: 4096, ...(maxAbi ? { maxAbi } : {}) })
   const consoleDir = path.join(root, "console")
   await mkdir(consoleDir, { recursive: true })
   await writeFile(path.join(consoleDir, "seyali-admin.db"), "console database")
@@ -53,20 +50,38 @@ async function world(maxAbi: number | undefined) {
   const a = await session("a")
   const b = await session("b")
   const plan: SandboxPlan = { kind: "on", host, toolbox: toolboxState(host.toolbox) }
+  const commands: SessionCommand[] = []
   const start = async (layout: SessionLayout, script: string, env: Record<string, string> = {}) => {
     const command = await sessionCommand(plan, layout, ["/bin/sh", "-c", script], env)
+    commands.push(command)
     return spawn(command.command, command.args, { cwd: layout.work, env: command.env, stdio: ["ignore", "pipe", "pipe"] })
   }
   const run = async (layout: SessionLayout, script: string, env: Record<string, string> = {}) => collect(await start(layout, script, env))
-  return { root, host, consoleDir, userHome, a, b, plan, start, run, cleanup: () => rm(root, { recursive: true, force: true }) }
+  const cleanup = async () => {
+    for (const command of commands) await endSession(command)
+    await rm(root, { recursive: true, force: true })
+  }
+  return { root, host, consoleDir, userHome, a, b, plan, start, run, cleanup }
+}
+
+async function payloadPid(supervisor: number | undefined) {
+  for (let i = 0; i < 200; i++) {
+    const children = await readFile(`/proc/${supervisor}/task/${supervisor}/children`, "utf8").catch(() => "")
+    const first = Number(children.trim().split(/\s+/)[0])
+    if (first > 0) return first
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error(`the sandbox under ${supervisor} did not start`)
 }
 
 const denied = (result: Result, marker: string) => assert.ok(!result.stdout.includes(marker), `${marker} leaked: ${result.stdout}`)
 
-test("the launcher probe reports Landlock, its ABI and the seccomp filter", { skip }, () => {
+test("the launcher probe reports Landlock, its ABI, the seccomp filter and the supervisor", { skip }, () => {
   assert.equal(probe.landlock, true)
   assert.ok((probe.abi ?? 0) >= 3)
   assert.equal(probe.seccomp, true)
+  assert.equal(probe.notify, true)
+  assert.ok(probe.cgroup?.mount, "a cgroup v2 file system is found")
 })
 
 for (const maxAbi of [undefined, 4, 3].filter((abi) => abi === undefined || abi < (probe.abi ?? 0))) {
@@ -144,18 +159,20 @@ for (const maxAbi of [undefined, 4, 3].filter((abi) => abi === undefined || abi 
     const victims: ChildProcess[] = []
     try {
       const passwordFile = await writeSecret(w.b.layout, "server-password", "engine-password-of-b")
-      const engine = await w.start(w.b.layout, "exec sleep 30", { PARAFRAMES_MODEL_API_KEY_FILE: w.b.keyFile, OPENCODE_SERVER_PASSWORD_FILE: passwordFile })
-      victims.push(engine)
+      const supervisor = await w.start(w.b.layout, "exec sleep 30", { PARAFRAMES_MODEL_API_KEY_FILE: w.b.keyFile, OPENCODE_SERVER_PASSWORD_FILE: passwordFile })
+      victims.push(supervisor)
       const outsider = spawn("/bin/sleep", ["30"], { cwd: w.consoleDir, env: { SEYALI_CONSOLE_SECRET: "console-secret" }, stdio: "ignore" })
       victims.push(outsider)
-      await new Promise((resolve) => setTimeout(resolve, 500))
+      const engine = { pid: await payloadPid(supervisor.pid) }
+      await new Promise((resolve) => setTimeout(resolve, 300))
       const environ = await readFile(`/proc/${engine.pid}/environ`, "utf8")
       assert.ok(environ.includes("PARAFRAMES_MODEL_API_KEY_FILE="), "the console can see the engine's environment")
       assert.ok(!environ.includes("sey_key_of_b") && !environ.includes("engine-password-of-b"), "and it holds only file names, never the secrets")
       const probes = (pid: number | undefined) =>
         [`cat /proc/${pid}/environ`, `ls /proc/${pid}/cwd/ && echo CWD_${pid}`, `cat /proc/${pid}/root/etc/hostname && echo ROOT_${pid}`, `ls -l /proc/${pid}/fd && echo FD_${pid}`, `cat /proc/${pid}/cmdline >/dev/null && echo CMDLINE_${pid}`].join("; ")
-      const result = await w.run(w.a.layout, [probes(engine.pid), probes(outsider.pid), `cat ${w.b.keyFile}`, `cat ${passwordFile}`].join("; "))
-      for (const marker of ["sey_key_of_b", "engine-password-of-b", "console-secret", `CWD_${engine.pid}`, `CWD_${outsider.pid}`, `ROOT_${engine.pid}`, `ROOT_${outsider.pid}`, `FD_${engine.pid}`, `FD_${outsider.pid}`, "SEYALI_CONSOLE_SECRET", "PARAFRAMES_MODEL_API_KEY_FILE"]) denied(result, marker)
+      const result = await w.run(w.a.layout, [probes(engine.pid), probes(outsider.pid), probes(supervisor.pid), `cat ${w.b.keyFile}`, `cat ${passwordFile}`].join("; "))
+      for (const pid of [engine.pid, outsider.pid, supervisor.pid]) for (const marker of [`CWD_${pid}`, `ROOT_${pid}`, `FD_${pid}`]) denied(result, marker)
+      for (const marker of ["sey_key_of_b", "engine-password-of-b", "console-secret", "SEYALI_CONSOLE_SECRET", "PARAFRAMES_MODEL_API_KEY_FILE"]) denied(result, marker)
       assert.ok(result.stdout.includes(`CMDLINE_${engine.pid}`), "process lists stay visible, as documented")
       const own = await w.run(w.b.layout, `sleep 0.2 & cat /proc/$!/environ | tr '\\0' '\\n' | grep -c SEYALI_SANDBOX; wait`)
       assert.match(own.stdout, /^1$/m, "inside one session, processes still see each other")
@@ -192,7 +209,7 @@ for (const maxAbi of [undefined, 4, 3].filter((abi) => abi === undefined || abi 
       assert.equal(linked.code, 125)
       assert.match(linked.stderr, /^seyali-sandbox: .*is a symbolic link/m)
       denied(linked, "SHOULD_NOT_RUN")
-      const broken = await collect(spawn(python, ["-I", "-S", LAUNCHER, "--policy", path.join(w.root, "missing.json")], { stdio: ["ignore", "pipe", "pipe"] }))
+      const broken = await collect(spawn(launcher.path, ["run", "--policy", path.join(w.root, "missing.json")], { stdio: ["ignore", "pipe", "pipe"] }))
       assert.equal(broken.code, 125)
       assert.match(broken.stderr, /^seyali-sandbox: cannot read the policy/m)
     } finally {
@@ -203,7 +220,7 @@ for (const maxAbi of [undefined, 4, 3].filter((abi) => abi === undefined || abi 
 
 test("the sandbox setting: on by default once the host can run it, and a blocked sandbox never runs unsandboxed", async () => {
   const t = setup()
-  const fake = (ok: boolean): SandboxHost => ({ python, launcher: LAUNCHER, toolbox: "/nonexistent", probe: { ...probe, ok, landlock: ok, reason: ok ? null : "the kernel was built without Landlock" }, fileSizeBytes: 1 })
+  const fake = (ok: boolean): SandboxHost => fakeOf({ ...probe, ok, landlock: ok, reason: ok ? null : "the kernel was built without Landlock" })
   const unavailable = createSandbox(t.db, fake(false))
   unavailable.adopt()
   assert.equal(readSettings(t.db).sandbox.enabled, null)
@@ -233,8 +250,8 @@ test("an ABI older than 3 is refused before anything runs", { skip }, async () =
   }
 })
 
-function fakeHost(ok: boolean, toolbox = "/nonexistent"): SandboxHost {
-  return { python: "/usr/bin/python3", launcher: LAUNCHER, toolbox, probe: { ...probe, ok, landlock: ok, seccomp: ok, abi: ok ? 4 : null, reason: ok ? null : "Landlock is not enabled at boot" }, fileSizeBytes: 1024 }
+function fakeHost(ok: boolean): SandboxHost {
+  return fakeOf({ ...probe, ok, landlock: ok, seccomp: ok, notify: ok, abi: ok ? 4 : null, reason: ok ? null : "Landlock is not enabled at boot" })
 }
 
 async function cloudRun(sandbox: (db: Parameters<typeof createSandbox>[0]) => ReturnType<typeof createSandbox>) {
@@ -278,9 +295,9 @@ test("a cloud Automation starts through the launcher, with its own folders, a re
   assert.equal(finished.status, "succeeded", JSON.stringify(finished.error))
   const [launch] = launches
   assert.ok(launch)
-  assert.equal(launch.input.command, "/usr/bin/python3")
   const runDir = path.join(root, "runs", runId)
-  assert.deepEqual(launch.input.args, ["-I", "-S", LAUNCHER, "--policy", path.join(runDir, "sandbox.json")])
+  assert.match(launch.input.command, /\/seyali-sandbox$/)
+  assert.deepEqual(launch.input.args, ["run", "--policy", path.join(runDir, "sandbox.json")])
   assert.deepEqual(Object.keys(launch.input.env).sort(), ["LANG", "PATH"], "the launcher itself gets nothing private")
   const policy = z
     .object({ rules: z.array(z.object({ path: z.string(), access: z.string() })), env: z.record(z.string(), z.string()), cwd: z.string(), command: z.array(z.string()) })

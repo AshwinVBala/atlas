@@ -116,6 +116,16 @@ export const SettingsSchema = z.object({
       enabled: z.boolean().nullable().default(null),
     })
     .default({ enabled: null }),
+  vettedAccess: z
+    .object({
+      restrictedModels: z.array(z.string().trim().min(1).max(200)).max(50).default([]),
+      grantDays: z.number().int().min(30).max(730).default(365),
+      renewWithinDays: z.number().int().min(1).max(180).default(30),
+      spikeFactor: z.number().min(1.5).max(100).default(5),
+      spikeMinRequests: z.number().int().min(1).max(100_000).default(50),
+      maxDistinctIps: z.number().int().min(1).max(1_000).default(5),
+    })
+    .default({ restrictedModels: [], grantDays: 365, renewWithinDays: 30, spikeFactor: 5, spikeMinRequests: 50, maxDistinctIps: 5 }),
 })
 
 export type Settings = z.infer<typeof SettingsSchema>

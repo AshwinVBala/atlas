@@ -16,22 +16,22 @@ import { createMember, issueKey } from "../src/identity.ts"
 import { writePolicy } from "../src/policy.ts"
 import { createProvider } from "../src/providers.ts"
 import { createServices } from "../src/remote-sessions-api.ts"
-import { createSandbox, defaultPython, LAUNCHER, prepareLayout, probeSandbox, sessionCommand, sessionLayout, toolboxState, type SandboxHost } from "../src/sandbox.ts"
+import { createSandbox, defaultPython, endSession, prepareLayout, sessionCommand, sessionLayout, toolboxState, type SandboxHost } from "../src/sandbox.ts"
 import { EXPIRED } from "../src/security-scans.ts"
 import { updateSettings } from "../src/settings.ts"
+import { skipReason, testHost } from "./sandbox-host.ts"
 
 const CLIENT = fileURLToPath(new URL("../skills/security-scan/secscan.sh", import.meta.url))
 const TOOLBOX = process.env.SEYALI_SANDBOX_TOOLBOX?.trim() ?? ""
 const FAKE_KEY = ["AKIA", "FAKEFAKEFAKE0000"].join("")
 const python = defaultPython()
-const probe = await probeSandbox(python)
 const scanners = TOOLBOX && ["osemgrep", "gitleaks", "osv-scanner"].every((name) => existsSync(path.join(TOOLBOX, "bin", name)))
-const skip = !probe.ok
-  ? `Landlock is not usable here: ${probe.reason ?? "unknown"}`
+const skip = skipReason
+  ? skipReason
   : !TOOLBOX || !toolboxState(TOOLBOX).ready || !scanners
     ? "set SEYALI_SANDBOX_TOOLBOX to a toolbox prepared with --hook sandbox/hooks/security-scanners.sh"
     : false
-const host = (): SandboxHost => ({ python, launcher: LAUNCHER, toolbox: TOOLBOX, probe, fileSizeBytes: 4 * 1024 ** 3 })
+const host = (): SandboxHost => testHost({ toolbox: TOOLBOX })
 
 async function consoleHost(root: string) {
   const db = openDb(":memory:")
@@ -165,15 +165,17 @@ test("scan results are fetched once, expire after a day, and uploads are limited
   }
 })
 
-test("a sandbox with no network refuses every new socket, and an open one does not", { skip: probe.ok ? false : `Landlock is not usable here: ${probe.reason ?? "unknown"}` }, async () => {
+test("a sandbox with no network refuses every new socket, and an open one does not", { skip: skipReason }, async () => {
   const root = await mkdtemp(path.join(tmpdir(), "seyali-scan-net-"))
   try {
     const layout = sessionLayout(root)
     await prepareLayout(layout)
-    const plan = { kind: "on" as const, host: { python, launcher: LAUNCHER, toolbox: path.join(root, "no-toolbox"), probe, fileSizeBytes: 1024 ** 3 }, toolbox: toolboxState(path.join(root, "no-toolbox")) }
+    const plan = { kind: "on" as const, host: testHost({ toolbox: path.join(root, "no-toolbox"), fileSizeBytes: 1024 ** 3 }), toolbox: toolboxState(path.join(root, "no-toolbox")) }
     const attempt = async (network: "open" | "none") => {
       const command = await sessionCommand(plan, layout, [python, "-I", "-c", "import socket; socket.socket(socket.AF_INET, socket.SOCK_STREAM).close(); socket.socketpair(); print('made')"], {}, { network })
-      return spawnSync(command.command, command.args, { cwd: layout.work, env: command.env, encoding: "utf8" })
+      const result = spawnSync(command.command, command.args, { cwd: layout.work, env: command.env, encoding: "utf8" })
+      await endSession(command)
+      return result
     }
     const closed = await attempt("none")
     assert.notEqual(closed.status, 0)

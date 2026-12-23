@@ -14,6 +14,7 @@ import { chatErrorBody, chatStreamFromResponses, fromResponsesResponse, Response
 import { isRecord, parseJson, record, records, text, type Json } from "./json.ts"
 import { clientIp, type NodeBindings } from "./http.ts"
 import { formatBytes } from "./media-placeholders.ts"
+import { noteGrantUse } from "./cyber-grants.ts"
 
 const MAX_BODY_BYTES = 32 * 1024 * 1024
 const TOO_LARGE = `The request is larger than the ${formatBytes(MAX_BODY_BYTES)} Seyali Guard accepts. Send fewer or smaller images or files, or start a new session.`
@@ -40,6 +41,7 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
     if (!listProviders(db).some((provider) => provider.enabled)) return error(c, 503, "not_configured", "No model provider is configured in the Seyali Admin Console")
     c.set("auth", auth)
     c.set("settings", settings)
+    c.set("ip", ip)
     await next()
   })
 
@@ -80,8 +82,9 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
     const allowed = access.allowed(model)
     if (!allowed.ok) {
       recordRefusal(db, auth, model, c, 403, "blocked_policy")
-      return error(c, 403, "model_not_allowed", allowed.reason)
+      return error(c, 403, allowed.code ?? "model_not_allowed", allowed.reason)
     }
+    if (allowed.grantId) noteGrantUse(db, allowed.grantId, c.get("ip"))
     const effort = resolveEffort(typeof body.reasoning_effort === "string" ? body.reasoning_effort : undefined, access)
     if (effort) body.reasoning_effort = effort
 
@@ -191,7 +194,7 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
   return app
 }
 
-type GuardEnv = { Bindings: NodeBindings; Variables: { auth: Authenticated; settings: Settings } }
+type GuardEnv = { Bindings: NodeBindings; Variables: { auth: Authenticated; settings: Settings; ip: string } }
 
 const PERIOD = { day: "daily", week: "weekly", month: "monthly" } as const
 

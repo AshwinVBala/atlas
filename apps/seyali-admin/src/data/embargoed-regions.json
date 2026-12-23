@@ -1,0 +1,12 @@
+{
+  "reviewNote": "Review this list against OFAC's sanctions programs page before every release and at least every three months. It holds the places under comprehensive US sanctions. Applications naming any of them are refused automatically. Syria stays listed until counsel confirms that the 2025 changes to its program cover this use.",
+  "reviewedOn": "2026-12-23",
+  "source": "https://ofac.treasury.gov/sanctions-programs-and-country-information",
+  "countries": ["CU", "IR", "KP", "SY"],
+  "regions": [
+    { "code": "UA-43", "name": "Ukraine: Crimea" },
+    { "code": "UA-40", "name": "Ukraine: Sevastopol" },
+    { "code": "UA-14", "name": "Ukraine: so-called Donetsk People's Republic" },
+    { "code": "UA-09", "name": "Ukraine: so-called Luhansk People's Republic" }
+  ]
+}

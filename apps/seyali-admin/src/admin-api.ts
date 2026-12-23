@@ -53,6 +53,8 @@ import { allDevices, removeDevice } from "./push.ts"
 import type { Services } from "./remote-sessions-api.ts"
 import { testSlack } from "./slack.ts"
 import { SESSION_COOKIE } from "./sso.ts"
+import { systemResolver, type TxtResolver } from "./cyber-access.ts"
+import { cyberReviewRoutes, vettedAccessRoutes } from "./cyber-api.ts"
 
 type Env = { Bindings: NodeBindings; Variables: { auth: Authenticated; ip: string } }
 
@@ -81,7 +83,7 @@ const SETTINGS_PERMISSION: Record<string, Permission> = {
   sandbox: "security.manage",
 }
 
-export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = fetch) {
+export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = fetch, resolver: TxtResolver = systemResolver) {
   const app = new Hono<Env>()
 
   app.onError((error, c) => {
@@ -127,6 +129,9 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
   })
 
   app.get("/permissions", (c) => c.json({ permissions: PERMISSIONS }))
+
+  app.route("/vetted-access", vettedAccessRoutes(db, resolver))
+  app.route("/cyber-review", cyberReviewRoutes(db, resolver))
 
   app.get("/me/keys", (c) => c.json({ keys: listKeys(db, c.get("auth").member.id).filter((key) => key.kind === "personal") }))
   app.post("/me/keys", async (c) => {
@@ -408,30 +413,30 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
   app.get("/roles", can("members.read"), (c) => c.json({ roles: listRoles(db), assignments: roleAssignments(db) }))
   app.post("/roles", can("roles.manage"), async (c) => {
     const input = z.object({ name: z.string().min(1).max(80), permissions: z.array(z.string()) }).parse(await c.req.json())
-    const id = saveRole(db, input)
+    const id = saveRole(db, input, c.get("auth").member)
     log(c, "role.created", input.name, { permissions: input.permissions })
     return c.json({ id }, 201)
   })
   app.patch("/roles/:id", can("roles.manage"), async (c) => {
     const input = z.object({ name: z.string().min(1).max(80), permissions: z.array(z.string()) }).parse(await c.req.json())
-    saveRole(db, { ...input, id: c.req.param("id") })
+    saveRole(db, { ...input, id: c.req.param("id") }, c.get("auth").member)
     log(c, "role.updated", input.name, { permissions: input.permissions })
     return c.json({ id: c.req.param("id") })
   })
   app.delete("/roles/:id", can("roles.manage"), (c) => {
-    deleteRole(db, c.req.param("id"))
+    deleteRole(db, c.req.param("id"), c.get("auth").member)
     log(c, "role.deleted", c.req.param("id"))
     return c.body(null, 204)
   })
   app.post("/roles/:id/assignments", can("roles.manage"), async (c) => {
     const input = z.object({ subjectType: z.enum(["member", "group"]), subjectId: z.string() }).parse(await c.req.json())
-    assignRole(db, c.req.param("id"), input.subjectType, input.subjectId)
+    assignRole(db, c.req.param("id"), input.subjectType, input.subjectId, c.get("auth").member)
     log(c, "role.assigned", c.req.param("id"), input)
     return c.body(null, 204)
   })
   app.delete("/roles/:id/assignments/:type/:subject", can("roles.manage"), (c) => {
     const type = z.enum(["member", "group"]).parse(c.req.param("type"))
-    unassignRole(db, c.req.param("id"), type, c.req.param("subject"))
+    unassignRole(db, c.req.param("id"), type, c.req.param("subject"), c.get("auth").member)
     log(c, "role.unassigned", c.req.param("id"), { subjectType: type, subjectId: c.req.param("subject") })
     return c.body(null, 204)
   })

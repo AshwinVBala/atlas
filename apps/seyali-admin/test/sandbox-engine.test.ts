@@ -15,22 +15,20 @@ import { getMember } from "../src/identity.ts"
 import { isRecord, record } from "../src/json.ts"
 import { createServices } from "../src/remote-sessions-api.ts"
 import { ONLINE_WINDOW_MS } from "../src/remote-sessions.ts"
-import { createSandbox, defaultPython, LAUNCHER, probeSandbox, toolboxState, type SandboxHost } from "../src/sandbox.ts"
+import { createSandbox, defaultPython, toolboxState, type SandboxHost } from "../src/sandbox.ts"
 import { updateSettings } from "../src/settings.ts"
 import { startCloudWorker } from "../src/worker.ts"
 import { automationSetup } from "./helpers.ts"
+import { skipReason, testHost } from "./sandbox-host.ts"
 
 const BIN = process.env.SEYALI_HANDOFF_ENGINE?.trim() ?? ""
 const TOOLBOX = process.env.SEYALI_SANDBOX_TOOLBOX?.trim() ?? ""
 const python = defaultPython()
-const probe = await probeSandbox(python)
 const skip = !BIN
   ? "set SEYALI_HANDOFF_ENGINE to a seyali binary whose model hosts include 127.0.0.1"
   : !TOOLBOX || !toolboxState(TOOLBOX).ready
     ? "set SEYALI_SANDBOX_TOOLBOX to a toolbox made with seyali-admin sandbox prepare"
-    : probe.ok
-      ? false
-      : `Landlock is not usable here: ${probe.reason ?? "unknown"}`
+    : skipReason
 const MAX_ABI = Number(process.env.SEYALI_SANDBOX_TEST_MAX_ABI ?? 4)
 const CAPABILITIES = ["model_attention_v1", "remote_session_v1", "remote_session_control_v1", "remote_session_recovery_v1", "remote_session_answer_v1", "remote_session_access_v1", "remote_session_choice_v1"]
 const sha = (content: string | Buffer) => createHash("sha256").update(content).digest("hex")
@@ -127,7 +125,7 @@ function engineEnvironments(root: string) {
   return found
 }
 
-const host = (): SandboxHost => ({ python, launcher: LAUNCHER, toolbox: TOOLBOX, probe, fileSizeBytes: 4 * 1024 ** 3, ...(MAX_ABI ? { maxAbi: MAX_ABI } : {}) })
+const host = (): SandboxHost => testHost({ toolbox: TOOLBOX, ...(MAX_ABI ? { maxAbi: MAX_ABI } : {}) })
 
 test("a cloud handoff runs sandboxed: pytest from the toolbox works, files outside are refused, and pip installs into the session's home", { skip, timeout: 300_000 }, async () => {
   const root = await mkdtemp(path.join(tmpdir(), "seyali-sandbox-engine-"))

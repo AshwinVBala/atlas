@@ -25,11 +25,15 @@ export const PERMISSIONS = [
   "connectors.manage",
   "automations.read",
   "owners.manage",
+  "cyber.review",
 ] as const
 
 export type Permission = (typeof PERMISSIONS)[number]
 const PermissionList = z.array(z.enum(PERMISSIONS))
 const isPermission = (value: string): value is Permission => PERMISSIONS.some((permission) => permission === value)
+export const OWNER_GRANTED: readonly Permission[] = ["cyber.review"]
+const ownerGranted = (permissions: readonly string[]) => permissions.some((permission) => OWNER_GRANTED.some((granted) => granted === permission))
+const REVIEWER_CHANGE = "Only an owner can change who reviews vetted access"
 export type Role = "owner" | "admin" | "member"
 export type SeatTier = "standard" | "premium"
 
@@ -225,10 +229,27 @@ export function listRoles(db: Db): CustomRole[] {
   }))
 }
 
-export function saveRole(db: Db, input: { id?: string; name: string; permissions: readonly string[] }) {
+function rolePermissions(db: Db, roleId: string): Permission[] {
+  const row = one(PermissionsRow, db.prepare("SELECT permissions FROM roles WHERE id = ?").get(roleId))
+  return row ? PermissionList.parse(JSON.parse(row.permissions)) : []
+}
+
+function hasGroupAssignment(db: Db, roleId: string) {
+  return db.prepare("SELECT 1 FROM role_assignments WHERE role_id = ? AND subject_type = 'group'").get(roleId) !== undefined
+}
+
+function mustChangeReviewers(db: Db, roleId: string, actor: Member) {
+  if (ownerGranted(rolePermissions(db, roleId)) && actor.role !== "owner") throw new IdentityError(403, REVIEWER_CHANGE)
+}
+
+export function saveRole(db: Db, input: { id?: string; name: string; permissions: readonly string[] }, actor: Member) {
   const unknown = input.permissions.filter((permission) => !isPermission(permission))
   if (unknown.length) throw new IdentityError(400, `Unknown permissions: ${unknown.join(", ")}`)
   if (input.permissions.includes("owners.manage")) throw new IdentityError(400, "Only owners can manage owners")
+  if (ownerGranted(input.permissions) && actor.role !== "owner") throw new IdentityError(403, REVIEWER_CHANGE)
+  if (input.id) mustChangeReviewers(db, input.id, actor)
+  if (input.id && ownerGranted(input.permissions) && hasGroupAssignment(db, input.id))
+    throw new IdentityError(400, "cyber.review goes to named people, not groups. Remove this role's group assignments first.")
   const permissions = JSON.stringify([...new Set(input.permissions)].sort())
   if (input.id) {
     db.prepare("UPDATE roles SET name = ?, permissions = ? WHERE id = ?").run(input.name.trim(), permissions, input.id)
@@ -239,11 +260,15 @@ export function saveRole(db: Db, input: { id?: string; name: string; permissions
   return id
 }
 
-export function deleteRole(db: Db, id: string) {
+export function deleteRole(db: Db, id: string, actor: Member) {
+  mustChangeReviewers(db, id, actor)
   db.prepare("DELETE FROM roles WHERE id = ?").run(id)
 }
 
-export function assignRole(db: Db, roleId: string, subjectType: "member" | "group", subjectId: string) {
+export function assignRole(db: Db, roleId: string, subjectType: "member" | "group", subjectId: string, actor: Member) {
+  mustChangeReviewers(db, roleId, actor)
+  if (subjectType === "group" && ownerGranted(rolePermissions(db, roleId)))
+    throw new IdentityError(400, "cyber.review goes to named people, not groups. Assign this role to a member.")
   db.prepare("INSERT OR IGNORE INTO role_assignments (role_id, subject_type, subject_id) VALUES (?, ?, ?)").run(
     roleId,
     subjectType,
@@ -251,7 +276,8 @@ export function assignRole(db: Db, roleId: string, subjectType: "member" | "grou
   )
 }
 
-export function unassignRole(db: Db, roleId: string, subjectType: "member" | "group", subjectId: string) {
+export function unassignRole(db: Db, roleId: string, subjectType: "member" | "group", subjectId: string, actor: Member) {
+  mustChangeReviewers(db, roleId, actor)
   db.prepare("DELETE FROM role_assignments WHERE role_id = ? AND subject_type = ? AND subject_id = ?").run(roleId, subjectType, subjectId)
 }
 
@@ -261,8 +287,12 @@ export function roleAssignments(db: Db) {
 
 export function permissionsOf(db: Db, member: Member): ReadonlySet<Permission> {
   if (member.status !== "active") return new Set()
-  if (member.role === "owner") return new Set(PERMISSIONS)
-  if (member.role === "admin") return new Set(PERMISSIONS.filter((permission) => permission !== "owners.manage"))
+  const implicit =
+    member.role === "owner"
+      ? PERMISSIONS.filter((permission) => !OWNER_GRANTED.includes(permission))
+      : member.role === "admin"
+        ? PERMISSIONS.filter((permission) => permission !== "owners.manage" && !OWNER_GRANTED.includes(permission))
+        : []
   const rows = db
     .prepare(
       `SELECT r.permissions FROM roles r JOIN role_assignments a ON a.role_id = r.id
@@ -270,7 +300,7 @@ export function permissionsOf(db: Db, member: Member): ReadonlySet<Permission> {
           OR (a.subject_type = 'group' AND a.subject_id IN (SELECT group_id FROM group_members WHERE member_id = ?))`,
     )
     .all(member.id, member.id)
-  return new Set(many(PermissionsRow, rows).flatMap((row) => PermissionList.parse(JSON.parse(row.permissions))))
+  return new Set([...implicit, ...many(PermissionsRow, rows).flatMap((row) => PermissionList.parse(JSON.parse(row.permissions)))])
 }
 
 export type KeyRecord = z.infer<typeof KeyRow>

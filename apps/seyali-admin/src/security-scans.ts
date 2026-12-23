@@ -10,7 +10,7 @@ import type { Member } from "./identity.ts"
 import { parseJson } from "./json.ts"
 import { skillsFor } from "./library.ts"
 import { effectiveModelAccess } from "./policy.ts"
-import { prepareLayout, sessionCommand, sessionLayout, toolboxPython, type Sandbox } from "./sandbox.ts"
+import { endSession, prepareLayout, sessionCommand, sessionLayout, toolboxPython, type Sandbox, type SessionCommand } from "./sandbox.ts"
 
 export const SCAN_SCRIPT = fileURLToPath(new URL("../sandbox/security-scan/scan.py", import.meta.url))
 export const SCAN_SKILL = "security-scan"
@@ -115,7 +115,7 @@ async function packResults(out: string) {
   })
 }
 
-function runSandboxed(command: { command: string; args: string[]; env: Record<string, string> }, cwd: string, timeoutMs: number) {
+function runSandboxed(command: SessionCommand, cwd: string, timeoutMs: number) {
   return new Promise<{ code: number | null; stdout: string; timedOut: boolean }>((resolve) => {
     const child = spawn(command.command, command.args, { cwd, env: command.env, detached: true, stdio: ["ignore", "pipe", "pipe"] })
     let stdout = ""
@@ -134,14 +134,18 @@ function runSandboxed(command: { command: string; args: string[]; env: Record<st
     }, timeoutMs)
     child.stdout.on("data", (chunk: Buffer) => void (stdout = `${stdout}${chunk.toString("utf8")}`.slice(-20_000)))
     child.stderr.resume()
+    const ended = new Promise<void>((done) => {
+      child.once("exit", () => done())
+      child.once("error", () => done())
+    }).then(() => endSession(command))
     child.once("error", () => {
       clearTimeout(timer)
-      resolve({ code: null, stdout, timedOut })
+      void ended.then(() => resolve({ code: null, stdout, timedOut }))
     })
     child.once("close", (code) => {
       clearTimeout(timer)
       killGroup()
-      resolve({ code, stdout, timedOut })
+      void ended.then(() => resolve({ code, stdout, timedOut }))
     })
   })
 }

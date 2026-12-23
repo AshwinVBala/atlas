@@ -459,9 +459,26 @@ sessions survive a console restart: the console starts their engines again from 
 ## Cloud sandbox
 
 Cloud sessions and cloud Automations run on the console's own host as the console's own Unix user, next to the
-console's database, its keys and every other member's cloud work. The cloud sandbox keeps each run to its own
-files. It needs no root, containers or virtual machines: it uses Landlock, a Linux security module that any process
-can apply to itself, through `sandbox/landlock-run.py` (Python 3 standard library only, no build step).
+console's database, its keys and every other member's cloud work, and, on a hosted console, next to other
+customers' runs. The cloud sandbox keeps each run to its own files, its own processes and its own share of the
+host. It needs no root, containers, user namespaces or virtual machines (no `/dev/kvm`): it uses Landlock and
+seccomp, which any process may apply to itself, a supervisor outside each run, and one cgroup per run. All of it is
+`seyali-sandbox`, one C file (`sandbox/seyali-sandbox.c`, libc and kernel headers only) that
+`seyali-admin sandbox prepare` compiles on the host.
+
+**Threat model.** Anything inside a run is untrusted: the agent's commands, the packages it installs, the project it
+was handed. Runs of different members and different customers share one host, one kernel and one Unix user. The
+sandbox aims to keep a run from:
+
+- reading or changing another run's files, the console's database and keys, or the service user's home;
+- signalling, renicing, limiting, tracing or reading another run's processes, its supervisor, or the console;
+- starving the host of memory, processes, CPU or disk;
+- binding the ports other runs use, or connecting to them.
+
+It is weaker than a virtual machine. Every run shares the host's kernel, so a kernel bug reachable from inside a
+run (in Landlock, seccomp, a file system, the network stack or any other system call the filter allows) can escape
+the sandbox and reach every other run. Side channels such as CPU caches and timing are not addressed. What stays
+visible is listed under **What it does not cover**.
 
 **What a run may touch.** Read and run: `/usr`, `/bin`, `/sbin`, `/lib*`, the world-readable entries directly in
 `/etc` and `/opt` (an entry only the service user's groups may read stays out), `/run/systemd/resolve` for DNS,
@@ -471,29 +488,147 @@ name (the folder that holds them cannot be listed). Read and write:
 its own `work` folder, private home, temporary folder and XDG folders, plus `/dev/null`, `/dev/zero`,
 `/dev/urandom`, `/dev/tty` and `/dev/pts`. Nothing else can be read, listed, written or run: not other sessions,
 not the console's folder or database, not the service user's home, not the shared `/tmp` or `/dev/shm`. Symbolic
-links, `..`, hard links and renames are checked against the same rules. Before the command starts, the launcher
-also:
+links, `..`, hard links and renames are checked against the same rules.
 
-- drops every capability and sets `no_new_privs`, so set-user-ID programs such as `crontab` gain nothing;
-- installs a seccomp filter that refuses new Unix domain sockets, because Landlock does not cover connecting to
-  them and they lead outside the sandbox (the user's systemd and D-Bus, which can start processes unsandboxed,
-  `ssh-agent`, terminal multiplexers). Socket pairs still work. It also refuses `io_uring`, which can create sockets
-  without the socket system call, and the kernel keyring, which a user's processes share;
-- turns core dumps off and caps the size of any file a run writes (`SEYALI_SANDBOX_FILE_SIZE_GB`, default 16).
+**How a run starts.** The console runs `seyali-sandbox run --policy <run>/sandbox.json`, inside a new cgroup (see
+**Cgroups and limits**). The launcher forks. The child moves into the run's cgroup, starts a new session, turns
+core dumps off and caps the size of any file it writes (`SEYALI_SANDBOX_FILE_SIZE_GB`, default 16), drops every
+capability and sets `no_new_privs` (so set-user-ID programs such as `crontab` gain nothing), installs the seccomp
+filter, hands the filter's notification descriptor to the parent over a socket pair, restricts itself with Landlock,
+closes every other descriptor and runs the command. The parent stays outside the sandbox as the run's supervisor and
+exits with the command's status. Every process the run starts inherits all of it. Any launch failure exits with
+code 125 and a message that starts with `seyali-sandbox:`, and nothing runs.
 
-Every process the run starts inherits all of it. Landlock also stops a sandboxed process from tracing or reading
-`/proc/<pid>/environ`, `cwd`, `root` and `fd` of any process outside its own sandbox, and the console keeps secrets
-out of environments anyway: the member's key and the engine's password are files in the run's `secrets` folder
-(see [docs/cloud-handoff.md](docs/cloud-handoff.md)).
+**The seccomp filter.** It refuses, for every process of the run:
 
-**Turning it on.** At start the console probes the host. If the probe succeeds and nobody has chosen yet,
-**Security › Cloud sandbox** turns on and stays on. While it is on but the host cannot run it (Landlock missing, its
-ABI older than 3, or no `python3`), cloud Automations fail with the reason and cloud handoff keeps sessions on their
-Macs (`sandbox_unavailable`); nothing runs unsandboxed. An owner or admin may turn it off. The Security and
-Computers pages show the state, the Landlock ABI and the toolbox; `seyali-admin sandbox status` prints the same on
-the host. The sandbox needs Linux 6.2 or later (Landlock ABI 3) with `landlock` in `/sys/kernel/security/lsm`;
-Ubuntu 24.04 has ABI 4. It restricts every filesystem right the running kernel's Landlock knows and uses no network
-or scope rules, so it behaves the same on every ABI from 3 up; the tests check ABI 3 and 4 on newer kernels too.
+- new Unix domain sockets, because Landlock does not cover connecting to them and they lead outside the sandbox
+  (the user's systemd and D-Bus, which can start processes unsandboxed, `ssh-agent`, terminal multiplexers). Socket
+  pairs still work. With `"network": "none"` it refuses every new socket;
+- `io_uring` (which can create sockets without the socket system call), the kernel keyring, System V shared
+  memory, message queues and semaphores, and POSIX message queues, which all of the user's processes share
+  (`ENOSYS`);
+- `ptrace`, `process_vm_readv`, `process_vm_writev`, `pidfd_getfd`, `perf_event_open`, `bpf`, `userfaultfd` and
+  `fanotify_init`, even on the run's own processes (`EPERM`);
+- `fcntl(F_SETOWN_EX)` and the `FIOSETOWN`, `SIOCSPGRP` and `TIOCSTI` ioctls, which name a process through a
+  pointer the supervisor cannot read, or push input into a terminal (`EPERM`);
+- system calls for another CPU architecture, and x32.
+
+**The supervisor.** Every process of the run is the console's user, and Linux lets a process signal or change any
+other process of its user. So the filter hands the system calls that act on another process by number to the
+supervisor (`SECCOMP_RET_USER_NOTIF`, which an unprivileged process may use once it has `no_new_privs`): `kill`,
+`tkill`, `tgkill`, `rt_sigqueueinfo`, `rt_tgsigqueueinfo`, `pidfd_open`, `pidfd_send_signal`, `setpriority`,
+`getpriority`, `ioprio_set`, `prlimit64`, `sched_setaffinity`, `sched_setscheduler`, `sched_setparam`,
+`sched_setattr`, `get_robust_list`, `kcmp`, `process_madvise`, `process_mrelease` and `fcntl(F_SETOWN)`. Calls on
+the caller itself (a process id of 0, for example `prlimit64(0, ...)`, `kill(0, ...)` for its own process group, or
+`setpriority` with `who` 0) are answered by the filter without asking. The supervisor allows a call only when its
+target belongs to the same run, and answers `EPERM` otherwise:
+
+- A process belongs to the run when its cgroup, read from `/proc/<pid>/cgroup`, is the run's `sandbox` cgroup or
+  one beneath it. Runs cannot change cgroups (Landlock keeps `/sys` read only), and the supervisor itself sits in a
+  sibling cgroup, so a run cannot signal or stop its own supervisor either.
+- A negative id names a process group. Each run starts in its own session and `setpgid` only joins groups of the
+  caller's session, so a group belongs to the run when any of its processes does. `kill(-1, ...)` is refused.
+- `PRIO_USER` and `IOPRIO_WHO_USER` reach every process of the user: setting them is refused.
+- `pidfd_open` is done by the supervisor, which checks the process while it holds the pidfd and hands it over with
+  `SECCOMP_IOCTL_NOTIF_ADDFD`, so the check and the open concern the same process. `pidfd_send_signal` also accepts
+  a descriptor of a `/proc/<pid>` folder, which any run can open. The supervisor resolves the descriptor through
+  `/proc/<caller>/fdinfo` (or the folder's name), checks the process, and sends the signal through its own pidfd,
+  so swapping the descriptor in another thread after the check changes nothing. One with a `siginfo` is refused.
+- Before it lets a call continue, the supervisor checks the notification with `SECCOMP_IOCTL_NOTIF_ID_VALID`, so an
+  answer never applies to a caller whose process id was reused. For a target, it holds a pidfd while it reads the
+  cgroup and checks the process is still alive afterwards, so the answer is about one process. A target id could
+  still be reused between the answer and the kernel acting on it only if the target exits and Linux hands out every
+  other process id (up to `kernel.pid_max`, 4194304 on Ubuntu 24.04) in those microseconds.
+
+The supervisor can only read the call's number arguments. Reading the caller's memory needs ptrace rights, which
+`kernel.yama.ptrace_scope` 2 refuses to non-root processes, so every check is designed on values alone, and the
+calls that pass a process through a pointer are refused instead. Landlock adds a second layer: from ABI 1 it stops a
+run from tracing, or reading `/proc/<pid>/environ`, `cwd`, `root`, `fd`, `maps` and `mem` of, any process outside its
+own run, and from ABI 6 (Linux 6.12) it also scopes signals; the launcher uses that where the kernel has it. The
+console keeps secrets out of environments anyway: the member's key and the engine's password are files in the run's
+`secrets` folder (see [docs/cloud-handoff.md](docs/cloud-handoff.md)).
+
+Each checked call costs a round trip to the supervisor. On the test machine 100,000 `kill(child, 0)` calls took
+0.04 to 0.1 s without the sandbox and 1.0 to 2.0 s with it, about 10 to 19 microseconds more per call. A `pytest`
+run of 340 small tests (some starting subprocesses and threads) took 885 ms unsandboxed and 1,012 ms sandboxed,
+median of five; most of the difference is the launch itself, below.
+
+**Cgroups and limits.** Each run gets its own cgroup, which is both its limit and its identity. On a host where the
+console runs as a systemd user service, the console starts each run with
+
+```
+systemd-run --user --scope --collect --quiet --unit=seyali-sbx-<id> --slice=app.slice -p Delegate=yes \
+  -p MemoryMax=<memory + 256M> -p MemorySwapMax=0 -p CPUQuota=<cpu + 50>% -p TasksMax=<tasks + 32> -p IOWeight=<weight> \
+  -- seyali-sandbox run --policy <run>/sandbox.json
+```
+
+The launcher checks that it runs in that scope, moves itself into `<scope>/supervisor`, puts the command in
+`<scope>/sandbox` and sets the run's own limits there: `memory.max`, `memory.swap.max` 0, `pids.max`, `cpu.max` and
+`io.weight`. The scope's limits are a little higher, so the supervisor keeps running when the command reaches its
+own. The defaults are 4 GB of memory, 200% CPU (two cores), 512 tasks, IO weight 50 and 20 GB of disk;
+`SEYALI_SANDBOX_MEMORY_GB`, `SEYALI_SANDBOX_CPU_PERCENT`, `SEYALI_SANDBOX_TASKS`, `SEYALI_SANDBOX_IO_WEIGHT`,
+`SEYALI_SANDBOX_DISK_GB` and `SEYALI_SANDBOX_DISK_FILES` change them, and the console may set them per run.
+
+A limit works only when the user's service manager has the controller. `sandbox status` reads
+`/sys/fs/cgroup/user.slice/user-<uid>.slice/user@<uid>.service/cgroup.controllers` and says how each limit is
+enforced. Ubuntu 24.04 delegates `cpu`, `memory` and `pids` but not `io`, so IO weight is reported as not weighted.
+Without `pids`, the supervisor also intercepts `clone`, `clone3`, `fork` and `vfork` and refuses them with `EAGAIN`
+once the run's cgroup holds as many threads as its limit (a burst of forks at the same moment can pass it by at
+most the number of threads already running). Without `memory`, the supervisor sums the run's resident memory every
+100 ms and kills the largest process when the total is over the limit. Without `cpu` there is no CPU limit.
+
+Disk has no quota without root. The supervisor sums the size of the run's writable folders every 5 seconds,
+without following symbolic links, and stops the whole run when they hold more than the disk limit, more files than
+the file limit, or folders nested deeper than 256 levels; the run exits with code 137 and a message that starts with
+`seyali-sandbox: stopped:`. `RLIMIT_FSIZE` still caps each file, so one write cannot fill the disk between checks.
+
+When the command ends, the supervisor kills everything left in the run's cgroup with `cgroup.kill`, including
+processes that started new sessions or daemonized, and exits. When the console stops a run it sends `SIGTERM`,
+which the supervisor passes to the command, then `SIGKILL` after a grace period. If the supervisor dies, the
+command's first process gets `SIGKILL` (`PR_SET_PDEATHSIG`), and the console, which writes `cgroup.kill` for the
+run's whole scope whenever a launcher exits, kills the rest. If the console itself dies, each supervisor gets
+`SIGTERM` and kills its run, and at its next start the console kills any `seyali-sbx-*` cgroup left over.
+
+A host without a systemd user manager can give the console a cgroup v2 folder it may write instead, with
+`SEYALI_SANDBOX_CGROUP_PARENT` (for example the console's own service cgroup with `Delegate=yes`). The launcher
+then creates `seyali-sbx-<id>` there and sets the same limits on the controllers enabled in that folder's
+`cgroup.subtree_control`. With neither, the sandbox is unavailable: it never runs a session without a cgroup.
+
+**Ports.** With Landlock ABI 4 (Linux 6.7), each run gets 20 ports of its own from 20000 to 29999, in `PORT` and
+`SEYALI_PORTS` (for example `20140-20159`). It may bind only those and ephemeral ports (port 0), so it cannot take a
+port another run's tools expect, and it cannot connect to the ports of the other runs, so one run's dev server is
+out of another's reach. Connecting elsewhere, on the internet or to the console, works as before. Landlock has no
+port ranges, so this takes one rule per port: about 80 ms more to start a run and about 4 MB of kernel memory per
+run. `SEYALI_SANDBOX_PORT_BASE` moves the block. Runs with
+`"network": "none"` get no port rules, since they cannot make sockets.
+
+**Turning it on.** At start the console probes the host with `seyali-sandbox probe`, which tries a real sandbox:
+the filter, the supervisor answering a signal inside and refusing one outside, a pidfd handed over, and Landlock. If
+the probe succeeds, the launcher matches the checksum `prepare` recorded, the console has a cgroup for runs, and
+nobody has chosen yet, **Security › Cloud sandbox** turns on and stays on. While it is on but the host cannot run it
+(Landlock missing or older than ABI 3, the launcher missing, changed since `prepare` or built from an older
+`seyali-sandbox.c`, or no cgroup for runs), cloud Automations fail with the reason and cloud handoff keeps sessions
+on their Macs (`sandbox_unavailable`); nothing runs unsandboxed. An owner or admin may turn it off. The Security and
+Computers pages show the state, the Landlock ABI and the toolbox; `seyali-admin sandbox status` prints the rest on
+the host. On a host whose service manager delegates no controllers, its cgroup and limit lines read:
+
+```
+Cgroups: folders in /sys/fs/cgroup/seyali, controllers: none
+Limits per run:
+  memory 4096 MB: the supervisor polls the run's memory and stops its largest process, because the memory controller is not delegated
+  tasks 512: the supervisor counts the run's threads at each fork, because the pids controller is not delegated
+  CPU 200%: not limited, because the cpu controller is not delegated
+  IO weight 50: not weighted, because the io controller is not delegated
+  disk 20480 MB and 1000000 files: the supervisor sums the run's folders every few seconds
+  largest file 16384 MB: RLIMIT_FSIZE
+Ports: each run gets 20 of the ports 20000 to 29999, may bind only those and ephemeral ports, and cannot connect to other runs' ports
+```
+
+With controllers delegated, a limit reads `cgroup memory.max`, `cgroup pids.max` and so on.
+
+The sandbox needs Linux 6.2 or later (Landlock ABI 3) with `landlock` in `/sys/kernel/security/lsm`, cgroup v2,
+and `gcc` on the host for `prepare`; Ubuntu 24.04 has ABI 4. The file rules behave the same on every ABI from 3 up,
+and the tests run each check at the machine's own ABI and as ABI 4 and 3.
 
 **The toolbox.** Runs cannot use `apt`, and the system's Python has no `pytest`. The toolbox is a read-only set of
 tools every run shares, prepared once on the host without root:
@@ -502,7 +637,10 @@ tools every run shares, prepared once on the host without root:
 SEYALI_ADMIN_DB=/var/lib/seyali/seyali-admin.db node bin/seyali-admin.ts sandbox prepare
 ```
 
-It downloads uv from PyPI and checks it against the checksum PyPI publishes, installs a uv-managed CPython 3.12
+It first compiles `seyali-sandbox` into `<toolbox>/libexec/` with the host's `gcc`
+(`-O2 -Wall -Wextra -Werror -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie`) and records the SHA-256 of
+the binary and of the source in the toolbox manifest; the console refuses to sandbox with a launcher that does not
+match them. Then it downloads uv from PyPI and checks it against the checksum PyPI publishes, installs a uv-managed CPython 3.12
 with `pip`, `pytest` and `uv`, and installs the current Node.js LTS from nodejs.org after checking it against the
 release's `SHASUMS256.txt`. It needs `pypi.org`, `files.pythonhosted.org`, `releases.astral.sh` and `nodejs.org`;
 behind a proxy, set `HTTPS_PROXY` and `NODE_USE_ENV_PROXY=1`. `SEYALI_TOOLBOX_NODE_VERSION` and
@@ -519,8 +657,17 @@ packages, so `python -m pytest` works and `pip install` and `uv pip install` ins
 | Variable | Meaning |
 | --- | --- |
 | `SEYALI_SANDBOX_TOOLBOX` | Where the toolbox lives, default `seyali-toolbox` next to the database |
-| `SEYALI_SANDBOX_PYTHON` | Python 3 that runs the launcher, default `/usr/bin/python3` |
+| `SEYALI_SANDBOX_PYTHON` | Python 3 that `prepare` uses to unpack wheels, default `/usr/bin/python3` |
+| `SEYALI_SANDBOX_CC` | C compiler that `prepare` builds the launcher with, default `gcc` |
 | `SEYALI_SANDBOX_FILE_SIZE_GB` | Largest file a run may write, default 16 |
+| `SEYALI_SANDBOX_MEMORY_GB` | Memory per run, default 4 |
+| `SEYALI_SANDBOX_CPU_PERCENT` | CPU per run, in percent of one core, default 200 |
+| `SEYALI_SANDBOX_TASKS` | Processes and threads per run, default 512 |
+| `SEYALI_SANDBOX_IO_WEIGHT` | IO weight per run (1 to 10000), default 50 |
+| `SEYALI_SANDBOX_DISK_GB` | Disk per run, summed over its folders, default 20 |
+| `SEYALI_SANDBOX_DISK_FILES` | Files and folders per run, default 1000000 |
+| `SEYALI_SANDBOX_PORT_BASE` | First of the 10000 ports runs get 20 each of, default 20000 |
+| `SEYALI_SANDBOX_CGROUP_PARENT` | A cgroup v2 folder for runs' cgroups, on a host without a systemd user manager |
 
 **Security scanners.** `sandbox/hooks/security-scanners.sh` adds the scanners that security scans (see Shared
 library) run in the sandbox:
@@ -576,19 +723,29 @@ hosted scanning service. The skill's own rules (MIT) always run, with or without
 The launcher's policy can set `"network": "none"`: then the seccomp filter refuses every `socket` call (socket pairs
 still work), so the command reaches no network, TCP or UDP, on any Landlock ABI. Security scans use it.
 
-**What it does not cover.** Every run is still the console's Unix user, so:
+**What it does not cover.** Every run is still the console's Unix user on the host's kernel, so:
 
-- A run can see the host's process list and command lines, and can signal, and so stop, any process of that user,
-  the console included. Landlock scopes signals only from ABI 6 (Linux 6.12).
+- A kernel bug reachable from inside a run escapes the sandbox; a virtual machine per run would contain it.
+- A run can see the host's process list: the ids, names, command lines, states, cgroups and memory use of every
+  process in `/proc`, the listening sockets in `/proc/net`, and other runs' cgroup statistics under `/sys`. Hiding
+  them needs a PID or mount namespace (`hidepid`), which needs root or user namespaces.
+- File names and sizes outside the sandbox can be probed with `stat`, though not read or listed. `inotify` can watch
+  any folder whose path a run knows and so learn the names of the files another run creates there and when:
+  Landlock does not cover it, and its path is a pointer the supervisor cannot read. Runs' folder names are random,
+  but other runs' command lines often show them.
+- A run may open another run's terminal under `/dev/pts`, which the same user owns, and read or write it; runs need
+  `/dev/pts` for their own terminals. Pushing input with `TIOCSTI` is refused.
 - The network is open: runs reach the console for models and the internet for packages, and they can reach any
-  service listening on the host's loopback. Other cloud engines on loopback need their own password, which only
-  they can read.
-- CPU, memory and disk are shared with the console. Limits per process are not set because Linux counts processes
-  per user, so a run that forks or allocates without end slows the whole host.
-- File names and sizes outside the sandbox can be probed with `stat`, though not read or listed.
+  service listening on the host's loopback. Ports are separated only for TCP, only with Landlock ABI 4, and not for
+  ephemeral ports: a cloud engine listens on one, and needs its own password, which only it can read. UDP is not
+  separated.
+- Without the `cpu` and `io` controllers there is no CPU limit or IO weight; without `memory` and `pids` the
+  supervisor's checks stand in, as above, and are looser than the kernel's. Disk use is checked every 5 seconds, so
+  a run can pass its disk limit by what it writes in that time, one file at most `SEYALI_SANDBOX_FILE_SIZE_GB` each.
+- Side channels between runs on the same CPUs, such as caches and timing, are not addressed.
 - `/dev/shm` is not available, so Python's `multiprocessing` locks fail inside a run.
-- The probe warns when `kernel.yama.ptrace_scope` is 0. Landlock keeps runs from tracing processes outside their
-  own sandbox either way, but set it to 1 or more.
+- The probe warns when `kernel.yama.ptrace_scope` is 0. Landlock and the filter keep runs from tracing processes
+  outside their own run either way, but set it to 1 or more.
 
 For stronger isolation an administrator of the host can add the service user to the `kvm` group, so each run gets
 its own virtual machine as the desktop's sandbox does (`packages/sandbox-microsandbox`), or give each run its own
@@ -655,6 +812,97 @@ the chat.
 - **Audit log.** Every admin change, sign-in, refusal, compliance read, and SCIM change, kept for at least 180
   days and exportable as CSV or NDJSON. CSV exports neutralize cells that a spreadsheet would read as formulas.
 
+## Vetted access for cyber models
+
+Some models, such as `seyali-cyber`, are strong enough at offensive security work that ParaFrames offers them only
+to security teams it has vetted, the way trusted-access programs for cyber models work. An owner marks those models
+vetted-access only. Seyali Guard then serves them only to people a cyber reviewer approved, on top of every other
+model rule. A company applies through one of its members, names the people who need access, and accepts the
+acceptable use policy in [`src/data/cyber-aup.md`](src/data/cyber-aup.md).
+
+### Make yourself the reviewer and restrict the model
+
+```bash
+seyali-admin cyber reviewer add you@paraframes.org   # give the Cyber reviewer role to one named person
+seyali-admin cyber restrict seyali-cyber             # serve seyali-cyber only to approved people
+seyali-admin cyber status                            # restricted models, reviewers, applications waiting
+```
+
+In the console, an owner does the same under **Roles** (assign the built-in **Cyber reviewer** role to a member)
+and **Agent & models** › **Vetted access** (list the models, one per line, and save). Owners and admins do not hold
+`cyber.review` by default. Only an owner can give it, only to named people, not groups, and only an owner can
+change the list of restricted models, how long access lasts, or the monitoring thresholds. Reviewers cannot decide
+an application they submitted or are named in, so add a second reviewer before you apply for yourself.
+
+### The flow
+
+1. **Apply.** A member signs in to the console and opens **Vetted access** (`/#vetted-access`). The desktop apps
+   can use the same API at `/seyali/v1/vetted-access` with the member's Seyali key. The form asks for the legal
+   company name and website, the country of incorporation and the applicant's country, a named security lead
+   (name, role, work email), the use case (up to 4,000 characters), the systems in scope with an attestation that
+   the company owns them or may test them, the people who need access (members, or emails to invite), the models,
+   and acceptance of the acceptable use policy. The console records the policy version and its SHA-256.
+2. **Automatic checks.**
+   - *Embargoed places.* An application naming a place under comprehensive US sanctions, for the company or the
+     applicant, is refused at once with a neutral message and is not stored. The list lives in
+     [`src/data/embargoed-regions.json`](src/data/embargoed-regions.json) with a note on when to review it.
+   - *Domain ownership.* The applicant adds a TXT record `_seyali-verify.<domain>` with the value shown, then
+     checks it. The applicant or a reviewer can check again at any time; a record that disappears un-verifies the
+     domain. The security lead and everyone listed must have an email at that domain.
+3. **Review.** Cyber reviewers see **Cyber review**, with a badge counting applications waiting. Each application
+   shows its answers, the automatic checks and the checklist below. A reviewer can **approve** (every checklist
+   item and a verified domain are required, and the reviewer picks who on the list gets access), **reject** with a
+   reason the applicant sees, or **ask for more information**, after which the applicant edits and resubmits. A
+   resubmission clears the checklist. The console has no email sending, so applicants see their status and the
+   reviewer's message on the Vetted access page.
+4. **Access.** Approval creates one grant per person per model, lasting 365 days by default. In the last 30 days
+   before it ends, and up to 30 days after, the holder renews it on the Vetted access page by confirming that the
+   authorization still stands, that the use case has not changed, and the current policy. A reviewer revokes one
+   person's grant or a whole application at any time, and Guard refuses the next request.
+
+### The reviewer's checklist
+
+| Item | What to check |
+| --- | --- |
+| Company verified | The legal name appears in a company registry or official filing for the country given, and the website belongs to that company. |
+| Security lead verified | The named person holds that role at the company, for example on the company site or a professional profile, and answers at the work email. |
+| Screened against sanctions lists | Search the company, the security lead and every listed person on OFAC Sanctions List Search (linked from the checklist). The console records who ticked it and when. It never sends names to a sanctions service itself. |
+| Use case acceptable | The work is defensive and on systems the company owns or is authorized to test, and nothing in it exposes the model to the company's customers or other third parties. |
+
+### How Guard enforces it
+
+- A restricted model without an active grant gets `403` with code `vetted_access_required` and a message that says
+  how to apply, renew, or that access was revoked. The normal allow, block and Premium rules still apply first.
+- Guard's `/v1/models` and the desktop model list hide restricted models from people without a grant, because a
+  model in those lists is one the app offers to run. The Vetted access page lists them as "Requires approval".
+- Grants are read from the database on every request, with no cache, so a revocation or expiry takes effect on the
+  next request.
+- The security-scan skill's model gate uses the same check, so scans limited to `seyali-cyber` follow the grant.
+
+### What is monitored and what is not
+
+For each grant, reviewers see requests, tokens in and out, days active, security scans run, when it was last used,
+and the number of distinct network addresses in the last 7 days. These come from Guard's existing usage records
+(model, tokens, status) and the scan audit entries, plus one keyed hash per address per day, deleted after 14 days.
+Two flags mark a grant for a closer look: more requests in 24 hours than the spike factor times the 7-day daily
+average (default 5 times, from 50 requests), and more distinct addresses in 7 days than the limit (default 5).
+
+The program never stores prompts, responses, file names or scan findings. For members under zero data retention
+nothing else does either: `test/cyber-access.test.ts` searches every table for a prompt, a file name and a reply
+after a request and finds none. Grants, approvals, rejections, requests for information, checklist ticks, DNS
+checks, renewals and revocations are all in the audit log.
+
+### API
+
+Member endpoints, under `/api/v1/vetted-access` with a console session and `/seyali/v1/vetted-access` with a
+Seyali key: `GET /` (models, own applications and grants, policy text, countries), `POST /applications`,
+`PUT /applications/:id`, `POST /applications/:id/verify-domain`, `POST /grants/:id/renew`.
+
+Reviewer endpoints, under `/api/v1/cyber-review`, need `cyber.review`: `GET /summary`,
+`GET /applications?status=`, `GET /applications/:id`, `POST /applications/:id/verify-domain`,
+`PUT /applications/:id/checklist`, `POST /applications/:id/approve`, `POST /applications/:id/reject`,
+`POST /applications/:id/request-info`, `POST /applications/:id/revoke`, `GET /grants`, `POST /grants/:id/revoke`.
+
 ## Tests
 
 ```bash
@@ -665,7 +913,11 @@ The tests run the whole service in memory against a fake upstream, DLP service, 
 `test/handoff-engine.test.ts` moves a real engine session to the cloud and back; it runs when
 `SEYALI_HANDOFF_ENGINE` names a `seyali` binary whose model hosts include `127.0.0.1` (build one with
 `make cli SEYALI_MODEL_HOSTS=127.0.0.1`), and is skipped otherwise. `test/sandbox.test.ts` checks the launcher on
-this machine's kernel and as Landlock ABI 4 and 3, and is skipped where Landlock is not usable.
+this machine's kernel and as Landlock ABI 4 and 3, and `test/sandbox-isolation.test.ts` runs two sandboxes and
+a console process side by side: signals and the other process calls across them, pid reuse, a fork bomb, a memory
+hog, a disk fill, ports, cleanup when a run ends or its supervisor dies, and the supervisor's overhead. Both build
+the launcher with `gcc` into the temporary folder, need a cgroup v2 folder they may write (their own cgroup, or
+`SEYALI_SANDBOX_TEST_CGROUP_PARENT`), and are skipped where any of that, or Landlock, is missing.
 `test/sandbox-engine.test.ts` moves a session to a sandboxed cloud engine and runs a sandboxed cloud Automation,
 where the agent runs `pytest`, is refused a file outside its folder, and installs local wheels with `pip` and `uv`;
 it also needs `SEYALI_SANDBOX_TOOLBOX` naming a toolbox made with `seyali-admin sandbox prepare`.
@@ -673,7 +925,7 @@ it also needs `SEYALI_SANDBOX_TOOLBOX` naming a toolbox made with `seyali-admin 
 `next`, `triage`, `note` and `report`, adds the skill through the Library and reads every file back over MCP, and
 installs it with the desktop's own skill-folder code when `apps/server` is built, then lists it in a `seyali` engine
 when `SEYALI_ENGINE` (or `dist/seyali/cli/linux-x64/seyali`) exists. `test/security-scan-e2e.test.ts` uploads a
-project with the client to a running console, scans it in the Landlock sandbox with the toolbox's scanners, and checks
+project with the client to a running console, scans it in the sandbox with the toolbox's scanners, and checks
 that nothing is left on the console's disk, in memory or in the database, that results expire, the access, size and
 one-at-a-time limits, and that a no-network sandbox refuses sockets. It needs `SEYALI_SANDBOX_TOOLBOX` naming a
 toolbox prepared with the security scanners hook, and is skipped otherwise.

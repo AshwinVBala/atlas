@@ -3,6 +3,8 @@ import { recordCodingEvent } from "./analytics.ts"
 import type { Db } from "./db.ts"
 import { memberEnginePolicy } from "./engine-policy.ts"
 import { clientIp, type NodeBindings } from "./http.ts"
+import { vettedAccessRoutes } from "./cyber-api.ts"
+import { systemResolver, type TxtResolver } from "./cyber-access.ts"
 import { authenticate, type Authenticated } from "./identity.ts"
 import { sha256, skillsFor, type IndexedSkill } from "./library.ts"
 import { ipAllowed, readSettings } from "./settings.ts"
@@ -18,7 +20,7 @@ function skillFolders(skills: readonly IndexedSkill[]) {
   return folders
 }
 
-export function memberRoutes(db: Db) {
+export function memberRoutes(db: Db, resolver: TxtResolver = systemResolver) {
   const app = new Hono<Env>()
   app.use("*", async (c, next) => {
     const header = c.req.header("authorization")
@@ -61,6 +63,7 @@ export function memberRoutes(db: Db) {
     const found = skill.files.find((entry) => entry.path === file)
     return found ? c.body(found.content, 200, { "content-type": "text/plain; charset=utf-8" }) : c.json({ error: "No such file" }, 404)
   })
+  app.route("/vetted-access", vettedAccessRoutes(db, resolver))
   app.post("/coding-events", async (c) => {
     recordCodingEvent(db, c.get("auth").member, await c.req.json())
     return c.body(null, 204)

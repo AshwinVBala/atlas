@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto"
 import { rm } from "node:fs/promises"
 import { z } from "zod"
 import { isRecord, parseJson } from "./json.ts"
-import { sessionCommand, writeSecret, type SandboxPlan, type SessionCommand, type SessionLayout } from "./sandbox.ts"
+import { endSession, sessionCommand, writeSecret, type SandboxPlan, type SessionCommand, type SessionLayout } from "./sandbox.ts"
 
 export type EngineModel = { providerID: string; id: string; variant?: string | undefined }
 
@@ -64,7 +64,7 @@ function listeningUrl(line: string) {
 const SERVE_ARGS = ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"]
 
 async function engineCommand(input: EngineLaunch, password: string): Promise<SessionCommand & { passwordFile: string | null }> {
-  if (!input.session) return { command: input.bin, args: SERVE_ARGS, env: { ...input.env, OPENCODE_SERVER_PASSWORD: password }, passwordFile: null }
+  if (!input.session) return { command: input.bin, args: SERVE_ARGS, env: { ...input.env, OPENCODE_SERVER_PASSWORD: password }, cgroup: null, ports: null, passwordFile: null }
   const passwordFile = await writeSecret(input.session.layout, `server-password-${randomBytes(12).toString("hex")}`, password)
   try {
     const command = await sessionCommand(input.session.plan, input.session.layout, [input.bin, ...SERVE_ARGS], { ...input.env, OPENCODE_SERVER_PASSWORD_FILE: passwordFile })
@@ -91,10 +91,15 @@ export const launchEngine: Launcher = async (input) => {
   child.stderr.on("data", (chunk: Buffer) => {
     stderr = `${stderr}${chunk.toString("utf8")}`.slice(-2_000)
   })
-  const exited = new Promise<void>((resolve) => {
+  const ended = new Promise<void>((resolve) => {
+    child.once("exit", () => resolve())
+    child.once("error", () => resolve())
+  }).then(() => endSession(command))
+  const closed = new Promise<void>((resolve) => {
     child.once("close", () => resolve())
     child.once("error", () => resolve())
   })
+  const exited = Promise.all([ended, closed]).then(() => undefined)
   const stop = async () => {
     child.stdin.end()
     const term = setTimeout(() => child.kill("SIGTERM"), STOP_GRACE_MS)

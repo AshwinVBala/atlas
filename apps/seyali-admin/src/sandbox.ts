@@ -1,16 +1,17 @@
 import { spawn } from "node:child_process"
+import { randomBytes } from "node:crypto"
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { chmod, mkdir, writeFile } from "node:fs/promises"
 import { userInfo } from "node:os"
 import path from "node:path"
-import { fileURLToPath } from "node:url"
 import { z } from "zod"
 import type { Db } from "./db.ts"
 import { audit } from "./events.ts"
 import { parseJson } from "./json.ts"
+import { allocatePorts, CgroupProbe, enforcement, killCgroup, placement, releasePorts, systemdRunArgs, type CgroupPlan, type PortPlan, type PortRange, type SandboxLimits, type SessionCgroup } from "./sandbox-cgroup.ts"
+import { LauncherDigest, launcherProblem, type LauncherRef } from "./sandbox-launcher.ts"
 import { readSettings, updateSettings } from "./settings.ts"
 
-export const LAUNCHER = fileURLToPath(new URL("../sandbox/landlock-run.py", import.meta.url))
 export const DEFAULT_FILE_SIZE_BYTES = 16 * 1024 ** 3
 const PROBE_TIMEOUT_MS = 15_000
 const SYSTEM_PATH = "/usr/local/bin:/usr/bin:/bin"
@@ -24,7 +25,9 @@ export const SandboxProbe = z.object({
   ptraceScope: z.number().int().nullable(),
   kernel: z.string().default(""),
   arch: z.string().default(""),
-  python: z.string().default(""),
+  notify: z.boolean().default(false),
+  version: z.string().default(""),
+  cgroup: CgroupProbe.nullable().default(null),
 })
 export type SandboxProbe = z.infer<typeof SandboxProbe>
 
@@ -35,23 +38,36 @@ export const ToolboxManifest = z.object({
   node: z.object({ version: z.string() }),
   uv: z.object({ version: z.string() }),
   hooks: z.array(z.string()).default([]),
+  launcher: LauncherDigest.optional(),
 })
 export type ToolboxManifest = z.infer<typeof ToolboxManifest>
 
 export type ToolboxState = { path: string; ready: boolean; manifest: ToolboxManifest | null; reason: string | null }
 
-export type SandboxHost = { python: string; launcher: string; toolbox: string; probe: SandboxProbe; fileSizeBytes: number; maxAbi?: number }
+export type SandboxHost = { launcher: LauncherRef; toolbox: string; probe: SandboxProbe; fileSizeBytes: number; maxAbi?: number; cgroup: CgroupPlan; limits: SandboxLimits; ports: PortPlan | null }
 
 export type SandboxPlan = { kind: "off" } | { kind: "on"; host: SandboxHost; toolbox: ToolboxState } | { kind: "blocked"; reason: string }
 
 export type SandboxRule = { path: string; access: "read" | "exec" | "write" | "device"; optional?: boolean; publicChildren?: boolean }
-export type SandboxPolicy = { version: 1; rules: SandboxRule[]; env: Record<string, string>; cwd: string; command: string[]; limits: { fileSizeBytes: number }; maxAbi?: number; network?: "none" }
+export type SandboxPolicy = {
+  version: 1
+  rules: SandboxRule[]
+  env: Record<string, string>
+  cwd: string
+  command: string[]
+  limits: SandboxLimits & { fileSizeBytes: number }
+  maxAbi?: number
+  network?: "none"
+  cgroup: { path: string; create: boolean }
+  watch: string[]
+  ports?: { from: number; to: number; reserved: { from: number; to: number } }
+}
 
-export type SessionOptions = { network?: "open" | "none"; readable?: readonly string[] }
+export type SessionOptions = { network?: "open" | "none"; readable?: readonly string[]; limits?: Partial<SandboxLimits> }
 
 export type SessionLayout = { root: string; work: string; home: string; tmp: string; secrets: string; policy: string; writable: string[]; env: Record<string, string> }
 
-export type SessionCommand = { command: string; args: string[]; env: Record<string, string> }
+export type SessionCommand = { command: string; args: string[]; env: Record<string, string>; cgroup: SessionCgroup | null; ports: PortRange | null }
 
 export const toolboxPython = (toolbox: string) => path.join(toolbox, "python", "bin", "python3")
 export const toolboxNode = (toolbox: string) => path.join(toolbox, "node", "bin", "node")
@@ -69,11 +85,12 @@ export function defaultToolbox(dbPath: string) {
   return path.join(path.dirname(path.resolve(dbPath === ":memory:" ? "seyali-admin.db" : dbPath)), "seyali-toolbox")
 }
 
-export function probeSandbox(python: string, launcher = LAUNCHER): Promise<SandboxProbe> {
-  const failed = (reason: string): SandboxProbe => ({ ok: false, landlock: false, abi: null, seccomp: false, reason, ptraceScope: null, kernel: "", arch: "", python: "" })
+export function probeSandbox(launcher: string, cgroupParent: string | null = null): Promise<SandboxProbe> {
+  const failed = (reason: string): SandboxProbe => ({ ok: false, landlock: false, abi: null, seccomp: false, reason, ptraceScope: null, kernel: "", arch: "", notify: false, version: "", cgroup: null })
   if (process.platform !== "linux") return Promise.resolve(failed(`The cloud sandbox needs Linux; this console runs on ${process.platform}.`))
+  if (!existsSync(launcher)) return Promise.resolve(failed(`The sandbox launcher ${launcher} is missing. Run seyali-admin sandbox prepare on the console's host.`))
   return new Promise((resolve) => {
-    const child = spawn(python, ["-I", "-S", launcher, "--probe"], { stdio: ["ignore", "pipe", "pipe"], env: { PATH: SYSTEM_PATH, LANG: "C.UTF-8" } })
+    const child = spawn(launcher, ["probe", ...(cgroupParent ? ["--cgroup-parent", cgroupParent] : [])], { stdio: ["ignore", "pipe", "pipe"], env: { PATH: SYSTEM_PATH, LANG: "C.UTF-8" } })
     let out = ""
     let err = ""
     const timer = setTimeout(() => child.kill("SIGKILL"), PROBE_TIMEOUT_MS)
@@ -81,7 +98,7 @@ export function probeSandbox(python: string, launcher = LAUNCHER): Promise<Sandb
     child.stderr.on("data", (chunk: Buffer) => void (err = `${err}${chunk.toString("utf8")}`.slice(-2_000)))
     child.once("error", (error) => {
       clearTimeout(timer)
-      resolve(failed(`The sandbox launcher could not start with ${python}: ${error.message}`))
+      resolve(failed(`The sandbox launcher ${launcher} could not start: ${error.message}`))
     })
     child.once("close", () => {
       clearTimeout(timer)
@@ -116,32 +133,60 @@ export function toolboxScanners(toolbox: string) {
   return found
 }
 
+export function hostLauncherProblem(host: SandboxHost) {
+  const expected = host.launcher.digest ?? toolboxState(host.toolbox).manifest?.launcher ?? null
+  return launcherProblem(host.launcher, expected)
+}
+
+export function effectiveAbi(host: SandboxHost) {
+  const abi = host.probe.abi ?? 0
+  return host.maxAbi ? Math.min(abi, host.maxAbi) : abi
+}
+
 export function createSandbox(db: Db, host: SandboxHost | null) {
+  const unusable = (): string | null => {
+    if (!host) return null
+    if (!host.probe.ok) return host.probe.reason ?? "unknown reason"
+    if (host.cgroup.kind === "none") return host.cgroup.reason
+    return hostLauncherProblem(host)
+  }
   const plan = (): SandboxPlan => {
     const enabled = readSettings(db).sandbox.enabled
     if (enabled === false) return { kind: "off" }
     if (!host) return enabled ? { kind: "blocked", reason: "The cloud sandbox is on, but this console was started without it." } : { kind: "off" }
-    if (!host.probe.ok) return enabled ? { kind: "blocked", reason: `The cloud sandbox is on, but this host cannot run it: ${host.probe.reason ?? "unknown reason"}` } : { kind: "off" }
+    const problem = unusable()
+    if (problem) return enabled ? { kind: "blocked", reason: `The cloud sandbox is on, but this host cannot run it: ${problem}` } : { kind: "off" }
     return { kind: "on", host, toolbox: toolboxState(host.toolbox) }
   }
   const adopt = () => {
-    if (!host?.probe.ok || readSettings(db).sandbox.enabled !== null) return
+    if (!host || unusable() !== null || readSettings(db).sandbox.enabled !== null) return
     updateSettings(db, { sandbox: { enabled: true } })
     audit(db, { actor: "system", action: "sandbox.enabled", target: "", detail: { abi: host.probe.abi } })
   }
   const status = () => {
     const current = plan()
     const probe = host?.probe ?? null
+    const problem = unusable()
     const warnings: string[] = []
-    if (probe?.ptraceScope === 0) warnings.push("kernel.yama.ptrace_scope is 0, so any process of the console's user may trace another. Landlock still keeps sandboxes from tracing processes outside their own sandbox; set it to 1 or more.")
+    if (probe?.ptraceScope === 0) warnings.push("kernel.yama.ptrace_scope is 0, so any process of the console's user may trace another. Landlock and the supervisor still keep sandboxes from tracing processes outside their own sandbox; set it to 1 or more.")
+    if (host && host.cgroup.kind !== "none") {
+      const ways = enforcement(host.cgroup)
+      for (const [limit, way] of Object.entries(ways)) if (way.startsWith("not ")) warnings.push(`${limit}: ${way}`)
+    }
+    if (host && probe?.ok && effectiveAbi(host) < 4) warnings.push("Landlock ABI 4 is needed to keep each run to its own TCP ports; this host's runs may bind and reach any port.")
     return {
       setting: readSettings(db).sandbox.enabled,
       state: current.kind,
-      reason: current.kind === "blocked" ? current.reason : current.kind === "off" && probe && !probe.ok ? probe.reason : null,
+      reason: current.kind === "blocked" ? current.reason : current.kind === "off" && problem ? problem : null,
       landlock: probe ? { available: probe.landlock, abi: probe.abi, reason: probe.landlock ? null : probe.reason } : null,
       seccomp: probe?.seccomp ?? false,
+      supervisor: probe?.notify ?? false,
       ptraceScope: probe?.ptraceScope ?? null,
       kernel: probe?.kernel ?? null,
+      launcher: host ? { path: host.launcher.path, version: probe?.version || null, problem: hostLauncherProblem(host) } : null,
+      cgroup: host ? { kind: host.cgroup.kind, root: host.cgroup.kind === "none" ? null : host.cgroup.root, controllers: host.cgroup.controllers, reason: host.cgroup.kind === "none" ? host.cgroup.reason : null } : null,
+      limits: host ? { ...host.limits, fileSizeBytes: host.fileSizeBytes, enforcement: enforcement(host.cgroup) } : null,
+      ports: host?.ports && effectiveAbi(host) >= 4 ? host.ports : null,
       warnings,
       toolbox: host ? toolboxState(host.toolbox) : null,
     }
@@ -243,11 +288,14 @@ export function sandboxEnv(layout: SessionLayout, toolbox: ToolboxState) {
   }
 }
 
-export function sessionPolicy(host: SandboxHost, toolbox: ToolboxState, layout: SessionLayout, argv: readonly string[], env: Record<string, string>, options: SessionOptions = {}): SandboxPolicy {
+export type SessionPlacement = { cgroup: { path: string; create: boolean }; ports: PortRange | null; limits: SandboxLimits }
+
+export function sessionPolicy(host: SandboxHost, toolbox: ToolboxState, layout: SessionLayout, argv: readonly string[], env: Record<string, string>, options: SessionOptions, place: SessionPlacement): SandboxPolicy {
   const [bin, ...args] = argv
   if (!bin) throw new Error("No command to sandbox")
   const binary = resolveBinary(bin)
   const secrets = Object.values(env).filter((value) => path.dirname(value) === layout.secrets)
+  const ports: Record<string, string> = place.ports ? { PORT: String(place.ports.from), SEYALI_PORTS: `${place.ports.from}-${place.ports.to}` } : {}
   return {
     version: 1,
     rules: [
@@ -259,12 +307,15 @@ export function sessionPolicy(host: SandboxHost, toolbox: ToolboxState, layout: 
       ...(options.readable ?? []).map((file): SandboxRule => ({ path: file, access: "read" })),
       ...layout.writable.map((dir): SandboxRule => ({ path: dir, access: "write" })),
     ],
-    env: { ...sandboxEnv(layout, toolbox), ...env },
+    env: { ...sandboxEnv(layout, toolbox), ...ports, ...env },
     cwd: layout.work,
     command: toolbox.ready ? ["/bin/sh", "-c", VENV_INIT, "seyali-sandbox", binary, ...args] : [binary, ...args],
-    limits: { fileSizeBytes: host.fileSizeBytes },
+    limits: { ...place.limits, fileSizeBytes: host.fileSizeBytes },
     ...(host.maxAbi ? { maxAbi: host.maxAbi } : {}),
     ...(options.network === "none" ? { network: "none" as const } : {}),
+    cgroup: place.cgroup,
+    watch: layout.writable,
+    ...(place.ports ? { ports: { from: place.ports.from, to: place.ports.to, reserved: place.ports.reserved } } : {}),
   }
 }
 
@@ -273,11 +324,33 @@ export async function sessionCommand(plan: SandboxPlan, layout: SessionLayout, a
   if (plan.kind === "off") {
     const [bin, ...args] = argv
     if (!bin) throw new Error("No command to run")
-    return { command: bin, args, env: { PATH: process.env.PATH ?? SYSTEM_PATH, LANG: "C.UTF-8", ...layout.env, ...env } }
+    return { command: bin, args, env: { PATH: process.env.PATH ?? SYSTEM_PATH, LANG: "C.UTF-8", ...layout.env, ...env }, cgroup: null, ports: null }
   }
-  const policy = sessionPolicy(plan.host, plan.toolbox, layout, argv, env, options)
-  await writeFile(layout.policy, JSON.stringify(policy, null, 2), { mode: 0o600 })
-  return { command: plan.host.python, args: ["-I", "-S", plan.host.launcher, "--policy", layout.policy], env: { PATH: SYSTEM_PATH, LANG: "C.UTF-8" } }
+  const host = plan.host
+  const unit = `seyali-sbx-${randomBytes(8).toString("hex")}`
+  const place = placement(host.cgroup, unit)
+  if (!place) throw new SandboxUnavailable(host.cgroup.kind === "none" ? host.cgroup.reason : "The cloud sandbox has no cgroup for this run.")
+  const wantsPorts = options.network !== "none" && host.ports !== null && effectiveAbi(host) >= 4
+  const ports = wantsPorts && host.ports ? allocatePorts(host.ports) : null
+  if (wantsPorts && !ports) throw new SandboxUnavailable("Every port range for cloud runs is in use. Wait for a run to finish.")
+  const limits = { ...host.limits, ...options.limits }
+  try {
+    const policy = sessionPolicy(host, plan.toolbox, layout, argv, env, options, { cgroup: { path: place.path, create: place.create }, ports, limits })
+    await writeFile(layout.policy, JSON.stringify(policy, null, 2), { mode: 0o600 })
+  } catch (error) {
+    releasePorts(ports)
+    throw error
+  }
+  const run = ["run", "--policy", layout.policy]
+  const cgroup = { path: place.path, owned: place.create }
+  if (host.cgroup.kind === "systemd")
+    return { command: host.cgroup.run, args: [...systemdRunArgs(unit, limits), "--", host.launcher.path, ...run], env: { PATH: SYSTEM_PATH, LANG: "C.UTF-8", ...host.cgroup.env }, cgroup, ports }
+  return { command: host.launcher.path, args: run, env: { PATH: SYSTEM_PATH, LANG: "C.UTF-8" }, cgroup, ports }
+}
+
+export async function endSession(command: SessionCommand) {
+  releasePorts(command.ports)
+  if (command.cgroup) await killCgroup(command.cgroup)
 }
 
 export class SandboxUnavailable extends Error {}

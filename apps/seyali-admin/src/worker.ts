@@ -9,7 +9,7 @@ import type { Db } from "./db.ts"
 import { publicUrl } from "./den.ts"
 import { issueKey, revokeKey } from "./identity.ts"
 import { isRecord, parseJson, record, text } from "./json.ts"
-import { prepareLayout, sessionCommand, sessionLayout, writeSecret, type Sandbox } from "./sandbox.ts"
+import { endSession, prepareLayout, sessionCommand, sessionLayout, writeSecret, type Sandbox, type SessionCommand } from "./sandbox.ts"
 import { readSettings } from "./settings.ts"
 
 export type Exit = { code: number | null; error?: string }
@@ -49,7 +49,7 @@ export const spawnProcess: Spawn = (input) => {
   const child = spawnChild(input.command, [...input.args], { cwd: input.cwd, env: input.env, stdio: ["pipe", "pipe", "pipe"] })
   const exited = new Promise<Exit>((resolve) => {
     child.once("error", (error) => resolve({ code: null, error: error.message }))
-    child.once("close", (code) => resolve({ code }))
+    child.once("exit", (code) => resolve({ code }))
   })
   child.stdin.once("error", () => undefined)
   child.stdin.end(input.stdin)
@@ -159,6 +159,7 @@ export async function runCloudJob(db: Db, claimed: Claimed, options: WorkerOptio
   }
   const key = issueKey(db, { memberId: automation.owner_member_id, kind: "personal", name: "Seyali cloud worker", lifetimeMs: revision.maximum_runtime_ms + KEY_SLACK_MS })
   let workDir: string | null = null
+  let launched: SessionCommand | null = null
   const timers: NodeJS.Timeout[] = []
   let unregister: () => void = () => undefined
   try {
@@ -169,6 +170,7 @@ export async function runCloudJob(db: Db, claimed: Claimed, options: WorkerOptio
       PARAFRAMES_MODEL_BASE_URL: `${base}/v1`,
       PARAFRAMES_MODEL_API_KEY_FILE: keyFile,
     })
+    launched = command
     const child = (options.spawn ?? spawnProcess)({ command: command.command, args: command.args, cwd: layout.work, env: command.env, stdin: revision.instructions })
     const halt: { reason: StopReason | null } = { reason: null }
     const kill = (reason: StopReason) => {
@@ -188,7 +190,11 @@ export async function runCloudJob(db: Db, claimed: Claimed, options: WorkerOptio
       }, options.heartbeatMs ?? 10_000),
     )
     const output: Output = { text: "", messageId: null, inputTokens: null, outputTokens: null, cost: null, error: null }
-    const [exit, , stderr] = await Promise.all([child.exited, collect(child.stdout, (line) => readLine(output, line)), tail(child.stderr)])
+    const ended = child.exited.then(async (exit) => {
+      await endSession(command)
+      return exit
+    })
+    const [exit, , stderr] = await Promise.all([ended, collect(child.stdout, (line) => readLine(output, line)), tail(child.stderr)])
     const reason = halt.reason
     if (reason === "lease_lost") return
     if (reason === "cancelled") return finish("cancelled", { code: "cancelled", message: "Cancelled while it was running", retryable: false }, output)
@@ -202,6 +208,7 @@ export async function runCloudJob(db: Db, claimed: Claimed, options: WorkerOptio
   } finally {
     for (const timer of timers) clearTimeout(timer)
     unregister()
+    if (launched) await endSession(launched)
     revokeKey(db, key.record.id)
     if (workDir) await rm(workDir, { recursive: true, force: true }).catch((error: unknown) => options.onError?.(error))
   }

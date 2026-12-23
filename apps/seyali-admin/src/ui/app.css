@@ -60,3 +60,20 @@ label.field > span { color: var(--muted); padding-top: 5px; }
 .artifact-page #artifact-status { margin: 0; padding: 0 16px; }
 .artifact-page #artifact-status:empty { display: none; }
 .artifact-frame { display: block; width: 100%; height: 480px; border: 0; background: #fff; }
+nav a .badge { display: inline-block; min-width: 18px; margin-left: 6px; padding: 0 5px; border-radius: 9px; background: var(--danger); color: #fff; font-size: 11px; text-align: center; }
+.card { border-top: 1px solid var(--line); margin-top: 18px; }
+.notice { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin: 8px 0; white-space: pre-wrap; }
+.notice.warn { border-color: #f5d0a9; background: #fef4e6; }
+.aup { max-height: 260px; overflow: auto; background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 6px; }
+.errors:empty { display: none; }
+.errors { color: var(--danger); border: 1px solid #f3c1bb; background: #fdecea; border-radius: 6px; padding: 4px 12px; margin: 8px 0; }
+.pre { white-space: pre-wrap; }
+table.facts th { width: 200px; vertical-align: top; }
+.check { padding: 6px 0; border-bottom: 1px solid var(--line); }
+dialog { max-width: 640px; border: 1px solid var(--line); border-radius: 8px; }
+.aup h3 { font-size: 14px; margin: 4px 0 8px; }
+.aup h4 { font-size: 13px; margin: 12px 0 4px; }
+.aup p { margin: 0 0 8px; }
+.split > div { min-width: 0; }
+.scroll { overflow-x: auto; }
+td.flags { min-width: 220px; }

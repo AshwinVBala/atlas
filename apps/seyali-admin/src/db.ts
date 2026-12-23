@@ -544,6 +544,80 @@ const migrations: readonly string[] = [
   ALTER TABLE config_objects ADD COLUMN models TEXT NOT NULL DEFAULT '[]';
   CREATE UNIQUE INDEX plugins_builtin ON plugins (builtin) WHERE builtin IS NOT NULL;
   `,
+  `
+  CREATE TABLE cyber_applications (
+    id TEXT PRIMARY KEY,
+    applicant_member_id TEXT REFERENCES members(id) ON DELETE SET NULL,
+    applicant_email TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('submitted', 'needs_info', 'approved', 'rejected', 'expired', 'revoked')),
+    company_name TEXT NOT NULL,
+    website TEXT NOT NULL,
+    domain TEXT NOT NULL,
+    company_country TEXT NOT NULL,
+    applicant_country TEXT NOT NULL,
+    lead_name TEXT NOT NULL,
+    lead_role TEXT NOT NULL,
+    lead_email TEXT NOT NULL,
+    use_case TEXT NOT NULL,
+    systems TEXT NOT NULL,
+    systems_attested_at INTEGER NOT NULL,
+    models TEXT NOT NULL,
+    aup_version TEXT NOT NULL,
+    aup_sha256 TEXT NOT NULL,
+    aup_accepted_at INTEGER NOT NULL,
+    domain_token TEXT NOT NULL,
+    domain_verified_at INTEGER,
+    domain_checked_at INTEGER,
+    domain_check TEXT,
+    checklist TEXT NOT NULL DEFAULT '{}',
+    message TEXT,
+    decided_by TEXT,
+    decided_at INTEGER,
+    submitted_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX cyber_applications_status ON cyber_applications (status, submitted_at);
+  CREATE INDEX cyber_applications_applicant ON cyber_applications (applicant_member_id);
+
+  CREATE TABLE cyber_application_people (
+    application_id TEXT NOT NULL REFERENCES cyber_applications(id) ON DELETE CASCADE,
+    email TEXT NOT NULL COLLATE NOCASE,
+    member_id TEXT REFERENCES members(id) ON DELETE SET NULL,
+    PRIMARY KEY (application_id, email)
+  );
+
+  CREATE TABLE cyber_grants (
+    id TEXT PRIMARY KEY,
+    application_id TEXT NOT NULL REFERENCES cyber_applications(id) ON DELETE CASCADE,
+    email TEXT NOT NULL COLLATE NOCASE,
+    member_id TEXT REFERENCES members(id) ON DELETE SET NULL,
+    invited INTEGER NOT NULL DEFAULT 0,
+    model TEXT NOT NULL,
+    aup_version TEXT NOT NULL,
+    granted_by TEXT NOT NULL,
+    granted_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    renewed_at INTEGER,
+    revoked_at INTEGER,
+    revoked_by TEXT,
+    revoke_reason TEXT
+  );
+  CREATE INDEX cyber_grants_member ON cyber_grants (member_id);
+  CREATE INDEX cyber_grants_email ON cyber_grants (email);
+  CREATE INDEX cyber_grants_application ON cyber_grants (application_id);
+
+  CREATE TABLE cyber_grant_ips (
+    grant_id TEXT NOT NULL REFERENCES cyber_grants(id) ON DELETE CASCADE,
+    day INTEGER NOT NULL,
+    ip_hash TEXT NOT NULL,
+    PRIMARY KEY (grant_id, day, ip_hash)
+  );
+  CREATE INDEX cyber_grant_ips_day ON cyber_grant_ips (day);
+
+  INSERT OR IGNORE INTO roles (id, name, permissions, created_at)
+  VALUES ('role_cyber_reviewer', 'Cyber reviewer', '["cyber.review"]', CAST(strftime('%s', 'now') AS INTEGER) * 1000);
+  `,
 ]
 
 export function openDb(path: string): Db {

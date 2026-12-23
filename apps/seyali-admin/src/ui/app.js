@@ -32,9 +32,10 @@ function toast(message, error = false) {
 }
 
 class ApiError extends Error {
-  constructor(status, message) {
+  constructor(status, message, issues = []) {
     super(message)
     this.status = status
+    this.issues = issues
   }
 }
 
@@ -49,7 +50,7 @@ async function api(method, path, body) {
   const data = type.includes("json") ? await response.json() : await response.text()
   if (!response.ok) {
     const message = typeof data === "object" ? data.error + (data.issues ? `: ${data.issues.map((i) => `${i.path} ${i.message}`).join("; ")}` : "") : data
-    throw new ApiError(response.status, message)
+    throw new ApiError(response.status, message, typeof data === "object" && Array.isArray(data.issues) ? data.issues : [])
   }
   return data
 }
@@ -102,6 +103,8 @@ const PAGES = [
   { id: "artifacts", label: "Artifacts", permission: "library.manage", render: artifactsPage },
   { id: "connectors", label: "Connectors", permission: "connectors.manage", render: connectorsPage },
   { id: "automations", label: "Automations", permission: "automations.read", render: automationsPage },
+  { id: "cyber-review", label: "Cyber review", permission: "cyber.review", render: cyberReviewPage },
+  { id: "vetted-access", label: "Vetted access", permission: null, render: vettedAccessPage },
   { id: "keys", label: "My CLI keys", permission: null, render: myKeys },
 ]
 
@@ -118,6 +121,8 @@ async function render() {
   }
   const visible = PAGES.filter((page) => !page.permission || can(page.permission))
   const current = visible.find((page) => `#${page.id}` === location.hash) ?? visible[0]
+  const pending = can("cyber.review") ? (await api("GET", "/cyber-review/summary").catch(() => ({ pending: 0 }))).pending : 0
+  const badge = (page) => (page.id === "cyber-review" && pending ? el("span", { class: "badge", title: `${pending} waiting for review` }, pending) : null)
   const content = el("main", {}, el("h1", {}, current.label))
   root.replaceChildren(
     el(
@@ -127,7 +132,7 @@ async function render() {
         "nav",
         {},
         el("div", { class: "brand" }, "Seyali Admin Console"),
-        visible.map((page) => el("a", { href: `#${page.id}`, class: page === current ? "active" : "" }, page.label)),
+        visible.map((page) => el("a", { href: `#${page.id}`, class: page === current ? "active" : "" }, page.label, badge(page))),
         el("div", { class: "who" }, state.me.email, el("br"), `${state.me.role}`, el("br"), el("a", { href: "#", onclick: signOut }, "Sign out")),
       ),
       content,
@@ -278,7 +283,7 @@ async function roles(main) {
   const editable = can("roles.manage")
   const name = el("input", { placeholder: "e.g. Finance" })
   add(main, 
-    el("p", { class: "muted" }, "Owners hold every permission; admins hold all but owners.manage. Members hold what their roles grant."),
+    el("p", { class: "muted" }, "Owners hold every permission except cyber.review; admins hold all but owners.manage and cyber.review. Members hold what their roles grant. Only an owner gives cyber.review, and only to named people, not groups."),
     lock("roles.manage"),
     list.map((role) => {
       const boxes = permissions.filter((p) => p !== "owners.manage").map((permission) => el("label", { class: "row" }, el("input", { type: "checkbox", value: permission, checked: role.permissions.includes(permission), disabled: !editable }), permission))
@@ -305,6 +310,34 @@ async function policies(main) {
     el("h2", {}, "Models for everyone"),
     lock("models.manage"),
     modelForm(models.org, true, (body) => api("PUT", "/policies/models", body)),
+    el("h2", {}, "Vetted access"),
+    vettedSettings(await api("GET", "/settings")),
+  )
+}
+
+function vettedSettings(settings) {
+  const v = settings.vettedAccess
+  const editable = can("owners.manage")
+  const models = el("textarea", { placeholder: "e.g. seyali-cyber", disabled: !editable }, v.restrictedModels.join("\n"))
+  const number = (value, min) => el("input", { type: "number", min, value, disabled: !editable })
+  const grantDays = number(v.grantDays, 30)
+  const renewDays = number(v.renewWithinDays, 1)
+  const factor = number(v.spikeFactor, 1.5)
+  const minimum = number(v.spikeMinRequests, 1)
+  const addresses = number(v.maxDistinctIps, 1)
+  return el(
+    "div",
+    {},
+    el("p", { class: "muted" }, "Models listed here are served only to people a cyber reviewer approved, on top of the rules above. Everyone else gets a refusal that tells them how to apply under Vetted access. Changing this list needs an owner."),
+    field("Vetted-access only models", models),
+    field("Access lasts (days)", grantDays),
+    field("Renewal opens (days before expiry)", renewDays),
+    field("Flag a spike above (times the 7-day daily average)", factor),
+    field("Flag a spike only from (requests in 24 hours)", minimum),
+    field("Flag more network addresses than (in 7 days)", addresses),
+    editable
+      ? el("div", { class: "row" }, el("button", { class: "primary", onclick: () => act(() => api("PATCH", "/settings", { vettedAccess: { restrictedModels: lines(models.value), grantDays: Number(grantDays.value), renewWithinDays: Number(renewDays.value), spikeFactor: Number(factor.value), spikeMinRequests: Number(minimum.value), maxDistinctIps: Number(addresses.value) } }), "Vetted access saved") }, "Save vetted access"))
+      : el("div", { class: "locked" }, "Read only: only an owner can change vetted access."),
   )
 }
 
@@ -500,7 +533,7 @@ async function security(main) {
     const sandboxOn = el("input", { type: "checkbox", checked: sb.setting ?? sb.landlock?.available ?? false })
     add(main,
       el("h2", {}, "Cloud sandbox"),
-      el("p", { class: "muted" }, "Cloud sessions and cloud Automations run on this console's host, as the console's own user. The sandbox uses Landlock, part of the Linux kernel, so each run reads the system and the shared toolbox, writes only its own folder, private home and temporary folder, and cannot read other members' sessions, the console's database and keys, or the service user's home. Its network stays open, and it can still see and stop other processes of the console's user. While the sandbox is on but this host cannot run it, cloud runs fail with the reason instead of running unsandboxed."),
+      el("p", { class: "muted" }, "Cloud sessions and cloud Automations run on this console's host, as the console's own user. The sandbox uses Landlock and seccomp, parts of the Linux kernel, and a supervisor outside each run, so each run reads the system and the shared toolbox, writes only its own folder, private home and temporary folder, and cannot read other members' sessions, the console's database and keys, or the service user's home. Each run gets its own cgroup with memory, CPU, process and disk limits, cannot signal or change other runs or the console, and binds only its own ports. Its network stays open, and it can still see the names of other processes on the host. While the sandbox is on but this host cannot run it, cloud runs fail with the reason instead of running unsandboxed."),
       field("Sandbox cloud sessions", el("label", { class: "row" }, sandboxOn, "On")),
       field("Status", sandboxSummary(sb)),
       el("div", { class: "row" },
@@ -992,6 +1025,290 @@ async function myKeys(main) {
     keyTable(keys),
     el("div", { class: "row" }, name, el("button", { class: "primary", onclick: () => issueSecret("/me/keys", { name: name.value }) }, "Create CLI key")),
   )
+}
+
+// ---------- vetted access ----------
+
+const APPLICATION_STATUS = {
+  submitted: ["Waiting for review", ""],
+  needs_info: ["Needs more information", "warn"],
+  approved: ["Approved", "ok"],
+  rejected: ["Not approved", "bad"],
+  expired: ["Expired", "warn"],
+  revoked: ["Revoked", "bad"],
+}
+const GRANT_STATE = { active: ["Active", "ok"], expiring: ["Expiring soon", "warn"], expired: ["Expired", "bad"], revoked: ["Revoked", "bad"] }
+const chipFor = (table, key) => el("span", { class: `chip ${table[key]?.[1] ?? ""}` }, table[key]?.[0] ?? key)
+const day = (ms) => (ms ? new Date(ms).toLocaleDateString() : "")
+const FIELD_LABELS = {
+  companyName: "Legal company name",
+  website: "Website",
+  companyCountry: "Country of incorporation",
+  applicantCountry: "Your country",
+  "securityLead.name": "Security lead's name",
+  "securityLead.role": "Security lead's role",
+  "securityLead.email": "Security lead's work email",
+  useCase: "Use case",
+  systems: "Systems in scope",
+  systemsAuthorized: "Authorization",
+  people: "People who need access",
+  models: "Models",
+  aupAccepted: "Acceptable use policy",
+}
+
+function aupView(text) {
+  return el("div", { class: "aup", tabindex: 0 }, text.split(/\n{2,}/).map((block) => {
+    const heading = block.match(/^(#{1,3}) (.*)$/)
+    if (!heading) return el("p", {}, block)
+    return el(heading[1].length === 1 ? "h3" : "h4", {}, heading[2])
+  }))
+}
+
+function problems(error) {
+  if (!error.issues?.length) return el("p", {}, error.message)
+  return el("ul", {}, error.issues.map((issue) => el("li", {}, `${FIELD_LABELS[issue.path] ?? FIELD_LABELS[issue.path.split(".").slice(0, -1).join(".")] ?? issue.path}: ${issue.message}`)))
+}
+
+async function vettedAccessPage(main) {
+  const view = await api("GET", "/vetted-access")
+  add(main, el("p", { class: "muted" }, `Some models are offered only to security teams that ParaFrames has vetted, for defensive work on systems they own or are authorized to test. Your company applies once, a cyber reviewer checks the application, and the people it approves can use the model for ${view.grantDays} days, then renew.`))
+  if (!view.models.length) return add(main, el("p", { class: "muted" }, "No model needs vetted access in this organization."))
+  add(main,
+    el("h2", {}, "Models"),
+    el("table", {}, el("tr", {}, el("th", {}, "Model"), el("th", {}, "For you")), view.models.map((m) => el("tr", {}, el("td", {}, m.model), el("td", {}, m.status === "granted" ? el("span", { class: "chip ok" }, "Available") : el("span", { class: "chip warn" }, "Requires approval"))))),
+  )
+  if (view.grants.length)
+    add(main,
+      el("h2", {}, "Your access"),
+      el("table", {}, el("tr", {}, ["Model", "Company", "State", "Expires", ""].map((h) => el("th", {}, h))),
+        view.grants.map((g) => el("tr", {}, el("td", {}, g.model), el("td", {}, g.companyName), el("td", {}, chipFor(GRANT_STATE, g.state), g.revokeReason ? el("div", { class: "muted" }, g.revokeReason) : null), el("td", {}, day(g.expiresAt)), el("td", {}, g.renewable ? el("button", { class: "primary", onclick: () => renewDialog(view, g) }, "Renew") : null)))),
+      el("p", { class: "muted" }, `You can renew in the last ${view.renewWithinDays} days before access expires, and up to ${view.renewWithinDays} days after. After that, apply again.`),
+    )
+  const open = view.applications.find((a) => a.status === "submitted" || a.status === "needs_info")
+  for (const application of view.applications) add(main, applicationCard(view, application))
+  if (open) return
+  if (view.applications.length) add(main, el("details", { class: "card" }, el("summary", {}, el("b", {}, "Apply again")), applicationForm(view, null)))
+  else add(main, el("h2", {}, "Apply for vetted access"), applicationForm(view, null))
+}
+
+function applicationCard(view, a) {
+  const editing = sessionStorage.getItem("seyali-vetted-edit") === a.id
+  const editable = a.status === "submitted" || a.status === "needs_info"
+  const card = el("section", { class: "card" },
+    el("h2", {}, a.companyName, " ", chipFor(APPLICATION_STATUS, a.status)),
+    el("p", { class: "muted" }, `Submitted ${date(a.submittedAt)} for ${a.models.join(", ")}. People: ${a.people.map((p) => `${p.email}${p.member ? "" : " (invited)"}`).join(", ")}.`),
+    a.message ? el("div", { class: a.status === "needs_info" ? "notice warn" : "notice" }, el("b", {}, a.status === "needs_info" ? "The reviewer asks: " : "Reason: "), a.message) : null,
+    editable || a.domainVerifiedAt ? domainBox(a, `/vetted-access/applications/${a.id}/verify-domain`) : null,
+    editable && !editing ? el("div", { class: "row" }, el("button", { onclick: () => { sessionStorage.setItem("seyali-vetted-edit", a.id); void render() } }, a.status === "needs_info" ? "Answer and resubmit" : "Edit application")) : null,
+  )
+  if (editable && editing) add(card, applicationForm(view, a))
+  return card
+}
+
+function domainBox(a, checkPath) {
+  return el("div", {},
+    a.domainVerifiedAt
+      ? el("p", {}, el("span", { class: "chip ok" }, "Domain verified"), ` ${a.domain} on ${date(a.domainVerifiedAt)}`)
+      : el("p", {}, el("span", { class: "chip warn" }, "Domain not verified"), ` Add this TXT record to the DNS for ${a.domain}, then check it.`),
+    el("pre", { class: "secret" }, `Name:  ${a.dnsRecord.name}\nType:  TXT\nValue: ${a.dnsRecord.value}`),
+    a.domainCheck ? el("p", { class: "muted" }, `Last check ${date(a.domainCheckedAt)}: ${a.domainCheck}`) : null,
+    el("div", { class: "row" }, el("button", { onclick: () => act(async () => toast((await api("POST", checkPath)).message)) }, "Check DNS now")),
+  )
+}
+
+function applicationForm(view, e) {
+  const place = (value) => el("select", {}, el("option", { value: "" }, "Choose"), view.places.map((p) => el("option", { value: p.code, selected: p.code === value }, p.name)))
+  const input = (value, attrs = {}) => el("input", { value: value ?? "", ...attrs })
+  const company = input(e?.companyName, { maxlength: 200, placeholder: "As registered" })
+  const website = input(e?.website, { placeholder: "https://example.com" })
+  const companyCountry = place(e?.companyCountry)
+  const applicantCountry = place(e?.applicantCountry)
+  const leadName = input(e?.securityLead.name, { maxlength: 120 })
+  const leadRole = input(e?.securityLead.role, { maxlength: 120, placeholder: "e.g. Head of Security" })
+  const leadEmail = input(e?.securityLead.email, { type: "email", placeholder: "At the company's domain" })
+  const counter = el("div", { class: "muted" })
+  const useCase = el("textarea", { maxlength: 4000, placeholder: "What the team will use the model for, on which kind of work, and why it needs this model", oninput: () => (counter.textContent = `${useCase.value.length} of 4,000 characters`) }, e?.useCase ?? "")
+  counter.textContent = `${useCase.value.length} of 4,000 characters`
+  const systems = el("textarea", { maxlength: 4000, placeholder: "Domains, applications, repositories or networks, one per line" }, e?.systems ?? "")
+  const authorized = el("input", { type: "checkbox", checked: Boolean(e) })
+  const people = el("textarea", { placeholder: "One work email per line" }, (e ? e.people.map((p) => p.email) : [state.me.email]).join("\n"))
+  const models = view.models.map((m) => el("input", { type: "checkbox", value: m.model, checked: e ? e.models.includes(m.model) : true }))
+  const accept = el("input", { type: "checkbox" })
+  const errors = el("div", { class: "errors", role: "alert" })
+  const submit = async () => {
+    const body = {
+      companyName: company.value,
+      website: website.value,
+      companyCountry: companyCountry.value,
+      applicantCountry: applicantCountry.value,
+      securityLead: { name: leadName.value, role: leadRole.value, email: leadEmail.value },
+      useCase: useCase.value,
+      systems: systems.value,
+      systemsAuthorized: authorized.checked,
+      people: lines(people.value),
+      models: models.filter((box) => box.checked).map((box) => box.value),
+      aupVersion: view.aup.version,
+      aupAccepted: accept.checked,
+    }
+    try {
+      await api(e ? "PUT" : "POST", e ? `/vetted-access/applications/${e.id}` : "/vetted-access/applications", body)
+      sessionStorage.removeItem("seyali-vetted-edit")
+      toast(e ? "Application resubmitted" : "Application submitted")
+      await render()
+    } catch (error) {
+      errors.replaceChildren(problems(error))
+      errors.scrollIntoView({ block: "nearest" })
+    }
+  }
+  return el("div", { class: "form" },
+    field("Legal company name", company),
+    field("Company website", website),
+    field("Country of incorporation", companyCountry),
+    field("Your country", applicantCountry),
+    field("Security lead's name", leadName),
+    field("Security lead's role", leadRole),
+    field("Security lead's work email", leadEmail),
+    field("Use case", el("div", {}, useCase, counter)),
+    field("Systems in scope", systems),
+    field("Authorization", el("label", { class: "row" }, authorized, "The company owns these systems or is authorized in writing to test them")),
+    field("People who need access", el("div", {}, people, el("div", { class: "muted" }, "Everyone needs an email at the company's domain. People who are not members yet get access once they sign in with that email."))),
+    field("Models", el("div", {}, models.map((box) => el("label", { class: "row" }, box, box.value)))),
+    field(`Acceptable use policy, version ${view.aup.version}`, el("div", {}, aupView(view.aup.text), el("label", { class: "row" }, accept, "I accept this policy for the company and everyone listed"))),
+    el("p", { class: "muted" }, view.monitoring),
+    errors,
+    el("div", { class: "row" },
+      el("button", { class: "primary", onclick: submit }, e ? "Resubmit application" : "Submit application"),
+      e ? el("button", { onclick: () => { sessionStorage.removeItem("seyali-vetted-edit"); void render() } }, "Cancel") : null,
+    ),
+  )
+}
+
+function renewDialog(view, grant) {
+  const boxes = [
+    "The company is still authorized to test the systems in scope",
+    "The use case has not changed",
+    `I accept the acceptable use policy, version ${view.aup.version}`,
+  ].map((label) => [el("input", { type: "checkbox" }), label])
+  const errors = el("div", { class: "errors", role: "alert" })
+  const dialog = el("dialog", {},
+    el("h2", {}, `Renew access to ${grant.model}`),
+    aupView(view.aup.text),
+    boxes.map(([box, label]) => el("label", { class: "row" }, box, label)),
+    errors,
+    el("div", { class: "row" },
+      el("button", { class: "primary", onclick: async () => {
+        try {
+          await api("POST", `/vetted-access/grants/${grant.id}/renew`, { stillAuthorized: boxes[0][0].checked, useCaseUnchanged: boxes[1][0].checked, aupAccepted: boxes[2][0].checked, aupVersion: view.aup.version })
+          dialog.close()
+          toast("Access renewed")
+          await render()
+        } catch (error) {
+          errors.replaceChildren(problems(error))
+        }
+      } }, "Renew for another year"),
+      el("button", { onclick: () => dialog.close() }, "Cancel"),
+    ),
+  )
+  document.body.append(dialog)
+  dialog.showModal()
+}
+
+const CYBER_FILTERS = ["submitted", "needs_info", "approved", "rejected", "expired", "revoked", "all"]
+
+async function cyberReviewPage(main) {
+  const filter = sessionStorage.getItem("seyali-cyber-filter") ?? "submitted"
+  const [{ applications }, { grants }] = await Promise.all([api("GET", `/cyber-review/applications${filter === "all" ? "" : `?status=${filter}`}`), api("GET", "/cyber-review/grants")])
+  const selected = applications.find((a) => a.id === sessionStorage.getItem("seyali-cyber-app")) ?? applications[0]
+  const statusFilter = el("select", { onchange: (event) => { sessionStorage.setItem("seyali-cyber-filter", event.target.value); void render() } },
+    CYBER_FILTERS.map((value) => el("option", { value, selected: value === filter }, value === "all" ? "All applications" : APPLICATION_STATUS[value][0])))
+  const side = el("div", { class: "list" },
+    el("div", { class: "row" }, statusFilter),
+    applications.length
+      ? applications.map((a) => el("a", { href: "#cyber-review", class: a === selected ? "active" : "", onclick: () => { sessionStorage.setItem("seyali-cyber-app", a.id); void render() } }, el("div", {}, a.companyName), el("div", { class: "muted" }, `${a.domain}, ${day(a.submittedAt)}`), chipFor(APPLICATION_STATUS, a.status)))
+      : el("p", { class: "muted" }, "No applications with this status."),
+  )
+  const detail = el("div", {}, selected ? await reviewDetail(selected.id) : null)
+  add(main,
+    el("p", { class: "muted" }, "Check each application against the checklist before approving. Monitoring shows usage metadata only: no prompts, responses, file names or findings are kept."),
+    el("div", { class: "split" }, side, detail),
+    el("h2", {}, "Access and usage"),
+    grantsTable(grants, true),
+  )
+}
+
+async function reviewDetail(id) {
+  const { application: a } = await api("GET", `/cyber-review/applications/${id}`)
+  const open = a.status === "submitted" || a.status === "needs_info"
+  const pre = (text) => el("div", { class: "pre" }, text)
+  const people = a.people.map((p) => el("input", { type: "checkbox", value: p.email, checked: true }))
+  const reason = el("textarea", { placeholder: "Shown to the applicant" })
+  const allDone = a.checklist.every((item) => item.done)
+  const path = `/cyber-review/applications/${a.id}`
+  return el("div", {},
+    el("h2", {}, a.companyName, " ", chipFor(APPLICATION_STATUS, a.status)),
+    el("table", { class: "facts" },
+      [
+        ["Legal name", a.companyName],
+        ["Website", el("a", { href: a.website.startsWith("http") ? a.website : `https://${a.website}`, target: "_blank", rel: "noopener noreferrer" }, a.website)],
+        ["Country of incorporation", a.companyCountryName],
+        ["Applicant", `${a.applicantEmail}, in ${a.applicantCountryName}`],
+        ["Security lead", `${a.securityLead.name}, ${a.securityLead.role}, ${a.securityLead.email}`],
+        ["Use case", pre(a.useCase)],
+        ["Systems in scope", pre(a.systems)],
+        ["Authorization attested", date(a.systemsAttestedAt)],
+        ["Models", a.models.join(", ")],
+        ["People", a.people.map((p) => el("span", { class: "chip" }, p.member ? p.email : `${p.email} (invited)`))],
+        ["Policy accepted", `Version ${a.aupVersion}, ${date(a.aupAcceptedAt)}`],
+        ["Submitted", date(a.submittedAt)],
+        a.decidedAt ? ["Decided", `${a.decidedBy ?? ""}, ${date(a.decidedAt)}`] : null,
+      ].filter(Boolean).map(([label, value]) => el("tr", {}, el("th", {}, label), el("td", {}, value))),
+    ),
+    a.message ? el("div", { class: "notice" }, el("b", {}, a.status === "needs_info" ? "You asked: " : "Reason given: "), a.message) : null,
+    el("h2", {}, "Automatic checks"),
+    el("table", {}, a.checks.map((check) => el("tr", {}, el("td", {}, check.ok ? el("span", { class: "chip ok" }, "Passed") : el("span", { class: "chip bad" }, "Not yet")), el("td", {}, check.label), el("td", { class: "muted" }, check.detail)))),
+    domainBox(a, `${path}/verify-domain`),
+    el("h2", {}, "Reviewer checklist"),
+    el("div", {}, a.checklist.map((item) => el("div", { class: "check" },
+      el("label", { class: "row" },
+        el("input", { type: "checkbox", checked: Boolean(item.done), disabled: !open, onchange: (event) => act(() => api("PUT", `${path}/checklist`, { item: item.id, checked: event.target.checked })) }),
+        item.label),
+      item.id === "sanctionsScreened" ? el("div", { class: "muted" }, "Search each name yourself; Seyali never sends names to a sanctions service. ", el("a", { href: a.sanctionsSearchUrl, target: "_blank", rel: "noopener noreferrer" }, "Open OFAC Sanctions List Search")) : null,
+      item.done ? el("div", { class: "muted" }, `Checked by ${item.done.by} on ${date(item.done.at)}`) : null,
+    ))),
+    open ? el("div", {},
+      el("h2", {}, "Decision"),
+      field("Who gets access", el("div", {}, people.map((box) => el("label", { class: "row" }, box, box.value)))),
+      el("div", { class: "row" },
+        el("button", { class: "primary", disabled: a.status !== "submitted" || !allDone || !a.domainVerifiedAt, title: allDone && a.domainVerifiedAt ? "" : "Complete the checklist and verify the domain first", onclick: () => confirm(`Approve ${a.companyName} for ${a.models.join(", ")}?`) && act(() => api("POST", `${path}/approve`, { people: people.filter((box) => box.checked).map((box) => box.value) }), "Approved") }, "Approve"),
+      ),
+      field("Message or reason", reason),
+      el("div", { class: "row" },
+        a.status === "submitted" ? el("button", { onclick: () => act(() => api("POST", `${path}/request-info`, { message: reason.value }), "Sent to the applicant") }, "Ask for more information") : null,
+        el("button", { class: "danger", onclick: () => confirm("Reject this application? The applicant sees your reason.") && act(() => api("POST", `${path}/reject`, { reason: reason.value }), "Rejected") }, "Reject"),
+      ),
+    ) : null,
+    a.status === "approved" || a.status === "expired" ? el("div", { class: "row" }, el("button", { class: "danger", onclick: () => { const why = prompt("Why are you revoking everyone's access? The applicant sees this reason."); if (why) void act(() => api("POST", `${path}/revoke`, { reason: why }), "Access revoked") } }, "Revoke all access")) : null,
+    a.grants.length ? el("div", {}, el("h2", {}, "Grants"), grantsTable(a.grants, false)) : null,
+  )
+}
+
+function grantsTable(grants, showApplication) {
+  if (!grants.length) return el("p", { class: "muted" }, "No grants yet.")
+  const n = (value) => el("td", { class: "num" }, Number(value ?? 0).toLocaleString())
+  return el("div", { class: "scroll" }, el("table", {},
+    el("tr", {}, ["Person", "Model", "State", "Expires", "Requests", "Tokens in", "Tokens out", "Days active", "Scans", "Last used", "Addresses, 7 days", "Flags", ""].map((h) => el("th", {}, h))),
+    grants.map((g) => el("tr", {},
+      el("td", {}, g.email, g.invited ? el("div", { class: "muted" }, "invited") : null, showApplication ? el("div", { class: "muted" }, el("a", { href: "#cyber-review", onclick: () => { sessionStorage.setItem("seyali-cyber-app", g.applicationId); sessionStorage.setItem("seyali-cyber-filter", "all"); void render() } }, "application")) : null),
+      el("td", {}, g.model),
+      el("td", {}, chipFor(GRANT_STATE, g.state)),
+      el("td", {}, day(g.expiresAt)),
+      n(g.usage?.requests), n(g.usage?.inputTokens), n(g.usage?.outputTokens), n(g.usage?.daysActive), n(g.usage?.scans),
+      el("td", {}, date(g.usage?.lastUsedAt) || "never"),
+      n(g.usage?.distinctIps7d),
+      el("td", { class: "flags" }, (g.usage?.flags ?? []).map((flag) => el("span", { class: "chip bad", title: flag.message }, flag.kind === "spike" ? "Spike" : "Many addresses")), (g.usage?.flags ?? []).map((flag) => el("div", { class: "muted" }, flag.message))),
+      el("td", {}, g.state === "revoked" ? el("span", { class: "muted" }, g.revokeReason ?? "") : el("button", { class: "danger", onclick: () => { const why = prompt(`Why are you revoking ${g.email}'s access to ${g.model}? They see this reason.`); if (why) void act(() => api("POST", `/cyber-review/grants/${g.id}/revoke`, { reason: why }), "Access revoked") } }, "Revoke")),
+    )),
+  ))
 }
 
 void render()
