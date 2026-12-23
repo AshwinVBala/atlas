@@ -234,7 +234,7 @@ public struct HandoffGit: Sendable {
         } else {
             let environment = ProcessInfo.processInfo.environment
             let config = environment["XDG_CONFIG_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
-                ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config")
+                ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".config")
             files.append(config.appendingPathComponent("git/ignore"))
         }
         var patterns: [String] = []
@@ -250,6 +250,9 @@ public struct HandoffGit: Sendable {
     }
 
     func run(_ arguments: [String], in folder: URL) throws -> Data {
+        #if os(iOS)
+        throw HandoffFailure.io("git can't run on this device.")
+        #else
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
@@ -269,5 +272,6 @@ public struct HandoffGit: Sendable {
             throw HandoffFailure.io("git \(arguments.first ?? "") failed with status \(process.terminationStatus).")
         }
         return data
+        #endif
     }
 }
