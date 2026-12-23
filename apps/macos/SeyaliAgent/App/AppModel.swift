@@ -34,13 +34,19 @@ final class AppModel {
     let remote = RemoteAccess()
     /// Sessions that continue in the cloud while this Mac is away, and come back.
     let handoff = HandoffController()
+    /// What the open folder brings from Claude Code, Codex, Cursor and GitHub Copilot.
+    let imports: ImportedSetupModel
 
     @ObservationIgnored private let webSignIn = WebSignIn()
 
     init() {
         chat = ChatModel(engine: engine)
+        imports = ImportedSetupModel(engine: engine)
         remote.attach(engine: engine, chat: chat, models: { [weak self] in self?.modelOptions ?? [] })
         handoff.attach(engine: engine, chat: chat, remote: remote)
+        imports.onChange = { [weak self] in
+            Task { await self?.chat.refreshCommands() }
+        }
         remote.onSignedOut = { [weak self] in
             Task { await self?.finishSignOut(revoke: false, message: "Your sign-in has ended. Sign in again.") }
         }
@@ -216,6 +222,7 @@ final class AppModel {
         remote.signedOut()
         engine.stop()
         chat.reset()
+        imports.reset()
         artifacts.reset()
         automations.reset()
         usage.reset()
@@ -250,6 +257,7 @@ enum AppRoute: Hashable {
 /// The pages of Settings, in the order of its navigation.
 enum SettingsPage: String, CaseIterable, Identifiable, Hashable {
     case preferences
+    case imported
     case account
     case usage
 
@@ -258,6 +266,7 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable {
     var title: String {
         switch self {
         case .preferences: return "Preferences"
+        case .imported: return "Imported setup"
         case .account: return "Account"
         case .usage: return "Usage"
         }
@@ -266,6 +275,7 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable {
     var icon: String {
         switch self {
         case .preferences: return "slider.horizontal.3"
+        case .imported: return "square.and.arrow.down.on.square"
         case .account: return "person.crop.circle"
         case .usage: return "gauge.with.dots.needle.33percent"
         }

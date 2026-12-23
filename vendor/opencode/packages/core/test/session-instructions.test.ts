@@ -15,6 +15,7 @@ import { Image } from "@opencode/core/image"
 import { Location } from "@opencode/core/location"
 import { FileAccess } from "@opencode/core/file-access"
 import { InstructionDiscovery } from "@opencode/core/instruction-discovery"
+import { ImportedSetupService } from "@opencode/core/imported/index"
 import { Environment } from "@opencode/core/environment/index"
 import { Machines } from "@opencode/core/machine/machines"
 import { Model } from "@opencode/core/model"
@@ -56,6 +57,7 @@ const readToolNode = makeLocationNode({
     Permission.node,
     SessionInstructions.node,
     InstructionDiscovery.node,
+    ImportedSetupService.node,
     Skill.node,
     FSUtil.node,
     Environment.node,
@@ -201,6 +203,38 @@ describe("SessionInstructions", () => {
       expect(secondInjected[1]!.description).toBe(`Loaded ${path.relative(dir, otherPath)}`)
       expect(secondInjected[1]!.metadata).toEqual({ instruction: { paths: [otherPath] } })
       expect(secondInjected.some((message) => message.text.includes("root-instructions"))).toBe(false)
+    }),
+  )
+
+  it.live("attaches Cursor and Copilot rules scoped to file patterns once, when a matching file is read", () =>
+    Effect.gen(function* () {
+      const location = yield* Location.Service
+      const dir = location.directory
+      const cursorRule = path.resolve(dir, ".cursor", "rules", "tests.mdc")
+      const copilotRule = path.resolve(dir, ".github", "instructions", "styles.instructions.md")
+      yield* mkdir(path.dirname(cursorRule))
+      yield* mkdir(path.dirname(copilotRule))
+      yield* mkdir(path.resolve(dir, "src"))
+      yield* writeAgents(cursorRule, "---\ndescription: Test style\nglobs: *.test.ts\nalwaysApply: false\n---\nUse table tests.")
+      yield* writeAgents(copilotRule, '---\napplyTo: "src/**/*.css"\n---\nUse custom properties.')
+      yield* writeAgents(path.resolve(dir, "src", "sum.test.ts"), "test body")
+      yield* writeAgents(path.resolve(dir, "src", "other.test.ts"), "test body")
+      yield* writeAgents(path.resolve(dir, "src", "sum.ts"), "code")
+
+      const session = yield* Session.Service
+      const registry = yield* Tool.Service
+      const sessionID = (yield* session.create({ location: Location.Ref.make({ directory: dir }) })).id
+      yield* executeTool(registry, readCall(sessionID, "call-code", "src/sum.ts"))
+      expect(yield* synthetics(sessionID)).toHaveLength(0)
+
+      yield* executeTool(registry, readCall(sessionID, "call-test", "src/sum.test.ts"))
+      const injected = yield* synthetics(sessionID)
+      expect(injected).toHaveLength(1)
+      expect(injected[0]!.text).toBe(`Instructions from: ${cursorRule}\nUse table tests.`)
+      expect(injected[0]!.metadata).toEqual({ instruction: { paths: [cursorRule] } })
+
+      yield* executeTool(registry, readCall(sessionID, "call-again", "src/other.test.ts"))
+      expect(yield* synthetics(sessionID)).toHaveLength(1)
     }),
   )
 

@@ -8,6 +8,7 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { Flag } from "../../flag.js"
 import { FileAccess } from "../../file-access.js"
 import { InstructionDiscovery } from "../../instruction-discovery.js"
+import { ImportedSetupService } from "../../imported/index.js"
 import { Permission } from "../../permission.js"
 import { SessionInstructions } from "../../session/instructions.js"
 import { AbsolutePath } from "../../schema.js"
@@ -53,6 +54,7 @@ export const Plugin = {
     const currentWorkingDirectory = yield* Environment.workingDirectoryResolver
     const flags = yield* Flag.Service
     const discovery = yield* InstructionDiscovery.Service
+    const imported = yield* ImportedSetupService.Service
 
     yield* ctx.tool
       .transform((editor) =>
@@ -171,6 +173,9 @@ export const Plugin = {
                   Effect.catch(() => Effect.void),
                   Effect.catchDefect(() => Effect.void),
                 )
+              // Cursor, Copilot and Windsurf rules scoped to file patterns attach when a matching file is read.
+              if (result.target.environment.id === environment.id && result.content.type !== "directory")
+                yield* imported.attach({ sessionID: context.sessionID, file: result.target.absolute })
               return { output: result.content, path: result.path }
             }).pipe(
               Effect.flatMap((result) => {

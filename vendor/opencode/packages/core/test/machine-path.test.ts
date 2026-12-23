@@ -16,6 +16,7 @@ import { Flag } from "@opencode/core/flag"
 import { Formatter } from "@opencode/core/formatter"
 import { Image } from "@opencode/core/image"
 import { InstructionDiscovery } from "@opencode/core/instruction-discovery"
+import { ImportedSetupService } from "@opencode/core/imported/index"
 import { Job } from "@opencode/core/job"
 import { Location } from "@opencode/core/location"
 import { Machine } from "@opencode/core/machine/index"
@@ -89,6 +90,7 @@ const toolPlugins = makeLocationNode({
     FSUtil.node,
     Image.node,
     InstructionDiscovery.node,
+    ImportedSetupService.node,
     Job.node,
     Location.node,
     Permission.node,

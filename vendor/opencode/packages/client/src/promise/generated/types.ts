@@ -491,6 +491,10 @@ export type ConfigModelReasoning =
 
 export type ConfigShellOption = { path: string; name: string; acceptable: boolean }
 
+export type ImportedSetupTool = "claude-code" | "codex" | "cursor" | "copilot" | "vscode" | "windsurf"
+
+export type ImportedSetupScope = "project" | "user"
+
 export type LocationPublicRef = { directory: AbsolutePath }
 
 export type FileSystemWrite = { path: AbsolutePath }
@@ -610,6 +614,7 @@ export type SkillInfo = {
   name: SkillName
   description?: string
   autoinvoke?: boolean
+  models?: Array<string>
   path: AbsolutePath
   content: string
 }
@@ -1264,6 +1269,59 @@ export type ConfigModelCapabilities = {
   output?: Array<string>
   temperature?: boolean
   reasoning?: ConfigModelReasoning
+}
+
+export type ImportedSetupRule = {
+  tool: ImportedSetupTool
+  path: string
+  rule: string
+  status: "active" | "skipped"
+  denies: Array<string>
+  reason?: string
+}
+
+export type ImportedSetupInstruction = {
+  path: string
+  tool: ImportedSetupTool
+  scope: ImportedSetupScope
+  kind: "always" | "glob" | "on-request"
+  status: "active" | "listed" | "duplicate" | "skipped"
+  description?: string
+  globs?: Array<string>
+  importedBy?: string
+  reason?: string
+}
+
+export type ImportedSetupSkill = {
+  name: string
+  tool: ImportedSetupTool
+  scope: ImportedSetupScope
+  path: string
+  status: "active" | "blocked"
+  reason?: string
+}
+
+export type ImportedSetupCommand = {
+  name: string
+  tool: ImportedSetupTool
+  scope: ImportedSetupScope
+  path: string
+  status: "active" | "duplicate"
+  reason?: string
+}
+
+export type ImportedSetupServer = {
+  id: string
+  name: string
+  tools: Array<ImportedSetupTool>
+  scope: ImportedSetupScope
+  path: string
+  transport: "local" | "remote"
+  summary: string
+  variables: Array<string>
+  status: "on" | "off" | "blocked" | "unavailable"
+  decided: boolean
+  reason?: string
 }
 
 export type SessionMessageLocationSwitched = {
@@ -2669,6 +2727,15 @@ export type PushDevice = {
   paused: boolean
   sessions: { [x: string]: PushBell }
   time: { created: number; updated: number }
+}
+
+export type ImportedSetupSummary = {
+  directory: string
+  instructions: Array<ImportedSetupInstruction>
+  skills: Array<ImportedSetupSkill>
+  commands: Array<ImportedSetupCommand>
+  servers: Array<ImportedSetupServer>
+  permissions: Array<ImportedSetupRule>
 }
 
 export type SessionInboxMove = {
@@ -5612,6 +5679,20 @@ export type ExperimentalConfigUpdateInput = {
 }
 
 export type ExperimentalConfigUpdateOutput = void
+
+export type ExperimentalConfigImportedListInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+}
+
+export type ExperimentalConfigImportedListOutput = ImportedSetupSummary
+
+export type ExperimentalConfigImportedDecideInput = {
+  readonly id: string
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly enabled: boolean
+}
+
+export type ExperimentalConfigImportedDecideOutput = ImportedSetupServer
 
 /** @deprecated Use `ExperimentalSessionStatsInput`. Removed in the next minor. */
 export type SessionStatsInput = ExperimentalSessionStatsInput

@@ -24,6 +24,7 @@ import { Bus } from "@opencode/core/bus"
 import { Event } from "@opencode/schema/event"
 import { EventTable } from "@opencode/core/event/sql"
 import { InstructionDiscovery } from "@opencode/core/instruction-discovery"
+import { ImportedSetupService } from "@opencode/core/imported/index"
 import { Instance } from "@opencode/core/instance/service"
 import { Instructions } from "@opencode/core/instructions/index"
 import { InstructionBuiltIns } from "@opencode/core/instructions/builtins"
@@ -170,6 +171,9 @@ const it = testEffect(
       InstructionBuiltIns.node.replace(builtins),
       InstructionDiscovery.node.replace(discovery),
       SkillInstructions.node.replace(skills),
+      ImportedSetupService.node.replace(
+        Layer.mock(ImportedSetupService.Service, { instructions: () => Effect.succeed(Instructions.empty), attach: () => Effect.void }),
+      ),
       ReferenceInstructions.node.replace(references),
       McpInstructions.node.replace(mcp),
       PluginSupervisor.node.replace(Layer.empty),

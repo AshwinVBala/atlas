@@ -24,6 +24,8 @@ final class ChatModel {
     /// Every pending request the engine is waiting on, across sessions.
     private(set) var permissions: [PermissionRequest] = []
     private(set) var engineModels: [EngineModel] = []
+    /// Commands the engine offers in the active folder, run when a message starts with `/name`.
+    private(set) var commandNames: Set<String> = []
     /// The composer's model: the person's pick, else the open session's, their last pick, or the organization default.
     private(set) var modelChoice = ModelChoice()
     var draft: String = ""
@@ -120,6 +122,7 @@ final class ChatModel {
         transcript = nil
         permissions = []
         engineModels = []
+        commandNames = []
         modelChoice = ModelChoice()
         draft = ""
         attachments = []
@@ -139,6 +142,7 @@ final class ChatModel {
         Task {
             await refreshAllSessions()
             await refreshModels()
+            await refreshCommands()
             loadSelected()
         }
     }
@@ -189,6 +193,7 @@ final class ChatModel {
             onSessionsChanged?()
         }
         if event.changesModels { Task { await refreshModels() } }
+        if event.changesCommands, event.directory == nil || event.directory == folder { Task { await refreshCommands() } }
     }
 
     /// Refreshes the sessions of the workspace the event happened in, a moment later so a burst of events loads once.
@@ -348,7 +353,17 @@ final class ChatModel {
         Task {
             if let active = active { await refreshSessions(in: active) }
             await refreshModels()
+            await refreshCommands()
         }
+    }
+
+    /// Reads the commands for the active folder, including the ones the engine imports from other agents.
+    func refreshCommands() async {
+        guard let client = engine.client, let directory = folder else {
+            commandNames = []
+            return
+        }
+        if let names = try? await client.commands(directory: directory) { commandNames = Set(names) }
     }
 
     private func save(_ list: WorkspaceList) {
@@ -704,7 +719,11 @@ final class ChatModel {
             attachments = []
             attachmentProblem = nil
             do {
-                try await client.prompt(sessionID: id, text: text, files: images.map(\.promptFile))
+                if images.isEmpty, let command = SlashCommand.parse(text, known: commandNames) {
+                    try await client.runCommand(sessionID: id, name: command.name, arguments: command.arguments)
+                } else {
+                    try await client.prompt(sessionID: id, text: text, files: images.map(\.promptFile))
+                }
             } catch {
                 if draft.isEmpty { draft = text }
                 if attachments.isEmpty { attachments = images }

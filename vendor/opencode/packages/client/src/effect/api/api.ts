@@ -49,6 +49,7 @@ import type { Vcs } from "@opencode/schema/vcs"
 import type { WebSearch } from "@opencode/schema/websearch"
 import type { UsageLimits } from "@opencode/schema/usage-limits"
 import type { Config } from "@opencode/schema/config"
+import type { ImportedSetup } from "@opencode/schema/imported-setup"
 
 export type ServerInfoOutput = {
   readonly version: string
@@ -3234,8 +3235,30 @@ export type ExperimentalConfigUpdateOperation<E = never> = (
   input?: ExperimentalConfigUpdateInput,
 ) => Effect.Effect<ExperimentalConfigUpdateOutput, E>
 
+export type ExperimentalConfigImportedListInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+}
+export type ExperimentalConfigImportedListOutput = ImportedSetup.Summary
+export type ExperimentalConfigImportedListOperation<E = never> = (
+  input?: ExperimentalConfigImportedListInput,
+) => Effect.Effect<ExperimentalConfigImportedListOutput, E>
+
+export type ExperimentalConfigImportedDecideInput = {
+  readonly id: string
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly enabled: boolean
+}
+export type ExperimentalConfigImportedDecideOutput = ImportedSetup.Server
+export type ExperimentalConfigImportedDecideOperation<E = never> = (
+  input: ExperimentalConfigImportedDecideInput,
+) => Effect.Effect<ExperimentalConfigImportedDecideOutput, E>
+
 export interface ExperimentalConfigApi<E = never> {
   readonly update: ExperimentalConfigUpdateOperation<E>
+  readonly imported: {
+    readonly list: ExperimentalConfigImportedListOperation<E>
+    readonly decide: ExperimentalConfigImportedDecideOperation<E>
+  }
 }
 
 /** @deprecated Use `ExperimentalSessionStatsInput`. Removed in the next minor. */

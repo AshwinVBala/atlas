@@ -9,6 +9,7 @@ import { Flag } from "@opencode/core/flag"
 import { Formatter } from "@opencode/core/formatter"
 import { InstructionBuiltIns } from "@opencode/core/instructions/builtins"
 import { InstructionDiscovery } from "@opencode/core/instruction-discovery"
+import { ImportedSetupService } from "@opencode/core/imported/index"
 import { Instructions } from "@opencode/core/instructions/index"
 import { Location } from "@opencode/core/location"
 import { Mcp } from "@opencode/core/mcp/index"
@@ -72,6 +73,9 @@ const makeLayer = (sandbox: boolean) =>
         }),
       ),
       SkillInstructions.node.replace(Layer.mock(SkillInstructions.Service, { load: emptyInstructions })),
+      ImportedSetupService.node.replace(
+        Layer.mock(ImportedSetupService.Service, { instructions: () => Effect.succeed(Instructions.empty), attach: () => Effect.void }),
+      ),
       ReferenceInstructions.node.replace(Layer.mock(ReferenceInstructions.Service, { load: emptyInstructions })),
     ]),
   )

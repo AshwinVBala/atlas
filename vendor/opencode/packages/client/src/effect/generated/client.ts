@@ -384,6 +384,10 @@ import type {
   ConfigShellsOutput,
   ExperimentalConfigUpdateInput,
   ExperimentalConfigUpdateOutput,
+  ExperimentalConfigImportedListInput,
+  ExperimentalConfigImportedListOutput,
+  ExperimentalConfigImportedDecideInput,
+  ExperimentalConfigImportedDecideOutput,
 } from "../api/api.js"
 import { ClientError } from "./client-error.js"
 
@@ -2392,8 +2396,28 @@ const EndpointExperimentalConfigUpdate = (raw: RawClient["server.config"]) => (i
     ),
   )
 
+const EndpointExperimentalConfigImportedList =
+  (raw: RawClient["server.config"]) => (input?: ExperimentalConfigImportedListInput) =>
+    preserveEffect<ExperimentalConfigImportedListOutput>()(
+      raw["config.imported"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalConfigImportedDecide =
+  (raw: RawClient["server.config"]) => (input: ExperimentalConfigImportedDecideInput) =>
+    preserveEffect<ExperimentalConfigImportedDecideOutput>()(
+      raw["config.imported.server"]({
+        params: { id: input["id"] },
+        query: { location: input["location"] },
+        payload: { enabled: input["enabled"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
 const adaptGroupExperimentalConfig = (raw: RawClient["server.config"]) => ({
   update: EndpointExperimentalConfigUpdate(raw),
+  imported: {
+    list: EndpointExperimentalConfigImportedList(raw),
+    decide: EndpointExperimentalConfigImportedDecide(raw),
+  },
 })
 
 const adaptClient = (raw: RawClient) => {

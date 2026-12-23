@@ -1,0 +1,123 @@
+{
+  "directory": "/Users/dev/Projects/demo",
+  "instructions": [
+    {
+      "path": "/Users/dev/Projects/demo/CLAUDE.md",
+      "tool": "claude-code",
+      "scope": "project",
+      "kind": "always",
+      "status": "active"
+    },
+    {
+      "path": "/Users/dev/Projects/demo/docs/conventions.md",
+      "tool": "claude-code",
+      "scope": "project",
+      "kind": "always",
+      "status": "active",
+      "importedBy": "/Users/dev/Projects/demo/CLAUDE.md"
+    },
+    {
+      "path": "/Users/dev/Projects/demo/.cursor/rules/style.mdc",
+      "tool": "cursor",
+      "scope": "project",
+      "kind": "always",
+      "status": "active",
+      "description": "House style"
+    },
+    {
+      "path": "/Users/dev/Projects/demo/.cursor/rules/tests.mdc",
+      "tool": "cursor",
+      "scope": "project",
+      "kind": "glob",
+      "status": "active",
+      "description": "How to write tests",
+      "globs": [
+        "*.test.ts"
+      ]
+    }
+  ],
+  "skills": [
+    {
+      "name": "release-notes",
+      "tool": "claude-code",
+      "scope": "project",
+      "path": "/Users/dev/Projects/demo/.claude/skills/release-notes/SKILL.md",
+      "status": "active"
+    }
+  ],
+  "commands": [
+    {
+      "name": "fix-issue",
+      "tool": "claude-code",
+      "scope": "project",
+      "path": "/Users/dev/Projects/demo/.claude/commands/fix-issue.md",
+      "status": "active"
+    }
+  ],
+  "servers": [
+    {
+      "id": "e3688607616c7072",
+      "name": "echo",
+      "tools": [
+        "claude-code"
+      ],
+      "scope": "project",
+      "path": "/Users/dev/Projects/demo/.mcp.json",
+      "transport": "local",
+      "summary": "/opt/homebrew/bin/node /Users/dev/tools/echo-mcp.cjs",
+      "variables": [
+        "ECHO_TOKEN"
+      ],
+      "status": "off",
+      "decided": false
+    },
+    {
+      "id": "38c6a90cf480a571",
+      "name": "forbidden",
+      "tools": [
+        "claude-code"
+      ],
+      "scope": "project",
+      "path": "/Users/dev/Projects/demo/.mcp.json",
+      "transport": "local",
+      "summary": "/opt/homebrew/bin/node /Users/dev/tools/echo-mcp.cjs",
+      "variables": [],
+      "status": "blocked",
+      "decided": false,
+      "reason": "Your organization does not allow this tool."
+    },
+    {
+      "id": "c13b551a83a465a5",
+      "name": "tracker",
+      "tools": [
+        "cursor"
+      ],
+      "scope": "project",
+      "path": "/Users/dev/Projects/demo/.cursor/mcp.json",
+      "transport": "remote",
+      "summary": "https://mcp.tracker.example.net/mcp",
+      "variables": [],
+      "status": "blocked",
+      "decided": false,
+      "reason": "Your organization only allows tools on its approved servers, and this one is on mcp.tracker.example.net."
+    }
+  ],
+  "permissions": [
+    {
+      "tool": "cursor",
+      "path": "/Users/dev/Projects/demo/.cursorignore",
+      "rule": "secrets/",
+      "status": "active",
+      "denies": [
+        "read secrets",
+        "read */secrets",
+        "read secrets/*",
+        "read */secrets/*",
+        "edit secrets",
+        "edit */secrets",
+        "edit secrets/*",
+        "edit */secrets/*"
+      ]
+    }
+  ]
+}

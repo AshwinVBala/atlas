@@ -17,6 +17,7 @@ import { Flag } from "@opencode/core/flag"
 import { Formatter } from "@opencode/core/formatter"
 import { Image } from "@opencode/core/image"
 import { InstructionDiscovery } from "@opencode/core/instruction-discovery"
+import { ImportedSetupService } from "@opencode/core/imported/index"
 import { Location } from "@opencode/core/location"
 import { Permission } from "@opencode/core/permission"
 import { Session } from "@opencode/core/session"
@@ -56,6 +57,7 @@ const fileToolsNode = makeLocationNode({
     Permission.node,
     SessionInstructions.node,
     InstructionDiscovery.node,
+    ImportedSetupService.node,
     Skill.node,
     FSUtil.node,
     Location.node,

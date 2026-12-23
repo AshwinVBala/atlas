@@ -245,12 +245,18 @@ function isAccessDenied(cause: unknown) {
   )
 }
 
+/** The key an injected instruction path is compared by, the same way the read tool's discovery compares them. */
+export function injectionKey(filepath: string) {
+  return normalizeKey(filepath)
+}
+
 function normalizeKey(filepath: string) {
   const parsed = EnvironmentPath.parse(filepath)
   return parsed ? `${parsed.environment}:${comparablePathKey(parsed.path)}` : comparablePathKey(filepath)
 }
 
-function previouslyInjected(db: Database.Interface["db"], sessionID: SessionSchema.ID) {
+/** Instruction paths already injected into the session since its latest compaction, by `injectionKey`. */
+export function previouslyInjected(db: Database.Interface["db"], sessionID: SessionSchema.ID) {
   return Effect.gen(function* () {
     const history = yield* SessionHistory.synthetics(db, sessionID)
     return new Set(

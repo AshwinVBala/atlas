@@ -49,6 +49,11 @@ public struct EngineEvent: Hashable, Sendable {
          "session.execution.interrupted", "session.moved"].contains(type)
     }
 
+    /// Events after which the commands a `/name` message can run may have changed.
+    public var changesCommands: Bool {
+        ["command.updated", "location.shutdown"].contains(type)
+    }
+
     /// Events after which the model list may have changed.
     public var changesModels: Bool {
         ["model.updated", "provider.updated", "catalog.updated", "location.shutdown"].contains(type)

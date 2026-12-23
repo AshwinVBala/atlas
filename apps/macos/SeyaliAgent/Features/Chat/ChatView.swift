@@ -61,6 +61,12 @@ struct ChatBanners: View {
             if let id = model.chat.selectedSessionID, let outcome = model.handoff.returned[id] {
                 HandoffReturnBanner(outcome: outcome)
             }
+            if let question = model.imports.prompt(for: model.chat.folder) {
+                ImportedToolsPrompt(question: question)
+            }
+        }
+        .task(id: "\(model.chat.folder ?? "")|\(model.engine.generation)") {
+            await model.imports.refresh(folder: model.chat.folder)
         }
     }
 }

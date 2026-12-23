@@ -119,6 +119,43 @@ public struct EngineClient: Sendable {
         return try await transport.json(try request("GET", "/api/model", query: query), as: Envelope.self).data
     }
 
+    // MARK: Setup from other agents
+
+    /// What the engine found in Claude Code, Codex, Cursor and GitHub Copilot files for `directory` and the person.
+    public func importedSetup(directory: String) async throws -> ImportedSetupSummary {
+        let query = [URLQueryItem(name: "location[directory]", value: directory)]
+        return try await transport.json(try request("GET", "/api/experimental/config/imported", query: query), as: ImportedSetupSummary.self)
+    }
+
+    /// Turns an imported MCP server on or off for the project at `directory`. Returns the server as it now stands;
+    /// the organization's policy can still keep it blocked.
+    @discardableResult
+    public func setImportedServer(directory: String, id: String, enabled: Bool) async throws -> ImportedServer {
+        struct Body: Encodable { var enabled: Bool }
+        let query = [URLQueryItem(name: "location[directory]", value: directory)]
+        let body = try jsonBody(Body(enabled: enabled))
+        return try await transport.json(try request("PUT", "/api/experimental/config/imported/mcp/\(segment(id))", query: query, body: body), as: ImportedServer.self)
+    }
+
+    // MARK: Commands
+
+    /// Names of the commands the engine offers in `directory`, including ones imported from other agents.
+    public func commands(directory: String) async throws -> [String] {
+        struct Command: Decodable { var name: String }
+        struct Envelope: Decodable { var data: [Command] }
+        let query = [URLQueryItem(name: "location[directory]", value: directory)]
+        return try await transport.json(try request("GET", "/api/command", query: query), as: Envelope.self).data.map(\.name)
+    }
+
+    /// Runs a command in the session. Like `prompt`, it returns once the command's message is queued.
+    public func runCommand(sessionID: String, name: String, arguments: String) async throws {
+        struct Body: Encodable {
+            var name: String
+            var text: String
+        }
+        _ = try await transport.checked(try request("POST", "/api/session/\(segment(sessionID))/command", body: Body(name: name, text: arguments)))
+    }
+
     // MARK: Events
 
     /// `GET /api/event` for `SSEConnection`.

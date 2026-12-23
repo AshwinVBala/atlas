@@ -45,6 +45,7 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { Image } from "../image.js"
 import { InstructionDiscovery } from "../instruction-discovery.js"
+import { ImportedSetupService } from "../imported/index.js"
 import { Integration } from "../integration.js"
 import { Job } from "../job.js"
 import { KV } from "../kv.js"
@@ -112,6 +113,7 @@ import { CommandPlugin } from "./command.js"
 import { IdentityPlugin } from "./identity.js"
 import { ForkNoticePlugin } from "./fork-notice.js"
 import { HomeMemoryPlugin } from "./home-memory.js"
+import { ImportedSetupPlugin } from "./imported-setup.js"
 import { PlanPlugin } from "./plan.js"
 import { ParaframesCodingPlugin } from "./paraframes-coding.js"
 import { GoalPlugin } from "./goal.js"
@@ -162,6 +164,7 @@ const nodes = [
   httpFetch,
   Image.node,
   InstructionDiscovery.node,
+  ImportedSetupService.node,
   Integration.node,
   Job.node,
   KV.node,
@@ -262,6 +265,7 @@ const post = [
   ConfigInstructionPlugin.Plugin,
   ConfigReferencePlugin.Plugin,
   ConfigAgentPlugin.Plugin,
+  ImportedSetupPlugin.Plugin,
   BrowserPlugin,
   ConfigCommandPlugin.Plugin,
   ConfigObservers.compaction,

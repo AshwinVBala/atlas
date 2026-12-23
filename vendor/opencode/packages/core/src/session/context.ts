@@ -18,6 +18,7 @@ import { FileWrite } from "../file-write.js"
 import { Flag } from "../flag.js"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { InstructionDiscovery } from "../instruction-discovery.js"
+import { ImportedSetupService } from "../imported/index.js"
 import { Instructions } from "../instructions/index.js"
 import { AgentInstructions } from "../instructions/agent.js"
 import { InstructionBuiltIns } from "../instructions/builtins.js"
@@ -99,6 +100,7 @@ const layer = Layer.effect(
     const model = yield* Model.Service
     const db = (yield* Database.Service).db
     const discovery = yield* InstructionDiscovery.Service
+    const imported = yield* ImportedSetupService.Service
     const entries = yield* InstructionEntry.Service
     const flags = yield* Flag.Service
     const environment = yield* Environment.Service
@@ -217,6 +219,8 @@ const layer = Layer.effect(
           builtins: builtins.load({ cwd: cwd && SessionCwd.describe(cwd, environment.id) }),
           cwd: cwdInstructions.load(cwd, session.id),
           discovery: discovery.load(),
+          // Sized to this step's model, so a small window gets a short list instead of whole files.
+          imported: imported.instructions(policyModel?.limit),
           skills: skillInstructions.load(policy, skillModel),
           references: referenceInstructions.load(),
           mcp: mcpInstructions.load(tools),
@@ -242,6 +246,7 @@ const layer = Layer.effect(
           loaded.skills,
           loaded.machines,
           loaded.discovery,
+          loaded.imported,
           loaded.builtins,
           loaded.cwd,
           loaded.entries,
@@ -306,6 +311,7 @@ export const node = makeLocationNode({
     Flag.node,
     InstructionBuiltIns.node,
     InstructionDiscovery.node,
+    ImportedSetupService.node,
     InstructionEntry.node,
     Location.node,
     MachineInstructions.node,

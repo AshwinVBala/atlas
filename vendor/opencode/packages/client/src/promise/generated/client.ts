@@ -388,6 +388,10 @@ import type {
   ConfigShellsOutput,
   ExperimentalConfigUpdateInput,
   ExperimentalConfigUpdateOutput,
+  ExperimentalConfigImportedListInput,
+  ExperimentalConfigImportedListOutput,
+  ExperimentalConfigImportedDecideInput,
+  ExperimentalConfigImportedDecideOutput,
 } from "./types.js"
 import { ClientError } from "./client-error.js"
 
@@ -2283,6 +2287,33 @@ export function make(options: ClientOptions) {
             },
             requestOptions,
           ),
+        imported: {
+          list: (input?: ExperimentalConfigImportedListInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalConfigImportedListOutput>(
+              {
+                method: "GET",
+                path: `/api/experimental/config/imported`,
+                query: { location: input?.["location"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 404],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          decide: (input: ExperimentalConfigImportedDecideInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalConfigImportedDecideOutput>(
+              {
+                method: "PUT",
+                path: `/api/experimental/config/imported/mcp/${encodeURIComponent(input.id)}`,
+                query: { location: input["location"] },
+                body: { enabled: input["enabled"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 404],
+                empty: false,
+              },
+              requestOptions,
+            ),
+        },
       },
     },
     message: {

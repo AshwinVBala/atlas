@@ -40,6 +40,8 @@ struct SettingsView: View {
         switch page {
         case .preferences:
             PreferencesView()
+        case .imported:
+            ImportedSetupView()
         case .account:
             AccountView()
         case .usage:
@@ -74,6 +76,7 @@ struct SettingsNavigation: View {
             .padding(.top, Theme.Space.sm)
             SectionHeader(title: "Workspace")
             row(.preferences)
+            row(.imported)
             SectionHeader(title: "Cloud")
             row(.account)
             row(.usage)
