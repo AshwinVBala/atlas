@@ -97,10 +97,32 @@ export class ResolveRefError extends Schema.TaggedError<ResolveRefError>()("Mode
   }
 }
 
-/** A model a caller named as "providerID/modelID" or "providerID/modelID#variant", checked to be an available chat model. */
+/**
+ * The full reference for a model a caller named without its provider, as "modelID" or "modelID#variant". Models often
+ * write the bare ID they were told they run as. It names a model only when exactly one available chat model has that
+ * ID; otherwise the caller must say which provider.
+ */
+const qualify = Effect.fn("Model.qualify")(function* (models: Interface, input: string) {
+  if (input.includes("/")) return input
+  const variantStart = input.indexOf("#")
+  const id = variantStart === -1 ? input : input.slice(0, variantStart)
+  const matches = (yield* models.available()).filter((model) => model.id === id)
+  if (matches.length > 1)
+    return yield* new ResolveRefError({
+      reason: `Model "${id}" is offered by more than one provider. Use one of: ${matches.map((model) => `${model.providerID}/${model.id}`).join(", ")}.`,
+    })
+  const [match] = matches
+  return match === undefined ? input : `${match.providerID}/${input}`
+})
+
+/**
+ * A model a caller named as "providerID/modelID" or "providerID/modelID#variant", checked to be an available chat model.
+ * A bare "modelID" is accepted when exactly one available chat model has that ID.
+ */
 export const resolveRef = Effect.fn("Model.resolveRef")(function* (models: Interface, input: string) {
+  const qualified = yield* qualify(models, input)
   const ref = yield* Effect.try({
-    try: () => Ref.parse(input),
+    try: () => Ref.parse(qualified),
     catch: () =>
       new ResolveRefError({
         reason: `Invalid model "${input}". Use "providerID/modelID" or "providerID/modelID#variant".`,
