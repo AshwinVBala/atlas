@@ -3,13 +3,13 @@ import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { z } from "zod"
 import { test } from "node:test"
-import { accountRoutes } from "../src/account-api.ts"
-import { FIREBASE_CERTS_URL, FirebaseTokenError, googleCerts, verifyFirebaseToken, type FirebaseConfig } from "../src/firebase.ts"
+import { accountRoutes, internalDomainGaps, internalDomainsFromEnv, internalTarget } from "../src/account-api.ts"
+import { FIREBASE_CERTS_URL, firebaseConfigFromEnv, firebaseProvidersFromEnv, FirebaseTokenError, googleCerts, PROVIDER_REFUSAL, verifyFirebaseToken, type FirebaseConfig } from "../src/firebase.ts"
 import { listAudit } from "../src/events.ts"
 import { createMember, issueKey } from "../src/identity.ts"
 import { updateSettings } from "../src/settings.ts"
 import { firebaseClaims, FIREBASE_PROJECT, rsaSigner } from "./token-helpers.ts"
-import { get, items, platformSetup, PUBLIC_HOST } from "./platform-helpers.ts"
+import { get, INTERNAL_HOST, items, platformSetup, PUBLIC_HOST } from "./platform-helpers.ts"
 
 const FIREBASE: FirebaseConfig = { projectId: FIREBASE_PROJECT, apiKey: "test-api-key", authDomain: `${FIREBASE_PROJECT}.firebaseapp.example` }
 
@@ -22,11 +22,12 @@ function cookieFrom(response: Response, name: string) {
   return undefined
 }
 
-function accountSetup(options: { now?: () => number } = {}) {
+function accountSetup(options: { now?: () => number; internalDomains?: string[] } = {}) {
   const signer = rsaSigner("kid-1")
   const certs = { [signer.kid]: signer.certificate() }
   const fetcher: typeof fetch = (input, init) => t.network.fetcher(input, init)
-  const t = platformSetup({ ...options, extra: { account: (platform, runtimeFor) => accountRoutes(platform, runtimeFor, { firebase: FIREBASE, certs: async () => certs, fetcher }) } })
+  const internalDomains = options.internalDomains ?? []
+  const t = platformSetup({ ...options, extra: { account: (platform, runtimeFor) => accountRoutes(platform, runtimeFor, { firebase: FIREBASE, internalDomains, certs: async () => certs, fetcher }) } })
   const sent: { email: string; continueUrl: string }[] = []
   t.network.handlers.unshift((url, _init, body) => {
     if (!url.startsWith("https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode")) return undefined
@@ -46,9 +47,9 @@ function accountSetup(options: { now?: () => number } = {}) {
     }
     return { status: response.status, body, text, response }
   }
-  const signIn = async (claims: Parameters<typeof firebaseClaims>[0], ip?: string) => {
-    const result = await call("POST", "/account/api/session", { body: { idToken: signer.sign(firebaseClaims(claims)) }, ...(ip ? { ip } : {}) })
-    return { ...result, account: cookieFrom(result.response, "seyali_account") }
+  const signIn = async (claims: Parameters<typeof firebaseClaims>[0], ip?: string, returnTo?: string) => {
+    const result = await call("POST", "/account/api/session", { body: { idToken: signer.sign(firebaseClaims(claims)), ...(returnTo === undefined ? {} : { returnTo }) }, ...(ip ? { ip } : {}) })
+    return { ...result, account: cookieFrom(result.response, "seyali_account"), staff: cookieFrom(result.response, "seyali_staff") }
   }
   const enter = async (account: string, orgId: string, returnTo = "/") => {
     const result = await call("POST", "/account/api/enter", { account, body: { orgId, returnTo } })
@@ -264,5 +265,142 @@ test("the internal organization's keys and staff never sign in through the publi
   assert.equal((await t.enter(signedIn.account ?? "", "org_seyali")).status, 404)
   updateSettings(t.internalDb, { orgName: "ParaFrames" })
   assert.equal((await t.internalCall("GET", "/account/sign-in")).status, 404)
+  t.platform.close()
+})
+
+const OWNER_DOMAINS = "canoe-ai.com,intern.paraframes.org,guest.paraframes.org,paraframes.org"
+
+test("SEYALI_INTERNAL_DOMAINS lists exact domains, and the console says which ones the internal organization would refuse", () => {
+  assert.deepEqual(internalDomainsFromEnv({ SEYALI_INTERNAL_DOMAINS: ` ${OWNER_DOMAINS.toUpperCase()}, @paraframes.org,` }), ["canoe-ai.com", "intern.paraframes.org", "guest.paraframes.org", "paraframes.org"])
+  assert.deepEqual(internalDomainsFromEnv({}), [])
+  assert.throws(() => internalDomainsFromEnv({ SEYALI_INTERNAL_DOMAINS: "paraframes.org,not a domain" }), /not a domain/)
+  const t = accountSetup()
+  updateSettings(t.internalDb, { domains: ["paraframes.org", "canoe-ai.com"] })
+  assert.deepEqual(internalDomainGaps(t.internalDb, internalDomainsFromEnv({ SEYALI_INTERNAL_DOMAINS: OWNER_DOMAINS })), ["intern.paraframes.org", "guest.paraframes.org"])
+  updateSettings(t.internalDb, { domains: OWNER_DOMAINS.split(",") })
+  assert.deepEqual(internalDomainGaps(t.internalDb, internalDomainsFromEnv({ SEYALI_INTERNAL_DOMAINS: OWNER_DOMAINS })), [])
+  assert.equal(internalTarget(INTERNAL_HOST, "//evil.example/x"), `https://${INTERNAL_HOST}/`)
+  assert.equal(internalTarget(INTERNAL_HOST, "/desktop/sign-in?desktopScheme=seyali-mobile"), `https://${INTERNAL_HOST}/desktop/sign-in?desktopScheme=seyali-mobile`)
+  t.platform.close()
+})
+
+test("a verified staff email on the public host goes on to the internal host: no customer user or organization, and nothing about the internal host before verification", async () => {
+  let clock = Date.now()
+  const t = accountSetup({ internalDomains: internalDomainsFromEnv({ SEYALI_INTERNAL_DOMAINS: OWNER_DOMAINS }), now: () => clock })
+  updateSettings(t.internalDb, { orgName: "ParaFrames" })
+  const organizations = t.platform.list().length
+  const audit = () => listAudit(t.platform.platformDb, { limit: 1_000 })
+  const before = audit().length
+  const leaks = (text: string) => text.includes(INTERNAL_HOST)
+
+  const page = await t.call("GET", "/account/sign-in?return_to=%2Fdesktop%2Fsign-in%3FdesktopScheme%3Dseyali-agent")
+  assert.equal(page.status, 200)
+  assert.ok(!leaks(page.text) && !leaks(page.response.headers.get("content-security-policy") ?? ""), "the sign-in page does not name the internal host")
+  assert.ok(!leaks((await t.call("GET", "/account/ui/sign-in.js")).text))
+  const noHandoff = await t.call("GET", "/account/staff")
+  assert.equal(noHandoff.status, 302, "the staff page needs a verified sign-in")
+  assert.equal(noHandoff.response.headers.get("location"), "/account/sign-in")
+  assert.ok(!leaks(noHandoff.text))
+  const forged = await t.request(PUBLIC_HOST, "GET", "/account/staff", { headers: { cookie: "seyali_staff=sst_forged" } })
+  assert.equal(forged.status, 302)
+
+  const unverified = await t.signIn({ uid: "uid-staff-1", email: "staff@paraframes.org", verified: false }, undefined, "/desktop/sign-in?desktopScheme=seyali-agent")
+  assert.equal(unverified.status, 401, "an unverified staff address gets the customer answer")
+  assert.ok(!unverified.staff && !unverified.account)
+  assert.ok(!leaks(unverified.text))
+  const signedOutTrail = audit().slice(before)
+  assert.deepEqual(signedOutTrail, [], "an unverified attempt leaves nothing")
+
+  const subdomain = await t.signIn({ uid: "uid-sub", email: "person@eng.paraframes.org" })
+  assert.equal(subdomain.status, 200, "only the listed domains are internal: a subdomain nobody listed is a customer")
+  assert.ok(subdomain.account && !subdomain.staff)
+  assert.ok(!get(subdomain.body, "staff"))
+
+  for (const [index, email] of ["Staff@ParaFrames.org", "someone@canoe-ai.com", "intern@intern.paraframes.org", "visitor@guest.paraframes.org"].entries()) {
+    const routed = await t.signIn({ uid: `uid-staff-${index + 2}`, email }, undefined, "/desktop/sign-in?desktopScheme=seyali-agent")
+    assert.equal(routed.status, 200, routed.text)
+    assert.deepEqual(routed.body, { staff: true, redirect: "/account/staff" }, email)
+    assert.ok(routed.staff, `${email} gets the staff hand-off`)
+    assert.equal(routed.account, undefined, `${email} gets no customer account session`)
+    assert.equal(t.platform.users.findByEmail(email.toLowerCase()), undefined, `${email} gets no customer user`)
+    const handoff = await t.request(PUBLIC_HOST, "GET", "/account/staff", { headers: { cookie: `seyali_staff=${routed.staff}` } })
+    const html = await handoff.text()
+    assert.equal(handoff.status, 200, html)
+    assert.ok(html.includes(`data-target="https://${INTERNAL_HOST}/desktop/sign-in?desktopScheme=seyali-agent"`), "the desktop app's state carries over")
+    assert.ok(html.includes(`data-health="https://${INTERNAL_HOST}/healthz"`))
+    assert.match(html, /You're signing in as ParaFrames staff/)
+    assert.match(html, /src="\/account\/ui\/staff\.js"/)
+    assert.match(handoff.headers.get("content-security-policy") ?? "", new RegExp(`connect-src https://${INTERNAL_HOST.replace(/\./g, "\\.")}`))
+    assert.equal(handoff.headers.get("cache-control"), "no-store")
+  }
+  assert.equal(t.platform.list().length, organizations, "no organization is created for staff")
+  const staffTrail = audit().slice(before).filter((event) => event.action === "account.staff_redirected")
+  assert.equal(staffTrail.length, 4)
+  assert.deepEqual(audit().slice(before).map((event) => event.action).filter((action) => action !== "account.staff_redirected" && action !== "account.signed_in"), [], "nothing but sign-ins is recorded")
+
+  const web = await t.signIn({ uid: "uid-staff-web", email: "web@paraframes.org" }, undefined, "//evil.example/")
+  const webPage = await (await t.request(PUBLIC_HOST, "GET", "/account/staff", { headers: { cookie: `seyali_staff=${web.staff}` } })).text()
+  assert.ok(webPage.includes(`data-target="https://${INTERNAL_HOST}/"`), "an unsafe return path becomes the web console")
+  const phone = await t.signIn({ uid: "uid-staff-phone", email: "phone@paraframes.org" }, undefined, "/desktop/sign-in?desktopScheme=seyali-mobile")
+  assert.ok((await (await t.request(PUBLIC_HOST, "GET", "/account/staff", { headers: { cookie: `seyali_staff=${phone.staff}` } })).text()).includes("desktopScheme=seyali-mobile"))
+
+  const script = await t.call("GET", "/account/ui/staff.js")
+  assert.equal(script.status, 200)
+  assert.match(script.text, /Connect to Tailscale, then try again/)
+  assert.match(script.text, /AbortSignal\.timeout/)
+
+  clock += 11 * 60_000
+  assert.equal((await t.request(PUBLIC_HOST, "GET", "/account/staff", { headers: { cookie: `seyali_staff=${phone.staff}` } })).status, 302, "the hand-off lasts 10 minutes")
+  t.platform.close()
+})
+
+test("the internal host's /healthz lets the public sign-in page check it is reachable, and no other origin", async () => {
+  const t = accountSetup()
+  const origin = `https://${PUBLIC_HOST}`
+  const fromPublic = await t.request(INTERNAL_HOST, "GET", "/healthz", { headers: { origin } })
+  assert.equal(fromPublic.status, 200)
+  assert.deepEqual(await fromPublic.json(), { ok: true })
+  assert.equal(fromPublic.headers.get("access-control-allow-origin"), origin)
+  assert.equal(fromPublic.headers.get("access-control-allow-credentials"), null)
+  const elsewhere = await t.request(INTERNAL_HOST, "GET", "/healthz", { headers: { origin: "https://evil.example" } })
+  assert.equal(elsewhere.headers.get("access-control-allow-origin"), null)
+  const preflight = await t.request(INTERNAL_HOST, "OPTIONS", "/healthz", { headers: { origin, "access-control-request-method": "GET", "access-control-request-private-network": "true" } })
+  assert.equal(preflight.status, 204)
+  assert.equal(preflight.headers.get("access-control-allow-origin"), origin)
+  assert.equal(preflight.headers.get("access-control-allow-private-network"), "true")
+  const otherPreflight = await t.request(INTERNAL_HOST, "OPTIONS", "/healthz", { headers: { origin: "https://evil.example" } })
+  assert.equal(otherPreflight.headers.get("access-control-allow-origin"), null)
+  t.platform.close()
+})
+
+test("only email, Google and Apple sign-ins are accepted: the Firebase project's phone and anonymous sign-ins are other apps'", async () => {
+  const signer = rsaSigner("kid-p")
+  const certs = async () => ({ [signer.kid]: signer.certificate() })
+  const now = Date.now()
+  for (const provider of ["password", "google.com", "apple.com"]) {
+    const identity = await verifyFirebaseToken(signer.sign(firebaseClaims({ uid: `uid-${provider}`, email: "person@company.example", provider, now })), FIREBASE_PROJECT, certs, now)
+    assert.equal(identity.provider, provider)
+  }
+  for (const provider of ["phone", "anonymous", "custom", "emailLink", "github.com", ""]) {
+    const token = signer.sign(firebaseClaims({ uid: `uid-${provider || "none"}`, email: "person@company.example", provider, now }))
+    await assert.rejects(verifyFirebaseToken(token, FIREBASE_PROJECT, certs, now), (error: unknown) => error instanceof FirebaseTokenError && error.message === PROVIDER_REFUSAL, provider)
+  }
+  const noProvider = signer.sign({ ...firebaseClaims({ uid: "uid-x", email: "person@company.example", now }), firebase: { identities: {} } })
+  await assert.rejects(verifyFirebaseToken(noProvider, FIREBASE_PROJECT, certs, now), FirebaseTokenError)
+
+  assert.deepEqual(firebaseProvidersFromEnv({}), ["password", "google.com", "apple.com"])
+  assert.deepEqual(firebaseProvidersFromEnv({ SEYALI_FIREBASE_PROVIDERS: " google.com, apple.com ,," }), ["google.com", "apple.com"])
+  assert.deepEqual(firebaseConfigFromEnv({ SEYALI_FIREBASE_PROJECT_ID: "p", SEYALI_FIREBASE_API_KEY: "k", SEYALI_FIREBASE_AUTH_DOMAIN: "p.firebaseapp.com", SEYALI_FIREBASE_PROVIDERS: "google.com" })?.providers, ["google.com"])
+
+  const t = accountSetup({ internalDomains: internalDomainsFromEnv({ SEYALI_INTERNAL_DOMAINS: OWNER_DOMAINS }) })
+  const phone = await t.signIn({ uid: "uid-phone", email: "person@company.example", provider: "phone" })
+  assert.equal(phone.status, 401)
+  assert.equal(get(phone.body, "error"), PROVIDER_REFUSAL)
+  assert.equal(phone.account, undefined)
+  const anonymous = await t.signIn({ uid: "uid-anon", email: "staff@paraframes.org", provider: "anonymous" })
+  assert.equal(anonymous.status, 401, "even with a verified internal address")
+  assert.equal(anonymous.staff, undefined, "and it is not sent on to the internal host")
+  assert.equal(t.platform.users.findByEmail("person@company.example"), undefined)
+  assert.equal((await t.signIn({ uid: "uid-google", email: "person@company.example", provider: "google.com" })).status, 200)
   t.platform.close()
 })

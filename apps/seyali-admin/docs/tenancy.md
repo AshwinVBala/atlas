@@ -19,12 +19,16 @@ deleted.
 | `SEYALI_ORGS_DIR` | One database file per customer organization. Default `seyali-orgs` next to `SEYALI_ADMIN_DB`. |
 | `SEYALI_TRUST_CLOUDFLARE` | `1` reads the client address from `CF-Connecting-IP` on the public host, for requests from loopback only. |
 | `SEYALI_FIREBASE_PROJECT_ID`, `SEYALI_FIREBASE_API_KEY`, `SEYALI_FIREBASE_AUTH_DOMAIN` | Customer sign-in. Without all three the sign-in page answers 503. |
+| `SEYALI_FIREBASE_PROVIDERS` | The Firebase sign-in providers the console accepts, comma-separated. Default `password,google.com,apple.com`: email links, Google and Apple. |
+| `SEYALI_INTERNAL_DOMAINS` | Email domains of ParaFrames' own people, comma-separated, matched exactly: `canoe-ai.com,intern.paraframes.org,guest.paraframes.org,paraframes.org`. A verified sign-in on the public host with one of them goes on to the internal host. |
 | `SEYALI_APPLE_CLIENT_IDS` | The Services ID and the App ID that Sign in with Apple notifications are addressed to, comma-separated. |
 
 ## Two hosts
 
 The console reads the `Host` header of every request and refuses (421) any name that is neither host. The one
-exception is `GET /healthz`, which answers `{"ok":true}` and nothing else on any name, for local health checks.
+exception is `GET /healthz`, which answers `{"ok":true}` and nothing else on any name, for local health checks. It
+lets the public host's origin read the answer (`Access-Control-Allow-Origin`, and `Access-Control-Allow-Private-Network`
+on the preflight), so the staff page below can check that the internal host is reachable; no other origin.
 
 - **Internal host**, over Tailscale and Caddy as today. ParaFrames' own organization with every page it had, its
   single sign-on, and the staff area at `/staff/api/*` for people holding `platform.manage` or `cyber.review`.
@@ -150,6 +154,33 @@ mail and keeps no passwords: Firebase sends the sign-in links.
 3. The person picks an organization, or creates a personal workspace or a team organization. The console checks the
    organization's allowed domains and issues an ordinary console session for that organization.
 
+The console accepts only the sign-in providers in `SEYALI_FIREBASE_PROVIDERS`. The Firebase project is shared with
+other apps that use phone and anonymous sign-in; those tokens are refused with "Sign in with your email, Google or
+Apple." Firebase reports an email link sign-in as `password`.
+
+### ParaFrames staff on the public host
+
+ParaFrames has no managed computers, so the apps cannot be pointed at the internal host in advance. Everyone signs in
+at the public host, and the console tells staff apart by their verified email address:
+
+1. After it has verified the Firebase ID token, the console compares the email's domain with `SEYALI_INTERNAL_DOMAINS`,
+   exactly: `someone@eng.paraframes.org` is a customer unless `eng.paraframes.org` is listed. A sign-in that fails
+   verification, an unverified address included, gets the customer answer and learns nothing.
+2. For a staff address the console creates no user, account session or organization. It records
+   `account.staff_redirected` in the platform audit, sets a cookie for 10 minutes that only `/account/staff` reads,
+   and sends the browser there.
+3. `/account/staff` names the internal host only now. Its script fetches `https://<internal host>/healthz` with a
+   4 second timeout. When it answers, the browser goes to the same path on the internal host: `/desktop/sign-in` with
+   the app's `desktopScheme`, or the web console. Otherwise the page says "You're signing in as ParaFrames staff.
+   Connect to Tailscale, then try again." with a Try again button, and a link to open the internal console anyway for
+   a browser that blocks the check.
+4. The internal host signs them in with single sign-on as before, and hands the app a code whose link carries
+   `denBaseUrl=https://<internal host>`. The apps keep that host.
+
+Staff sign in there with the internal organization's single sign-on, which admits only its allowed domains. Add all
+four domains under **Security › Company domains** on the internal host; at start the console logs each `SEYALI_INTERNAL_DOMAINS` domain the
+internal organization's allowed domains leave out.
+
 Owners and admins add people on the Members page, or with `POST /account/api/org/invites`, which also asks Firebase
 to email a sign-in link. Whoever signs in with that address finds the organization waiting.
 
@@ -204,16 +235,21 @@ The endpoints the apps use do not change; on the public host they go through the
 
 On the internal host the same steps use ParaFrames' single sign-on, as today.
 
-### What the apps need
+### What the apps do
 
-- A default console URL of `https://seyali.canoe-ai.com`, and a managed setting that points ParaFrames' staff at
-  `https://seyali-admin.internal.paraframes.org`. Nothing else in the sign-in or API calls changes.
-- Keep `denBaseUrl` from the sign-in link as the base URL, not the default: it says which host issued the key.
+- A new install signs in at `https://seyali.canoe-ai.com`. Staff are sent on to the internal host by their address, so
+  nothing on their computers needs setting. An install signed in to the internal host before this keeps it.
+- The app keeps `denBaseUrl` from the sign-in link as its console, after sign-out too: it says which host issued the
+  key. It trusts a different host only when it is one of the two it knows. A pasted code the public host does not know
+  is tried at the internal host.
+- "Sign in to a different server" offers Seyali (customers), another server, and ParaFrames internal once the app has
+  been signed in there. A `ConsoleURL` policy (registry on Windows, `defaults` on Mac, managed configuration on
+  iPhone) pins the console.
 - The paste-a-code screen on Mac, Windows and iPhone, since an email link may be opened on another device.
 - On iPhone, open the sign-in page in `ASWebAuthenticationSession` as today. Google and Apple sign-in open a
   pop-up; if a pop-up does not open there, the email link and the pasted code still work.
-- Treat `403` with `"code": "organization_unavailable"` as "this organization is suspended" and show the message.
-- An organization id is no longer always `org_seyali`; read it from the exchange response and `/api/den/v1/me`.
+- `403` with `"code": "organization_unavailable"` shows "Your organization is suspended. Contact your administrator."
+- The organization id comes from the exchange response and `/api/den/v1/me`, not `org_seyali`.
 
 ## Apple server-to-server notifications
 

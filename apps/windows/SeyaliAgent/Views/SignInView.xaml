@@ -10,26 +10,20 @@
                 <Image Source="ms-appx:///Assets/AppLogo.png" Width="40" Height="40" HorizontalAlignment="Left" />
                 <StackPanel Spacing="4">
                     <TextBlock Text="Sign in to Seyali Agent" Style="{StaticResource SeyaliTitleText}" />
-                    <TextBlock Text="Use your organization's account. Your browser opens the console's sign-in page." Style="{StaticResource SeyaliMutedText}" />
-                </StackPanel>
-                <StackPanel Spacing="6">
-                    <TextBlock Text="Console address" Style="{StaticResource SeyaliSmallText}" />
-                    <Grid ColumnSpacing="8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBox Text="{x:Bind Model.ConsoleAddressText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                 IsEnabled="{x:Bind IsAddressEditable}" AutomationProperties.Name="Console address" />
-                        <!-- P4: an address IT sets stays visible, with a lock, instead of disappearing. -->
-                        <FontIcon Grid.Column="1" Style="{StaticResource SeyaliIcon}" Glyph="&#xE72E;" Visibility="{x:Bind Model.ConsoleIsManaged}"
-                                  ToolTipService.ToolTip="Your organization set this address" />
-                    </Grid>
+                    <TextBlock Text="Sign in with your work email, Google or Apple. Your browser opens the sign-in page." Style="{StaticResource SeyaliMutedText}" />
                 </StackPanel>
                 <Button Style="{StaticResource SeyaliPrimaryButton}" HorizontalAlignment="Stretch" Height="40" Command="{x:Bind Model.SignInCommand}"
                         IsEnabled="{x:Bind Model.CanStartSignIn, Mode=OneWay}">
                     <TextBlock Text="Sign in with your browser" />
                 </Button>
+                <!-- P3: the server stays one quiet line; another server is behind a link. P4: a policy's server shows with a lock. -->
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <FontIcon Style="{StaticResource SeyaliIcon}" Glyph="&#xE72E;" Visibility="{x:Bind Model.ConsoleIsManaged, Mode=OneWay}"
+                              ToolTipService.ToolTip="Your organization set this server" />
+                    <TextBlock Text="{x:Bind ServerLine, Mode=OneWay}" Style="{StaticResource SeyaliSmallText}" VerticalAlignment="Center" />
+                    <HyperlinkButton Content="Sign in to a different server" Padding="0" Click="ChooseServer"
+                                     Visibility="{x:Bind Model.CanChooseServer, Mode=OneWay}" IsEnabled="{x:Bind Model.CanStartSignIn, Mode=OneWay}" />
+                </StackPanel>
                 <StackPanel Spacing="8" Visibility="{x:Bind Model.WaitingForBrowser, Mode=OneWay}">
                     <TextBlock Text="Finish signing in in your browser. If it asks, allow it to open Seyali Agent." Style="{StaticResource SeyaliMutedText}" />
                     <TextBlock Text="If Seyali Agent does not open, copy the code from the sign-in page and paste it here." Style="{StaticResource SeyaliSmallText}" />

@@ -6,8 +6,6 @@ namespace SeyaliCore.Console;
 /// <summary>The console's address, reduced to its origin (<c>https://host[:port]</c>).</summary>
 public static class ConsoleAddress
 {
-    public const string DefaultAddress = "https://seyali-admin.internal.paraframes.org";
-
     /// <summary>Accepts <c>host</c>, <c>host:port</c> or a full URL. Requires HTTPS, except on this computer for local testing.</summary>
     public static Uri Normalize(string input)
     {
@@ -44,20 +42,15 @@ public static class DesktopSignIn
 
     public static Uri SignInUrl(Uri console) => new($"{ConsoleAddress.Origin(console)}/desktop/sign-in?desktopScheme={CallbackScheme}");
 
-    /// <summary>The one-time code in a callback link. The console address in it, when present, must be the one signed in to, so a link from elsewhere cannot point the app at another server.</summary>
-    public static string GrantFromCallback(string link, Uri console)
+    /// <summary>The one-time code in a callback link and the console that issued it (<c>denBaseUrl</c>), which the app keeps: the public console sends ParaFrames staff on to the internal one. See <see cref="ConsoleIssuer"/> for which consoles qualify.</summary>
+    public static SignInCallback ReadCallback(string link, Uri startedAt, bool pinned)
     {
         if (!Uri.TryCreate(link.Trim(), UriKind.Absolute, out var url) || !AcceptedSchemes.Contains(url.Scheme.ToLowerInvariant()) || !string.Equals(url.Host, "den-auth", StringComparison.OrdinalIgnoreCase))
             throw SeyaliException.InvalidSignInLink("This link is not a Seyali Agent sign-in link.");
         var items = HttpUtility.ParseQueryString(url.Query);
-        var baseUrl = items["denBaseUrl"];
-        if (!string.IsNullOrEmpty(baseUrl))
-        {
-            if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var parsed) || ConsoleAddress.Origin(parsed) != ConsoleAddress.Origin(console))
-                throw SeyaliException.InvalidSignInLink($"This sign-in link is for another console ({baseUrl}). Sign in again.");
-        }
+        var console = ConsoleIssuer.Of(items["denBaseUrl"], startedAt, pinned);
         var grant = items["grant"] ?? throw SeyaliException.InvalidSignInLink("The sign-in link has no code. Sign in again.");
-        return ValidGrant(grant);
+        return new SignInCallback(ValidGrant(grant), console);
     }
 
     /// <summary>A code pasted from the console's sign-in page.</summary>
@@ -70,3 +63,6 @@ public static class DesktopSignIn
         return valid ? grant : throw SeyaliException.InvalidSignInLink("That sign-in code is not valid. Sign in again.");
     }
 }
+
+/// <summary>A sign-in link's one-time code and the console that issued it.</summary>
+public sealed record SignInCallback(string Grant, Uri Console);

@@ -34,8 +34,8 @@ public sealed class SignInTests
     {
         var link = Fixture.Text("sign-in-callback.txt").Trim();
         Assert.StartsWith(DesktopSignIn.CallbackScheme + "://", link, StringComparison.Ordinal);
-        Assert.Equal("sgr_EXAMPLEgrantEXAMPLEgrantEXAMPLEgr", DesktopSignIn.GrantFromCallback(link, ConsoleUrl));
-        DesktopSignIn.GrantFromCallback(link.Replace("seyali-agent://", "openwork://", StringComparison.Ordinal), ConsoleUrl);
+        Assert.Equal(new SignInCallback("sgr_EXAMPLEgrantEXAMPLEgrantEXAMPLEgr", ConsoleUrl), DesktopSignIn.ReadCallback(link, ConsoleUrl, pinned: false));
+        DesktopSignIn.ReadCallback(link.Replace("seyali-agent://", "openwork://", StringComparison.Ordinal), ConsoleUrl, pinned: false);
     }
 
     [Theory]
@@ -46,7 +46,43 @@ public sealed class SignInTests
     [InlineData("seyali-agent://den-auth?grant=sgr_%3Cscript%3E12345")]
     [InlineData("not a link")]
     public void RefusesCallbacksForAnotherConsoleOrWithoutACode(string link) =>
-        Assert.Equal(SeyaliErrorKind.InvalidSignInLink, Assert.Throws<SeyaliException>(() => DesktopSignIn.GrantFromCallback(link, ConsoleUrl)).Kind);
+        Assert.Equal(SeyaliErrorKind.InvalidSignInLink, Assert.Throws<SeyaliException>(() => DesktopSignIn.ReadCallback(link, ConsoleUrl, pinned: false)).Kind);
+
+    [Fact]
+    public void ASignInAdoptsTheKnownConsoleThatIssuedIt()
+    {
+        var publicConsole = new Uri("https://seyali.canoe-ai.com");
+        Assert.Equal(ConsoleHosts.PublicConsole, publicConsole);
+        Assert.Equal(publicConsole, ConsoleIssuer.Of(null, publicConsole, pinned: false));
+        Assert.Equal(ConsoleUrl, ConsoleIssuer.Of("https://seyali-admin.internal.paraframes.org", publicConsole, pinned: false));
+        Assert.Throws<SeyaliException>(() => ConsoleIssuer.Of("https://evil.example.org", publicConsole, pinned: false));
+        Assert.Throws<SeyaliException>(() => ConsoleIssuer.Of("http://seyali-admin.internal.paraframes.org", publicConsole, pinned: false));
+        Assert.Throws<SeyaliException>(() => ConsoleIssuer.Of("https://seyali-admin.internal.paraframes.org", publicConsole, pinned: true));
+        var custom = new Uri("https://console.example.org");
+        Assert.Equal(custom, ConsoleIssuer.Of("https://console.example.org/", custom, pinned: false));
+        Assert.Equal([publicConsole, ConsoleUrl], ConsoleIssuer.Candidates(publicConsole, pinned: false));
+        Assert.Equal([publicConsole], ConsoleIssuer.Candidates(publicConsole, pinned: true));
+        Assert.Equal([ConsoleChoice.PublicConsole, ConsoleChoice.Custom], ConsoleChoices.Offered(publicConsole));
+        Assert.Equal([ConsoleChoice.PublicConsole, ConsoleChoice.InternalConsole, ConsoleChoice.Custom], ConsoleChoices.Offered(ConsoleUrl));
+        Assert.Equal(ConsoleChoice.Custom, ConsoleChoices.Current(custom));
+        Assert.Equal("Seyali (customers)", ConsoleChoices.Title(ConsoleChoice.PublicConsole));
+    }
+
+    [Fact]
+    public void AnotherServerMustUseHttpsAndAnswerLikeAConsole() => AsyncPump.Run(async _ =>
+    {
+        var good = new FakeTransport();
+        good.Enqueue("{\"ok\":true}");
+        Assert.Equal(new Uri("https://console.example.org"), await ConsoleChoices.ConsoleAsync(ConsoleChoice.Custom, " console.example.org/sign-in ", good));
+        Assert.Equal("https://console.example.org/healthz", good.Recorded.Single().Url.ToString());
+        var html = new FakeTransport();
+        html.Enqueue("<html></html>");
+        Assert.Equal("console.example.org is not a Seyali console.", (await Assert.ThrowsAsync<SeyaliException>(() => ConsoleChoices.ConsoleAsync(ConsoleChoice.Custom, "https://console.example.org", html))).Message);
+        Assert.Equal("The console address must start with https://.", (await Assert.ThrowsAsync<SeyaliException>(() => ConsoleChoices.ConsoleAsync(ConsoleChoice.Custom, "http://console.example.org", good))).Message);
+        var down = new FakeTransport();
+        down.Enqueue(_ => throw new HttpRequestException("no route"));
+        Assert.Equal("console.example.org can't be reached. Check the address and your network.", (await Assert.ThrowsAsync<SeyaliException>(() => ConsoleChoices.ConsoleAsync(ConsoleChoice.Custom, "https://console.example.org", down))).Message);
+    });
 
     [Fact]
     public void AcceptsAPastedCode()

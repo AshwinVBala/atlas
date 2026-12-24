@@ -105,7 +105,7 @@ struct PreferencesView: View {
                     if model.consoleIsManaged {
                         HStack(spacing: 4) {
                             Image(systemName: "lock")
-                            Text("Set by your organization")
+                            Text("Set on this Mac")
                         }
                         .font(Typography.small)
                         .foregroundStyle(Theme.mutedForeground)
@@ -137,7 +137,7 @@ struct PreferencesView: View {
     }
 
     private var consoleAddress: String {
-        model.console?.console.absoluteString ?? AppSettings.consoleAddress
+        model.console?.console.absoluteString ?? model.consoleHost
     }
 
     private var folder: String {

@@ -49,7 +49,8 @@ public sealed class LiveRemoteTests
         Write(work, ".mcp.json", """{"mcpServers":{"echo":{"command":"node","args":["echo.cjs"],"env":{"ECHO_TOKEN":"${ECHO_TOKEN:-local}"}}}}""");
         var dialogs = new FakeDialogs();
         var env = LiveTests.LiveEnvironment(root, dialogs, pump) with { ComputerName = "Test PC" };
-        var app = new AppViewModel(env) { ConsoleAddressText = LiveTests.ConsoleUrl! };
+        env.Settings.Console.Remember(new Uri(LiveTests.ConsoleUrl!));
+        var app = new AppViewModel(env);
         var console = new Uri(LiveTests.ConsoleUrl!);
         var phone = new ControllerClient(console, MemberKey!, new HttpClientTransport(new HttpClient()));
         try

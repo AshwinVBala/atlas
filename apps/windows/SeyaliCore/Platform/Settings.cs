@@ -99,23 +99,14 @@ public sealed class AppSettings(ISettingsStore store)
 
     public ISettingsStore Store { get; } = store;
 
-    /// <summary>True when a policy sets the console address.</summary>
+    /// <summary>True when the <c>ConsoleURL</c> policy sets the console address.</summary>
     public bool ConsoleUrlIsManaged => Store.IsManaged(ConsoleUrlKey);
 
-    /// <summary>The address to show on the sign-in screen: the managed or saved one, else the ParaFrames console.</summary>
-    public string ConsoleAddressText
-    {
-        get
-        {
-            var value = Store.Get(ConsoleUrlKey).AsString()?.Trim() ?? "";
-            return value.Length == 0 ? ConsoleAddress.DefaultAddress : value;
-        }
-    }
+    /// <summary>The policy's console, else the one the last sign-in came from or the person chose, else the public console.</summary>
+    public ConsoleSettings Console => new(Store, ConsoleUrlKey);
 
-    public void RememberConsoleAddress(string address)
-    {
-        if (!ConsoleUrlIsManaged) Store.Set(ConsoleUrlKey, address);
-    }
+    /// <summary>Before 2026-12 the app saved the typed address under <c>ConsoleURL</c>; the first launch after the update keeps it, or the console the app was signed in to, as the remembered console.</summary>
+    public void MigrateConsole() => Console.Migrate(SignedInConsole);
 
     /// <summary>The console the saved key belongs to.</summary>
     public Uri? SignedInConsole

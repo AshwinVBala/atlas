@@ -49,6 +49,7 @@ public sealed class SeyaliException : Exception
         var message = value.Str("message") ?? value.Get("error").Str("message")
             ?? Encoding.UTF8.GetString(body, 0, Math.Min(body.Length, 500));
         if (status == 401 && code == "invalid_token") return SignedOut();
+        if (Console.OrganizationUnavailable.Matches(status, value)) return Http(status, Console.OrganizationUnavailable.Code, Console.OrganizationUnavailable.Message);
         if (ConsoleTransient.IsTransient(status) && value.Str("message") is null) return Http(status, code, ConsoleTransient.Message);
         return Http(status, code, message);
     }

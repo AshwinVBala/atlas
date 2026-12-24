@@ -940,7 +940,8 @@ In the Firebase console, in the project ParaFrames already has:
 2. **Authentication › Sign-in method.** Turn on **Email/Password** with **Email link (passwordless sign-in)** and
    leave the password half off. Turn on **Google**. Turn on **Apple**; it needs the Services ID, Team ID, Key ID and
    private key from the Apple steps below, so you can come back to it. Firebase shows the return URL,
-   `https://<project>.firebaseapp.com/__/auth/handler`, which Apple needs.
+   `https://<project>.firebaseapp.com/__/auth/handler`, which Apple needs. Phone and anonymous sign-in can stay on for
+   other apps in the same project: the console accepts only email links, Google and Apple (`SEYALI_FIREBASE_PROVIDERS`).
 3. **Authentication › Settings › Authorized domains.** Add `seyali.canoe-ai.com`. Remove `localhost` once you are
    done testing.
 4. **Authentication › Settings › User account linking.** Keep "Link accounts that use the same email".
@@ -988,12 +989,18 @@ SEYALI_TRUST_CLOUDFLARE=1
 SEYALI_FIREBASE_PROJECT_ID=<projectId>
 SEYALI_FIREBASE_API_KEY=<apiKey>
 SEYALI_FIREBASE_AUTH_DOMAIN=<project>.firebaseapp.com
+SEYALI_INTERNAL_DOMAINS=canoe-ai.com,intern.paraframes.org,guest.paraframes.org,paraframes.org
 SEYALI_APPLE_CLIENT_IDS=com.paraframes.seyali.web,<the iPhone app's bundle id>
 HOST=127.0.0.1
 PORT=8787
 ```
 
 Keep `HOST=127.0.0.1`: Caddy and `cloudflared` both reach the console on loopback, and nothing else should.
+
+`SEYALI_INTERNAL_DOMAINS` sends people with those addresses from the public sign-in page on to the internal host
+(docs/tenancy.md, "ParaFrames staff on the public host"). They then sign in there with single sign-on, which admits
+only the internal organization's allowed domains: on the internal host, **Security › Company domains**, list the same
+four. If one is missing, the console says so in its log at start.
 
 The first start migrates: it copies the database to `<SEYALI_ADMIN_DB>.pre-tenancy-<timestamp>.bak`, logs where,
 creates `seyali-platform.db` and the `seyali-orgs` folder next to it, and makes ParaFrames the internal

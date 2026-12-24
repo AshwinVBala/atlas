@@ -382,7 +382,7 @@ public sealed partial class SettingsView : PanelPage
                 var card = new StackPanel();
                 FrameworkElement? lockIcon = Model.ConsoleIsManaged ? Ui.Icon("\uE72E") : null;
                 if (lockIcon is not null) ToolTipService.SetToolTip(lockIcon, "Your organization set this address");
-                card.Children.Add(Row("Console", Model.Console is { } console ? ConsoleAddress.Origin(console.Console) : Model.ConsoleAddressText, lockIcon));
+                card.Children.Add(Row("Console", Model.Console is { } console ? ConsoleAddress.Origin(console.Console) : Model.ConsoleHost, lockIcon));
                 var restart = new Button { Content = "Restart", Style = Ui.Style("SeyaliSecondaryButton") };
                 restart.Click += (_, _) => Model.Engine.Restart();
                 card.Children.Add(Row("Agent", Model.EngineState switch

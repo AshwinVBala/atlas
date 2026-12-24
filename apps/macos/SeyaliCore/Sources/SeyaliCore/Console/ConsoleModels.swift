@@ -31,9 +31,16 @@ public struct DesktopHandoffExchange: Codable, Sendable {
     public var organization: ConsoleOrganization
 }
 
-/// `GET /api/den/v1/me`.
+/// `GET /api/den/v1/me`. `session.activeOrganizationId` is the organization the key belongs to.
 public struct ConsoleMe: Codable, Sendable {
+    public struct Session: Codable, Sendable {
+        public var activeOrganizationId: String?
+    }
+
     public var user: ConsoleUser
+    public var session: Session?
+
+    public var organizationId: String? { session?.activeOrganizationId }
 }
 
 /// `GET /api/den/v1/me/orgs`.

@@ -97,9 +97,11 @@ struct ConnectionSection: View {
                         Text(line)
                             .font(Typography.bodyMedium)
                             .foregroundStyle(Theme.foreground)
-                        Text("The phone reaches the console through the company Tailscale network.")
-                            .font(Typography.small)
-                            .foregroundStyle(Theme.mutedForeground)
+                        if model.usesTailscale {
+                            Text("The phone reaches the console through the company Tailscale network.")
+                                .font(Typography.small)
+                                .foregroundStyle(Theme.mutedForeground)
+                        }
                     }
                 }
                 .padding(.vertical, 4)

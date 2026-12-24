@@ -89,7 +89,8 @@ public sealed partial class LiveTests
         var work = Directory.CreateDirectory(Path.Combine(root, "My Project")).FullName;
         var dialogs = new FakeDialogs();
         var env = LiveEnvironment(root, dialogs, pump);
-        var app = new AppViewModel(env) { ConsoleAddressText = ConsoleUrl! };
+        env.Settings.Console.Remember(new Uri(ConsoleUrl!));
+        var app = new AppViewModel(env);
         try
         {
             await app.LaunchAsync();

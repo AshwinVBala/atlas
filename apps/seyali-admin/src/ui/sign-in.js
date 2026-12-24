@@ -58,7 +58,12 @@ function readableFirebaseError(error) {
 
 async function finish(user) {
   const idToken = await user.getIdToken(true)
-  const account = await call("POST", "/account/api/session", { idToken })
+  const account = await call("POST", "/account/api/session", { idToken, returnTo })
+  if (account.staff) {
+    await signOut(auth).catch(() => undefined)
+    location.assign(account.redirect)
+    return
+  }
   await chooser(account)
 }
 

@@ -36,7 +36,10 @@ export { firebaseConfigFromEnv } from "./firebase.ts"
 export type { FirebaseConfig } from "./firebase.ts"
 
 export const ACCOUNT_COOKIE = "seyali_account"
+export const STAFF_COOKIE = "seyali_staff"
+export const STAFF_PATH = "/account/staff"
 const ACCOUNT_LIFETIME_MS = 60 * 60_000
+const STAFF_HANDOFF_MS = 10 * 60_000
 const FRESH_SIGN_IN_MS = 10 * 60_000
 const MINUTE = 60_000
 const DAY = 86_400_000
@@ -46,8 +49,30 @@ type Runtimes = (orgId: string) => Promise<OrgRuntime | undefined>
 
 export interface AccountOptions {
   firebase: FirebaseConfig | null
+  internalDomains?: readonly string[]
   certs?: CertSource
   fetcher?: typeof fetch
+}
+
+const DOMAIN = /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/
+
+export function internalDomainsFromEnv(env: Record<string, string | undefined>) {
+  const domains = (env.SEYALI_INTERNAL_DOMAINS ?? "")
+    .split(",")
+    .map((domain) => domain.trim().toLowerCase().replace(/^@/, "").replace(/\.$/, ""))
+    .filter((domain) => domain.length > 0)
+  const invalid = domains.filter((domain) => !DOMAIN.test(domain))
+  if (invalid.length) throw new PlatformError(400, `SEYALI_INTERNAL_DOMAINS lists something that is not a domain: ${invalid.join(", ")}`)
+  return [...new Set(domains)]
+}
+
+export function internalDomainGaps(internalDb: Db, internalDomains: readonly string[]) {
+  const allowed = readSettings(internalDb).domains
+  return internalDomains.filter((domain) => !allowed.includes(domain))
+}
+
+export function internalTarget(internalHost: string, returnTo: string | undefined) {
+  return `https://${internalHost}${safeReturn(returnTo)}`
 }
 
 const UsageExportRow = z.object({
@@ -91,6 +116,42 @@ function signInPage(firebase: FirebaseConfig, returnTo: string) {
 </html>`
 }
 
+const STAFF_SCRIPT = new URL("./ui/staff.js", import.meta.url)
+
+function staffPage(orgName: string, target: string, health: string) {
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Continue to ${escapeHtml(orgName)}</title>
+<link rel="stylesheet" href="/ui/app.css">
+<script type="module" src="/account/ui/staff.js"></script>
+</head>
+<body data-target="${escapeHtml(target)}" data-health="${escapeHtml(health)}" data-org="${escapeHtml(orgName)}">
+<main class="signin" id="root">
+<h1>Continue to ${escapeHtml(orgName)}</h1>
+<p id="status">You're signing in as ${escapeHtml(orgName)} staff. Checking that you can reach the ${escapeHtml(orgName)} console.</p>
+<p><button class="primary" id="retry" hidden>Try again</button></p>
+<p class="muted" id="anyway" hidden><a href="${escapeHtml(target)}">Open the ${escapeHtml(orgName)} console anyway</a></p>
+</main>
+</body>
+</html>`
+}
+
+function staffCsp(internalHost: string) {
+  return [
+    "default-src 'self'",
+    "script-src 'self'",
+    `connect-src https://${internalHost}`,
+    "img-src 'self' data:",
+    "style-src 'self'",
+    "frame-ancestors 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+  ].join("; ")
+}
+
 function signInCsp(firebase: FirebaseConfig) {
   return [
     "default-src 'self'",
@@ -109,6 +170,8 @@ export function accountRoutes(platform: Platform, runtimeFor: Runtimes, options:
   const fetcher = options.fetcher ?? fetch
   const certs = options.certs ?? googleCerts(fetcher, platform.now)
   const secure = true
+  const internalDomains = new Set(options.internalDomains ?? [])
+  const staffHandoffs = new Map<string, { target: string; expiresAt: number }>()
   const app = new Hono<Env>().basePath("/account")
 
   app.onError((error, c) => {
@@ -172,16 +235,35 @@ export function accountRoutes(platform: Platform, runtimeFor: Runtimes, options:
     return c.html(signInPage(options.firebase, safeReturn(c.req.query("return_to"))))
   })
   app.get("/ui/sign-in.js", async (c) => c.body(await readFile(SIGN_IN_SCRIPT, "utf8"), 200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache" }))
+  app.get("/ui/staff.js", async (c) => c.body(await readFile(STAFF_SCRIPT, "utf8"), 200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache" }))
+
+  app.get("/staff", (c) => {
+    const secret = getCookie(c, STAFF_COOKIE)
+    const handoff = secret ? staffHandoffs.get(hashSecret(secret)) : undefined
+    if (!handoff || handoff.expiresAt <= platform.now()) return c.redirect("/account/sign-in")
+    c.header("content-security-policy", staffCsp(platform.internalHost))
+    c.header("cache-control", "no-store")
+    return c.html(staffPage(readSettings(platform.internalDb).orgName, handoff.target, `https://${platform.internalHost}/healthz`))
+  })
   app.get("/ui/firebase-auth.js", async (c) => c.body(await readFile(FIREBASE_BUNDLE, "utf8"), 200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=86400" }))
 
   app.post("/api/session", async (c) => {
     if (!options.firebase) return c.json({ error: "Sign-in is not set up on this console yet" }, 503)
     const tooMany = limited(c, `session-ip:${ipOf(c)}`, 30, 10 * MINUTE)
     if (tooMany) return tooMany
-    const input = z.object({ idToken: z.string().min(20).max(8_192) }).parse(await c.req.json())
-    const identity = await verifyFirebaseToken(input.idToken, options.firebase.projectId, certs, platform.now())
+    const input = z.object({ idToken: z.string().min(20).max(8_192), returnTo: z.string().max(2_000).optional() }).parse(await c.req.json())
+    const identity = await verifyFirebaseToken(input.idToken, options.firebase.projectId, certs, platform.now(), options.firebase.providers)
     const perUser = limited(c, `session-uid:${identity.uid}`, 20, 10 * MINUTE)
     if (perUser) return perUser
+    if (internalDomains.has(emailDomain(identity.email))) {
+      const at = platform.now()
+      for (const [key, handoff] of staffHandoffs) if (handoff.expiresAt <= at) staffHandoffs.delete(key)
+      const secret = `sst_${randomBytes(32).toString("base64url")}`
+      staffHandoffs.set(hashSecret(secret), { target: internalTarget(platform.internalHost, input.returnTo), expiresAt: at + STAFF_HANDOFF_MS })
+      setCookie(c, STAFF_COOKIE, secret, { httpOnly: true, secure, sameSite: "Lax", path: STAFF_PATH, maxAge: STAFF_HANDOFF_MS / 1000 })
+      platform.audit({ actor: identity.email, action: "account.staff_redirected", detail: { provider: identity.provider }, ip: ipOf(c) })
+      return c.json({ staff: true, redirect: STAFF_PATH })
+    }
     const linked = platform.users.byFirebase(identity.uid)
     const byEmail = linked ?? platform.users.findByEmail(identity.email)
     if (byEmail?.deleted_at) return c.json({ error: "This account was deleted. Contact ParaFrames support within 30 days of deleting it to restore it." }, 403)

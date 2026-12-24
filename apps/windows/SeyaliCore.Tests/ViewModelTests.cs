@@ -277,14 +277,13 @@ public sealed class AppViewModelTests : IDisposable
 
     public void Dispose() => Directory.Delete(root, recursive: true);
 
+    private static IEnumerable<byte[]> SignedInReplies() =>
+        new[] { "console-exchange.json", "console-me.json", "console-orgs.json", "console-desktop-config.json", "console-llm-providers.json" }.Select(Fixture.Data);
+
     private static FakeTransport SignedInConsole()
     {
         var console = new FakeTransport();
-        console.Enqueue(Fixture.Data("console-exchange.json"));
-        console.Enqueue(Fixture.Data("console-me.json"));
-        console.Enqueue(Fixture.Data("console-orgs.json"));
-        console.Enqueue(Fixture.Data("console-desktop-config.json"));
-        console.Enqueue(Fixture.Data("console-llm-providers.json"));
+        foreach (var reply in SignedInReplies()) console.Enqueue(reply);
         return console;
     }
 
@@ -297,11 +296,13 @@ public sealed class AppViewModelTests : IDisposable
         var app = new AppViewModel(env);
         await app.LaunchAsync();
         Assert.Equal(AppPhase.SignedOut, app.Phase);
-        Assert.Equal(ConsoleAddress.DefaultAddress, app.ConsoleAddressText);
+        Assert.Equal("seyali.canoe-ai.com", app.ConsoleHost);
         app.SignIn();
-        Assert.Equal("https://seyali-admin.internal.paraframes.org/desktop/sign-in?desktopScheme=seyali-agent", dialogs.Opened.Single().ToString());
+        Assert.Equal("https://seyali.canoe-ai.com/desktop/sign-in?desktopScheme=seyali-agent", dialogs.Opened.Single().ToString());
         Assert.True(app.WaitingForBrowser);
         await app.HandleCallbackAsync(Fixture.Text("sign-in-callback.txt").Trim());
+        Assert.Equal("https://seyali-admin.internal.paraframes.org/api/den/v1/auth/desktop-handoff/exchange", console.Recorded[0].Url.ToString());
+        Assert.Equal("seyali-admin.internal.paraframes.org", app.ConsoleHost);
         Assert.Null(app.SignInError);
         Assert.Equal(AppPhase.Ready, app.Phase);
         Assert.False(app.WaitingForBrowser);
@@ -318,6 +319,8 @@ public sealed class AppViewModelTests : IDisposable
         Assert.Null(env.Secrets.Read("https://seyali-admin.internal.paraframes.org"));
         Assert.Null(env.Settings.SignedInConsole);
         Assert.Equal("POST /api/den/api/auth/sign-out", console.Calls[^1]);
+        Assert.Equal("https://seyali-admin.internal.paraframes.org/", app.ConsolePreference.Console().ToString());
+        Assert.Equal(new AppViewModel(env).ConsolePreference.Console(), ConsoleUrl);
     });
 
     [Fact]
@@ -334,6 +337,7 @@ public sealed class AppViewModelTests : IDisposable
         await app.SignInWithCodeAsync(" sgr_abcdefghijklmnop ");
         Assert.Equal(AppPhase.Ready, app.Phase);
         JsonAssert.Same("{\"grant\":\"sgr_abcdefghijklmnop\"}", console.Recorded[0].BodyJson);
+        Assert.Equal("https://seyali.canoe-ai.com/api/den/v1/auth/desktop-handoff/exchange", console.Recorded[0].Url.ToString());
     });
 
     [Fact]
@@ -356,8 +360,104 @@ public sealed class AppViewModelTests : IDisposable
     {
         var settings = new AppSettings(new MemorySettingsStore(new Dictionary<string, string> { [AppSettings.ConsoleUrlKey] = "https://console.example.org" }));
         Assert.True(settings.ConsoleUrlIsManaged);
-        settings.RememberConsoleAddress("https://elsewhere.example.org");
-        Assert.Equal("https://console.example.org", settings.ConsoleAddressText);
+        settings.MigrateConsole();
+        settings.Console.Remember(new Uri("https://elsewhere.example.org"));
+        Assert.True(settings.Console.Preference.IsOverridden);
+        Assert.Equal("https://console.example.org/", settings.Console.Preference.Console().ToString());
+    }
+
+    [Fact]
+    public void APolicyPinsSignInToItsConsole() => AsyncPump.Run(async pump =>
+    {
+        var console = SignedInConsole();
+        var dialogs = new FakeDialogs();
+        var env = TestEnvironment.Make(root, dialogs, console: () => console) with
+        {
+            Settings = new AppSettings(new MemorySettingsStore(new Dictionary<string, string> { [AppSettings.ConsoleUrlKey] = "https://seyali.canoe-ai.com" })),
+            Dispatcher = new ContextDispatcher(pump),
+        };
+        var app = new AppViewModel(env);
+        await app.LaunchAsync();
+        Assert.True(app.ConsoleIsManaged);
+        Assert.False(app.CanChooseServer);
+        await app.HandleCallbackAsync(Fixture.Text("sign-in-callback.txt").Trim());
+        Assert.Equal("This sign-in link is for another console (https://seyali-admin.internal.paraframes.org). Sign in again.", app.SignInError);
+        Assert.Empty(console.Recorded);
+    });
+
+    [Fact]
+    public void AnExistingInstallSignedInToTheInternalConsoleKeepsIt() => AsyncPump.Run(async pump =>
+    {
+        var console = new FakeTransport();
+        console.Enqueue(Fixture.Data("console-me.json"));
+        console.Enqueue(Fixture.Data("console-orgs.json"));
+        var store = new MemorySettingsStore();
+        store.Set(AppSettings.ConsoleUrlKey, "https://seyali-admin.internal.paraframes.org");
+        var env = TestEnvironment.Make(root, console: () => console) with { Settings = new AppSettings(store), Dispatcher = new ContextDispatcher(pump) };
+        env.Settings.SignedInConsole = ConsoleUrl;
+        env.Secrets.Save("https://seyali-admin.internal.paraframes.org", "sey_old");
+        var app = new AppViewModel(env);
+        Assert.Null(store.Get(AppSettings.ConsoleUrlKey));
+        Assert.False(app.ConsoleIsManaged, "the address older versions saved is not a policy");
+        Assert.Equal(ConsoleUrl, app.ConsolePreference.Console());
+        await app.LaunchAsync();
+        Assert.Equal("https://seyali-admin.internal.paraframes.org/api/den/v1/me", console.Recorded[0].Url.ToString());
+        Assert.Equal([ConsoleChoice.PublicConsole, ConsoleChoice.InternalConsole, ConsoleChoice.Custom], app.ConsoleChoiceOptions);
+
+        var signedOut = new MemorySettingsStore();
+        signedOut.Set(AppSettings.ConsoleUrlKey, "console.example.org");
+        var kept = new AppSettings(signedOut);
+        kept.MigrateConsole();
+        Assert.Equal("https://console.example.org/", kept.Console.Preference.Console().ToString());
+
+        var fresh = new AppSettings(new MemorySettingsStore());
+        fresh.MigrateConsole();
+        Assert.Equal("https://seyali.canoe-ai.com/", fresh.Console.Preference.Console().ToString());
+        fresh.Console.Remember(new Uri("https://seyali.canoe-ai.com"));
+        fresh.Store.Set(ConsoleSettings.VersionKey, "1");
+        fresh.MigrateConsole();
+        Assert.Equal("https://seyali.canoe-ai.com/", fresh.Console.Preference.Console().ToString());
+    });
+
+    [Fact]
+    public void APastedCodeFromTheInternalConsoleSignsStaffInThere() => AsyncPump.Run(async pump =>
+    {
+        var console = new FakeTransport();
+        console.Enqueue("{\"error\":\"invalid_grant\",\"message\":\"This sign-in code has expired or was already used. Sign in again.\"}", 400);
+        foreach (var reply in SignedInReplies()) console.Enqueue(reply);
+        var env = TestEnvironment.Make(root, console: () => console) with { Dispatcher = new ContextDispatcher(pump) };
+        var app = new AppViewModel(env);
+        await app.LaunchAsync();
+        await app.SignInWithCodeAsync("sgr_abcdefghijklmnop");
+        Assert.Null(app.SignInError);
+        Assert.Equal(AppPhase.Ready, app.Phase);
+        Assert.Equal(["https://seyali.canoe-ai.com/api/den/v1/auth/desktop-handoff/exchange", "https://seyali-admin.internal.paraframes.org/api/den/v1/auth/desktop-handoff/exchange"],
+            console.Recorded.Take(2).Select(request => request.Url.ToString()));
+        Assert.Equal("sey_EXAMPLEpersonalkey", env.Secrets.Read("https://seyali-admin.internal.paraframes.org"));
+        Assert.Equal(ConsoleUrl, env.Settings.Console.Preference.Remembered);
+    });
+
+    [Fact]
+    public void ASuspendedOrganizationIsSaidInPlainWords() => AsyncPump.Run(async pump =>
+    {
+        var console = new FakeTransport();
+        console.Enqueue("{\"error\":\"This organization is suspended. Contact ParaFrames support to restore it.\",\"code\":\"organization_unavailable\",\"message\":\"This organization is suspended. Contact ParaFrames support to restore it.\"}", 403);
+        var env = TestEnvironment.Make(root, console: () => console) with { Dispatcher = new ContextDispatcher(pump) };
+        var app = new AppViewModel(env);
+        await app.LaunchAsync();
+        await app.SignInWithCodeAsync("sgr_abcdefghijklmnop");
+        Assert.Equal("Your organization is suspended. Contact your administrator.", app.SignInError);
+        Assert.Single(console.Recorded);
+    });
+
+    [Fact]
+    public void TheOrganizationComesFromMe()
+    {
+        var me = new ConsoleMe(new ConsoleUser("mem_1", "a@b.example", "A"), new ConsoleMe.SessionInfo("org_cust2"));
+        var orgs = new ConsoleOrgs([new ConsoleOrgs.Entry("org_cust1", "one", "One", "owner"), new ConsoleOrgs.Entry("org_cust2", "two", "Two", "member")], null);
+        Assert.Equal(new ConsoleOrganization("org_cust2", "two", "Two"), AppViewModel.Organization(me, orgs, null));
+        Assert.Equal(new ConsoleOrganization("org_cust2", "two", "Two"), AppViewModel.Organization(me, null, new ConsoleOrganization("org_cust2", "two", "Two")));
+        Assert.Equal("org_cust1", AppViewModel.Organization(new ConsoleMe(me.User), orgs, null)?.Id);
     }
 
     [Fact]

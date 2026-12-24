@@ -158,15 +158,19 @@ final class ControllerStoreTests: XCTestCase {
     }
 
     func testSignInUsesTheIPhoneSchemeAndChecksTheConsole() throws {
-        let console = URL(string: "https://seyali-admin.internal.paraframes.org")!
+        let console = ConsoleHosts.publicConsole
         XCTAssertEqual(ControllerSignIn.signInURL(console: console).absoluteString,
-                       "https://seyali-admin.internal.paraframes.org/desktop/sign-in?desktopScheme=seyali-mobile")
-        let good = URL(string: "seyali-mobile://den-auth?grant=sgr_abcdefghijklmnop&denBaseUrl=https%3A%2F%2Fseyali-admin.internal.paraframes.org")!
-        XCTAssertEqual(try ControllerSignIn.grant(fromCallback: good, console: console), "sgr_abcdefghijklmnop")
+                       "https://seyali.canoe-ai.com/desktop/sign-in?desktopScheme=seyali-mobile")
+        let good = URL(string: "seyali-mobile://den-auth?grant=sgr_abcdefghijklmnop&denBaseUrl=https%3A%2F%2Fseyali.canoe-ai.com")!
+        XCTAssertEqual(try ControllerSignIn.read(callback: good, startedAt: console, pinned: false),
+                       SignInCallback(grant: "sgr_abcdefghijklmnop", console: console))
+        let staff = URL(string: "seyali-mobile://den-auth?grant=sgr_abcdefghijklmnop&denBaseUrl=https%3A%2F%2Fseyali-admin.internal.paraframes.org")!
+        XCTAssertEqual(try ControllerSignIn.read(callback: staff, startedAt: console, pinned: false).console.absoluteString,
+                       "https://seyali-admin.internal.paraframes.org", "the phone keeps the console staff were sent on to")
         let elsewhere = URL(string: "seyali-mobile://den-auth?grant=sgr_abcdefghijklmnop&denBaseUrl=https%3A%2F%2Fevil.example")!
-        XCTAssertThrowsError(try ControllerSignIn.grant(fromCallback: elsewhere, console: console))
+        XCTAssertThrowsError(try ControllerSignIn.read(callback: elsewhere, startedAt: console, pinned: false))
         let mac = URL(string: "seyali-agent://den-auth?grant=sgr_abcdefghijklmnop")!
-        XCTAssertThrowsError(try ControllerSignIn.grant(fromCallback: mac, console: console), "the Mac app's links are not the phone's")
+        XCTAssertThrowsError(try ControllerSignIn.read(callback: mac, startedAt: console, pinned: false), "the Mac app's links are not the phone's")
         XCTAssertEqual(try ControllerSignIn.grant(fromPasted: "  sgr_abcdefghijklmnop\n"), "sgr_abcdefghijklmnop")
         XCTAssertThrowsError(try ControllerSignIn.grant(fromPasted: "sey_key"))
     }

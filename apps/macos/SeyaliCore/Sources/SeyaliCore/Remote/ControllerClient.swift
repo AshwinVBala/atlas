@@ -29,6 +29,9 @@ public struct ControllerError: Error, Equatable, LocalizedError, Sendable {
             return ControllerError(status: status, code: consoleUnavailable, message: ConsoleTransient.message, retryable: true)
         }
         let value = try? JSONValue.parse(body)
+        if OrganizationUnavailable.matches(status: status, body: value) {
+            return ControllerError(status: status, code: OrganizationUnavailable.code, message: OrganizationUnavailable.message)
+        }
         let code = value?["error"]?.stringValue ?? "http_\(status)"
         let message = value?["message"]?.stringValue ?? "The console answered with status \(status)."
         return ControllerError(status: status, code: code, message: message, retryable: value?["retryable"]?.boolValue ?? false)

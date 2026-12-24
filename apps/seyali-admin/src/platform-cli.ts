@@ -2,7 +2,7 @@ import { parseArgs } from "node:util"
 import type { Db } from "./db.ts"
 import { audit } from "./events.ts"
 import { assignRole, findMemberByEmail, IdentityError, listMembers, listRoles, roleAssignments, saveRole, unassignRole, type Member } from "./identity.ts"
-import { accountRoutes, firebaseConfigFromEnv } from "./account-api.ts"
+import { accountRoutes, firebaseConfigFromEnv, internalDomainsFromEnv } from "./account-api.ts"
 import { appleClientIdsFromEnv, appleRoutes } from "./apple.ts"
 import { PlanName, PLANS } from "./plans.ts"
 import type { PlatformAppOptions } from "./platform-app.ts"
@@ -45,7 +45,8 @@ export function appleFromEnv(): PlatformAppOptions["apple"] {
 
 export function accountFromEnv(): PlatformAppOptions["account"] {
   const firebase = firebaseConfigFromEnv(process.env)
-  return (platform, runtimeFor) => accountRoutes(platform, runtimeFor, { firebase })
+  const internalDomains = internalDomainsFromEnv(process.env)
+  return (platform, runtimeFor) => accountRoutes(platform, runtimeFor, { firebase, internalDomains })
 }
 
 function owner(db: Db) {

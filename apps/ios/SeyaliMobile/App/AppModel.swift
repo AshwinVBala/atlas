@@ -19,8 +19,8 @@ final class AppModel {
     }
 
     var phase: Phase = .loading
-    var consoleAddress: String = AppSettings.consoleAddress
-    let consoleIsManaged: Bool = AppSettings.consoleIsManaged
+    /// The console sign-in starts at, and whether managed configuration pins it.
+    private(set) var consolePreference: ConsolePreference
     private(set) var signingIn = false
     var signInError: String?
     private(set) var account: AppSettings.SavedAccount?
@@ -43,6 +43,33 @@ final class AppModel {
     var showingSettings = false
 
     let push = PushController()
+
+    init() {
+        AppSettings.migrateConsole()
+        consolePreference = AppSettings.console.preference
+    }
+
+    var consoleIsManaged: Bool { consolePreference.isOverridden }
+
+    /// The console's host name, for the sign-in screen and Settings.
+    var consoleHost: String {
+        if let console = console { return ConsolePreference(override: nil, remembered: console).displayHost }
+        return consolePreference.displayHost
+    }
+
+    /// ParaFrames' own console is reached over Tailscale, so the app says so only there.
+    var usesTailscale: Bool { AppSettings.usesTailscale }
+
+    var consoleChoices: [ConsoleChoice] { ConsoleChoice.offered(remembered: consolePreference.remembered) }
+    var currentConsoleChoice: ConsoleChoice { ConsoleChoice.current(try? consolePreference.console()) }
+
+    /// Keeps the server picked under "Sign in to a different server". Another server must answer like a console.
+    func choose(_ choice: ConsoleChoice, customAddress: String) async throws {
+        let chosen = try await choice.console(customAddress: customAddress)
+        AppSettings.console.remember(chosen)
+        consolePreference = AppSettings.console.preference
+        signInError = nil
+    }
 
     @ObservationIgnored private var feedTask: Task<Void, Never>?
     @ObservationIgnored private var active = true
@@ -88,11 +115,11 @@ final class AppModel {
 
     // MARK: Sign-in
 
-    /// Checks the address before the browser opens. Returns the console to sign in to.
+    /// Checks the console before the browser opens. Returns the console to sign in to.
     func beginSignIn() -> URL? {
         signInError = nil
         do {
-            let console = try ConsoleAddress.normalize(consoleAddress)
+            let console = try consolePreference.console()
             signingIn = true
             return console
         } catch {
@@ -101,10 +128,13 @@ final class AppModel {
         }
     }
 
+    /// The browser handed back the code. Its link names the console that issued it, which the phone keeps: staff who
+    /// started at the public console end on the internal one, like their computers.
     func finishSignIn(console: URL, callback: URL) async {
         do {
-            let grant = try ControllerSignIn.grant(fromCallback: callback, console: console)
-            try await complete(console: console, grant: grant)
+            let link = try ControllerSignIn.read(callback: callback, startedAt: console, pinned: consolePreference.isOverridden)
+            let exchange = try await ControllerClient.exchange(console: link.console, grant: link.grant)
+            try signedIn(console: link.console, exchange: exchange)
         } catch {
             signInError = AppModel.message(for: error)
         }
@@ -116,13 +146,18 @@ final class AppModel {
         if let error = error { signInError = AppModel.message(for: error) }
     }
 
+    /// A pasted code is tried at the console sign-in started at, then the other consoles this build knows.
     func signIn(pastedCode: String) async {
         signInError = nil
         signingIn = true
         do {
-            let console = try ConsoleAddress.normalize(consoleAddress)
+            let console = try consolePreference.console()
             let grant = try ControllerSignIn.grant(fromPasted: pastedCode)
-            try await complete(console: console, grant: grant)
+            let candidates = ConsoleIssuer.candidates(startedAt: console, pinned: consolePreference.isOverridden)
+            let (issuer, exchange) = try await ConsoleIssuer.exchange(candidates: candidates) { candidate in
+                try await ControllerClient.exchange(console: candidate, grant: grant)
+            }
+            try signedIn(console: issuer, exchange: exchange)
         } catch {
             signInError = AppModel.message(for: error)
         }
@@ -138,11 +173,12 @@ final class AppModel {
         }
     }
 
-    private func complete(console: URL, grant: String) async throws {
-        let exchange = try await ControllerClient.exchange(console: console, grant: grant)
+    /// Keeps the key, and the console that issued it as the one to sign in to next time, even after signing out.
+    private func signedIn(console: URL, exchange: DesktopHandoffExchange) throws {
         try Keychain.save(token: exchange.token, account: console.absoluteString)
         AppSettings.signedInConsole = console
-        AppSettings.rememberConsoleAddress(console.absoluteString)
+        AppSettings.console.remember(console)
+        consolePreference = AppSettings.console.preference
         let saved = AppSettings.SavedAccount(user: exchange.user, organization: exchange.organization)
         AppSettings.account = saved
         account = saved
@@ -284,9 +320,13 @@ final class AppModel {
         if nsError.domain == NSURLErrorDomain {
             switch nsError.code {
             case NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost:
-                return "This iPhone is offline. Connect to the internet and to the company Tailscale network."
+                return AppSettings.usesTailscale
+                    ? "This iPhone is offline. Connect to the internet and to the company Tailscale network."
+                    : "This iPhone is offline. Connect to the internet and try again."
             case NSURLErrorCannotFindHost, NSURLErrorCannotConnectToHost, NSURLErrorTimedOut, NSURLErrorDNSLookupFailed:
-                return "The console can't be reached. Check that Tailscale is connected on this iPhone."
+                return AppSettings.usesTailscale
+                    ? "The console can't be reached. Check that Tailscale is connected on this iPhone."
+                    : "The console can't be reached. Check your connection and try again."
             default:
                 break
             }

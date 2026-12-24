@@ -21,6 +21,7 @@ import { defaultScanRoot } from "./security-scans.ts"
 import { readSettings } from "./settings.ts"
 import { sharedLimiter, startCloudWorker, type WorkerLimiter } from "./worker.ts"
 import { createPlatformApp } from "./platform-app.ts"
+import { internalDomainGaps, internalDomainsFromEnv } from "./account-api.ts"
 import { accountFromEnv, appleFromEnv, ORGS_USAGE, orgsCommand, PLATFORM_USAGE, platformCommand, platformFromEnv } from "./platform-cli.ts"
 import type { Services } from "./remote-sessions-api.ts"
 import { rmSync } from "node:fs"
@@ -44,6 +45,7 @@ Environment: SEYALI_ADMIN_DB (default ./seyali-admin.db), HOST (default 127.0.0.
 Customers: SEYALI_PUBLIC_HOST (unset keeps one organization), SEYALI_INTERNAL_HOST, SEYALI_PLATFORM_DB (default seyali-platform.db next to
   the database), SEYALI_ORGS_DIR (default seyali-orgs next to the database), SEYALI_TRUST_CLOUDFLARE=1 (read CF-Connecting-IP from loopback),
   SEYALI_FIREBASE_PROJECT_ID, SEYALI_FIREBASE_API_KEY, SEYALI_FIREBASE_AUTH_DOMAIN (customer sign-in),
+  SEYALI_INTERNAL_DOMAINS (email domains whose verified sign-ins on the public host go on to the internal host, comma-separated),
   SEYALI_APPLE_CLIENT_IDS (Services ID and App ID for Sign in with Apple notifications, comma-separated)
 Cloud worker (optional): SEYALI_WORKER_BIN (the seyali CLI), SEYALI_WORKER_ROOT (a private, writable folder),
   SEYALI_WORKER_CONCURRENCY (default 2), SEYALI_WORKER_CONSOLE_URL (default: the console's public address)
@@ -252,6 +254,11 @@ async function run(db: Db, dbPath: string) {
     if (!platform || !built) return [{ orgId: "org_seyali", db, services }]
     return (await built.runtimes()).filter((runtime) => platform.row(runtime.orgId)?.status === "active")
   }
+  const domainGaps = platform ? internalDomainGaps(db, internalDomainsFromEnv(process.env)) : []
+  if (domainGaps.length)
+    process.stderr.write(
+      `SEYALI_INTERNAL_DOMAINS sends ${domainGaps.map((domain) => `@${domain}`).join(", ")} to ${platform?.internalHost ?? "the internal host"}, but its allowed domains leave them out, so they cannot sign in there. Add them under Security.\n`,
+    )
   const server = serve({ fetch: app.fetch, port, hostname })
   process.stdout.write(
     platform

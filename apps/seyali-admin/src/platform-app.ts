@@ -28,6 +28,7 @@ export interface PlatformAppOptions extends AppOptions {
 
 export const PUBLIC_HOST_ROUTES = [
   "GET /healthz",
+  "OPTIONS /healthz",
   "ALL /staff/*",
   "ALL /account/*",
   `POST ${APPLE_NOTIFICATIONS_PATH}`,
@@ -117,7 +118,26 @@ export function createPlatformApp(platform: Platform, options: PlatformAppOption
 
   const app = new Hono<{ Bindings: NodeBindings }>()
   app.use("*", securityHeaders)
-  app.get("/healthz", (c) => c.json({ ok: true }))
+  const publicOrigin = `https://${platform.publicHost}`
+  const healthCors = (c: Context<{ Bindings: NodeBindings }>) => {
+    c.header("vary", "origin")
+    if (c.req.header("origin") !== publicOrigin) return false
+    c.header("access-control-allow-origin", publicOrigin)
+    return true
+  }
+  app.get("/healthz", (c) => {
+    healthCors(c)
+    c.header("cache-control", "no-store")
+    return c.json({ ok: true })
+  })
+  app.options("/healthz", (c) => {
+    if (healthCors(c)) {
+      c.header("access-control-allow-methods", "GET")
+      c.header("access-control-allow-private-network", "true")
+      c.header("access-control-max-age", "600")
+    }
+    return c.body(null, 204)
+  })
   app.all("*", async (c) => {
     const audience = audienceOf(platform, hostOf(c.req.url))
     if (!audience) return c.text("This console does not serve that host name", 421)

@@ -8,7 +8,10 @@ const MAX_SIGN_IN_AGE_S = 10 * 60
 const MAX_TOKEN_LIFETIME_S = 60 * 60
 const DEFAULT_CACHE_MS = 3_600_000
 
-export type FirebaseConfig = { projectId: string; apiKey: string; authDomain: string }
+export const DEFAULT_FIREBASE_PROVIDERS = ["password", "google.com", "apple.com"] as const
+export const PROVIDER_REFUSAL = "Sign in with your email, Google or Apple."
+
+export type FirebaseConfig = { projectId: string; apiKey: string; authDomain: string; providers?: readonly string[] }
 
 export class FirebaseTokenError extends Error {}
 
@@ -64,7 +67,13 @@ function decode(part: string): unknown {
   return parseJson(Buffer.from(part, "base64url").toString("utf8"))
 }
 
-export async function verifyFirebaseToken(token: string, projectId: string, certs: CertSource, nowMs: number = Date.now()): Promise<FirebaseIdentity> {
+export async function verifyFirebaseToken(
+  token: string,
+  projectId: string,
+  certs: CertSource,
+  nowMs: number = Date.now(),
+  providers: readonly string[] = DEFAULT_FIREBASE_PROVIDERS,
+): Promise<FirebaseIdentity> {
   const parts = token.split(".")
   const [head, body, signature] = parts
   if (parts.length !== 3 || !head || !body || !signature) throw new FirebaseTokenError("Not a Firebase ID token")
@@ -93,12 +102,19 @@ export async function verifyFirebaseToken(token: string, projectId: string, cert
   const email = claims.email?.trim().toLowerCase() ?? ""
   if (!email) throw new FirebaseTokenError("This account has no email address. Use another way to sign in.")
   if (claims.email_verified !== true) throw new FirebaseTokenError("Verify your email address before signing in")
-  return { uid: claims.sub, email, emailVerified: true, name: claims.name ?? "", provider: claims.firebase?.sign_in_provider ?? "unknown", authTime: claims.auth_time * 1000, appleSub: appleSubOf(claims.firebase?.identities) }
+  const provider = claims.firebase?.sign_in_provider ?? ""
+  if (!providers.includes(provider)) throw new FirebaseTokenError(PROVIDER_REFUSAL)
+  return { uid: claims.sub, email, emailVerified: true, name: claims.name ?? "", provider, authTime: claims.auth_time * 1000, appleSub: appleSubOf(claims.firebase?.identities) }
 }
 
 export function firebaseConfigFromEnv(env: Record<string, string | undefined>): FirebaseConfig | null {
   const projectId = env.SEYALI_FIREBASE_PROJECT_ID?.trim()
   const apiKey = env.SEYALI_FIREBASE_API_KEY?.trim()
   const authDomain = env.SEYALI_FIREBASE_AUTH_DOMAIN?.trim()
-  return projectId && apiKey && authDomain ? { projectId, apiKey, authDomain } : null
+  return projectId && apiKey && authDomain ? { projectId, apiKey, authDomain, providers: firebaseProvidersFromEnv(env) } : null
+}
+
+export function firebaseProvidersFromEnv(env: Record<string, string | undefined>): readonly string[] {
+  const listed = (env.SEYALI_FIREBASE_PROVIDERS ?? "").split(",").map((provider) => provider.trim()).filter((provider) => provider.length > 0)
+  return listed.length ? [...new Set(listed)] : DEFAULT_FIREBASE_PROVIDERS
 }

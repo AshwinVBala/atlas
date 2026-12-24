@@ -296,21 +296,12 @@ public enum ControllerSignIn {
         return components.url ?? console
     }
 
-    /// The one-time code in a callback URL. The console address in it must be the one signed in to.
-    public static func grant(fromCallback url: URL, console: URL) throws -> String {
-        guard url.scheme?.lowercased() == callbackScheme, url.host?.lowercased() == "den-auth" else {
+    /// The one-time code in a callback URL and the console that issued it, which the phone keeps.
+    public static func read(callback url: URL, startedAt console: URL, pinned: Bool) throws -> SignInCallback {
+        guard url.scheme?.lowercased() == callbackScheme else {
             throw SeyaliError.invalidSignInLink("This link is not a Seyali sign-in link.")
         }
-        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        if let base = items.first(where: { $0.name == "denBaseUrl" })?.value, !base.isEmpty {
-            guard let baseURL = URL(string: base), ConsoleAddress.origin(of: baseURL) == ConsoleAddress.origin(of: console) else {
-                throw SeyaliError.invalidSignInLink("This sign-in link is for another console (\(base)). Sign in again.")
-            }
-        }
-        guard let grant = items.first(where: { $0.name == "grant" })?.value else {
-            throw SeyaliError.invalidSignInLink("The sign-in link has no code. Sign in again.")
-        }
-        return try DesktopSignIn.validGrant(grant)
+        return try SignInCallback.read(url, startedAt: console, pinned: pinned)
     }
 
     public static func grant(fromPasted text: String) throws -> String {

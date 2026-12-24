@@ -65,7 +65,7 @@ struct SettingsView: View {
     private var consoleSection: some View {
         Section {
             LabeledContent("Address") {
-                Text(verbatim: model.console?.host ?? model.consoleAddress)
+                Text(verbatim: model.consoleHost)
                     .font(Typography.mono)
                     .foregroundStyle(Theme.mutedForeground)
                     .lineLimit(1)
@@ -77,7 +77,9 @@ struct SettingsView: View {
         } header: {
             Text("Console")
         } footer: {
-            Text("The phone reaches the console through the company Tailscale network. Keep Tailscale connected to see your sessions.")
+            if model.usesTailscale {
+                Text("The phone reaches the console through the company Tailscale network. Keep Tailscale connected to see your sessions.")
+            }
         }
     }
 

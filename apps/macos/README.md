@@ -211,17 +211,25 @@ The "Fill App Icon" build phase makes every icon size from `branding/paraframes-
 of git) with `sips`, or from `Support/placeholder-icon.png` when the logo is missing. The generated PNGs are
 ignored by git, so the logo never ends up in a commit.
 
-## Managed settings
+## Which console the app signs in to
 
-IT can set the console address with a configuration profile (MDM managed preferences) for the domain
-`org.paraframes.seyali-agent`:
+A new install signs in at `https://seyali.canoe-ai.com` (`ConsoleHosts.publicAddress` in SeyaliCore, the one line to
+change for another public host). The sign-in link names the console that issued the key (`denBaseUrl`), and the app
+keeps that console, after sign-out too. ParaFrames staff sign in at the public console with their work address and are
+sent on to `https://seyali-admin.internal.paraframes.org`, so their app keeps the internal console from the first
+sign-in on. The app trusts a link from another console only when it is one of the two this build knows
+(`ConsoleHosts.known`), so a link from elsewhere cannot point it at another server.
 
-| Key | Type | Meaning |
-|---|---|---|
-| `ConsoleURL` | String | The Seyali Admin Console, for example `https://seyali-admin.internal.paraframes.org`. When set by a profile, people cannot change it in the app. |
+"Sign in to a different server" on the sign-in screen offers Seyali (customers), another server (HTTPS, and it must
+answer `GET /healthz` like a console), and ParaFrames internal once this Mac has been signed in there.
 
-Without a profile the sign-in screen shows `https://seyali-admin.internal.paraframes.org` and remembers what the
-person types. To try a value locally: `defaults write org.paraframes.seyali-agent ConsoleURL https://console.example.org`.
+`ConsoleURL` in the domain `org.paraframes.seyali-agent` pins the console, for testers or a configuration profile:
+`defaults write org.paraframes.seyali-agent ConsoleURL https://console.example.org`, `defaults delete` to undo. A
+pinned console shows with a lock, and a sign-in link from another console is refused.
+
+Versions before 2026-12 saved the typed address under `ConsoleURL`. The first launch after the update moves it, or the
+console the app was signed in to, to `RememberedConsole`, so an install that used the internal console keeps it; only a
+fresh install starts on the public console.
 
 ## How it works
 

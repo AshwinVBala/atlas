@@ -73,7 +73,8 @@ public sealed partial class AppViewModel : ObservableObject
             if (e.PropertyName == nameof(ChatViewModel.Folder)) _ = Imports.RefreshAsync(Chat.Folder);
         };
         BeforeQuit.Add(Handoff.MoveForQuitAsync);
-        ConsoleAddressText = env.Settings.ConsoleAddressText;
+        env.Settings.MigrateConsole();
+        ConsolePreference = env.Settings.Console.Preference;
     }
 
     public AppEnvironment Environment => env;
@@ -95,7 +96,9 @@ public sealed partial class AppViewModel : ObservableObject
     public event Action? SigningOut;
 
     [ObservableProperty] public partial AppPhase Phase { get; private set; } = AppPhase.Launching;
-    [ObservableProperty] public partial string ConsoleAddressText { get; set; }
+    /// <summary>The console sign-in starts at, and whether the <c>ConsoleURL</c> policy pins it.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ConsoleHost), nameof(ConsoleIsManaged), nameof(CanChooseServer), nameof(ConsoleChoiceOptions), nameof(CurrentConsoleChoice))]
+    public partial ConsolePreference ConsolePreference { get; private set; }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CanStartSignIn))] public partial bool SigningIn { get; private set; }
     /// <summary>True between opening the browser and the console handing back its code.</summary>
     [ObservableProperty] public partial bool WaitingForBrowser { get; private set; }
@@ -108,7 +111,46 @@ public sealed partial class AppViewModel : ObservableObject
     [ObservableProperty] public partial SettingsPage SettingsPage { get; set; } = SettingsPage.Preferences;
     [ObservableProperty] public partial bool SidebarVisible { get; set; } = true;
 
-    public bool ConsoleIsManaged => env.Settings.ConsoleUrlIsManaged;
+    public bool ConsoleIsManaged => ConsolePreference.IsOverridden;
+    public bool CanChooseServer => !ConsolePreference.IsOverridden;
+
+    /// <summary>The console's host name, for the sign-in screen and Settings.</summary>
+    public string ConsoleHost => Console is { } client ? new ConsolePreference(null, client.Console).DisplayHost : ConsolePreference.DisplayHost;
+
+    /// <summary>The choices "Sign in to a different server" offers, and the one in use.</summary>
+    public IReadOnlyList<ConsoleChoice> ConsoleChoiceOptions => ConsoleChoices.Offered(ConsolePreference.Remembered);
+
+    public ConsoleChoice CurrentConsoleChoice
+    {
+        get
+        {
+            try
+            {
+                return ConsoleChoices.Current(ConsolePreference.Console());
+            }
+            catch (SeyaliException)
+            {
+                return ConsoleChoice.PublicConsole;
+            }
+        }
+    }
+
+    /// <summary>Keeps the server picked under "Sign in to a different server". Another server must answer like a console. Returns the problem to show, or null.</summary>
+    public async Task<string?> ChooseServerAsync(ConsoleChoice choice, string customAddress)
+    {
+        try
+        {
+            var chosen = await ConsoleChoices.ConsoleAsync(choice, customAddress, env.ConsoleTransport?.Invoke() ?? HttpClientTransport.Console());
+            env.Settings.Console.Remember(chosen);
+            ConsolePreference = env.Settings.Console.Preference;
+            SignInError = null;
+            return null;
+        }
+        catch (SeyaliException error)
+        {
+            return error.Message;
+        }
+    }
     public bool CanStartSignIn => !SigningIn;
 
     /// <summary>Work to finish before the app quits, such as moving running sessions to the cloud. Each gets the same deadline.</summary>
@@ -256,9 +298,9 @@ public sealed partial class AppViewModel : ObservableObject
             catch (Exception)
             {
             }
-            if (orgs?.Orgs.FirstOrDefault() is { } entry)
+            if (Organization(me, orgs, Account?.Organization) is { } organization)
             {
-                var saved = new SavedAccount(me.User, new ConsoleOrganization(entry.Id, entry.Slug, entry.Name));
+                var saved = new SavedAccount(me.User, organization);
                 env.Settings.Account = saved;
                 Account = saved;
             }
@@ -283,10 +325,24 @@ public sealed partial class AppViewModel : ObservableObject
         {
             await FinishSignOutAsync(revoke: false, "Your sign-in has ended. Sign in again.");
         }
+        catch (Exception error) when (OrganizationUnavailable.Matches(error))
+        {
+            Chat.Notice = OrganizationUnavailable.Message;
+        }
         catch (Exception error)
         {
             Chat.Notice = $"The console could not be reached: {error.Message}";
         }
+    }
+
+    /// <summary>The organization the key belongs to: <c>/me</c> names it, <c>/me/orgs</c> gives its name.</summary>
+    public static ConsoleOrganization? Organization(ConsoleMe me, ConsoleOrgs? orgs, ConsoleOrganization? saved)
+    {
+        var id = me.OrganizationId ?? orgs?.ActiveOrgId ?? saved?.Id ?? orgs?.Orgs.FirstOrDefault()?.Id;
+        if (id is null) return null;
+        if (orgs?.Orgs.FirstOrDefault(entry => entry.Id == id) is { } entry) return new ConsoleOrganization(entry.Id, entry.Slug, entry.Name);
+        if (saved is not null && saved.Id == id) return saved;
+        return new ConsoleOrganization(id, saved?.Slug ?? "", saved?.Name ?? "");
     }
 
     // Sign-in
@@ -298,8 +354,7 @@ public sealed partial class AppViewModel : ObservableObject
         SignInError = null;
         try
         {
-            var console = ConsoleAddress.Normalize(ConsoleAddressText);
-            env.Dialogs.OpenUrl(DesktopSignIn.SignInUrl(console));
+            env.Dialogs.OpenUrl(DesktopSignIn.SignInUrl(ConsolePreference.Console()));
             WaitingForBrowser = true;
         }
         catch (SeyaliException error)
@@ -310,58 +365,63 @@ public sealed partial class AppViewModel : ObservableObject
 
     public void CancelSignIn() => WaitingForBrowser = false;
 
-    /// <summary>The code the console's sign-in page shows, for when the browser cannot hand it back.</summary>
+    /// <summary>The code the console's sign-in page shows, for when the browser cannot hand it back. Staff who signed in at the public console get their code from the internal one, so the other consoles this build knows are tried too.</summary>
     public async Task SignInWithCodeAsync(string pastedCode)
     {
         SignInError = null;
-        try
-        {
-            var console = ConsoleAddress.Normalize(ConsoleAddressText);
-            var grant = DesktopSignIn.GrantFromPasted(pastedCode);
-            await CompleteAsync(console, grant);
-        }
-        catch (Exception error)
-        {
-            SignInError = error.Message;
-        }
-    }
-
-    /// <summary>A <c>seyali-agent://den-auth</c> link opened from the browser.</summary>
-    public async Task HandleCallbackAsync(string link)
-    {
-        if (Phase != AppPhase.SignedOut) return;
-        SignInError = null;
-        try
-        {
-            var console = ConsoleAddress.Normalize(ConsoleAddressText);
-            var grant = DesktopSignIn.GrantFromCallback(link, console);
-            await CompleteAsync(console, grant);
-        }
-        catch (Exception error)
-        {
-            SignInError = error.Message;
-        }
-    }
-
-    private async Task CompleteAsync(Uri console, string grant)
-    {
         SigningIn = true;
         try
         {
-            var exchange = await Client(console, null).ExchangeAsync(grant);
-            env.Secrets.Save(ConsoleAddress.Origin(console), exchange.Token);
-            env.Settings.SignedInConsole = console;
-            env.Settings.RememberConsoleAddress(ConsoleAddress.Origin(console));
-            var saved = new SavedAccount(exchange.User, exchange.Organization);
-            env.Settings.Account = saved;
-            Account = saved;
-            WaitingForBrowser = false;
-            await BeginAsync(console, exchange.Token);
+            var console = ConsolePreference.Console();
+            var grant = DesktopSignIn.GrantFromPasted(pastedCode);
+            var candidates = ConsoleIssuer.Candidates(console, ConsolePreference.IsOverridden);
+            var (issuer, exchange) = await ConsoleIssuer.ExchangeAsync(candidates, candidate => Client(candidate, null).ExchangeAsync(grant));
+            await SignedInAsync(issuer, exchange);
+        }
+        catch (Exception error)
+        {
+            SignInError = error.Message;
         }
         finally
         {
             SigningIn = false;
         }
+    }
+
+    /// <summary>A <c>seyali-agent://den-auth</c> link opened from the browser. Its <c>denBaseUrl</c> names the console that issued the code, which the app keeps.</summary>
+    public async Task HandleCallbackAsync(string link)
+    {
+        if (Phase != AppPhase.SignedOut) return;
+        SignInError = null;
+        SigningIn = true;
+        try
+        {
+            var callback = DesktopSignIn.ReadCallback(link, ConsolePreference.Console(), ConsolePreference.IsOverridden);
+            var exchange = await Client(callback.Console, null).ExchangeAsync(callback.Grant);
+            await SignedInAsync(callback.Console, exchange);
+        }
+        catch (Exception error)
+        {
+            SignInError = error.Message;
+        }
+        finally
+        {
+            SigningIn = false;
+        }
+    }
+
+    /// <summary>Keeps the key, and the console that issued it as the one to sign in to next time, even after signing out.</summary>
+    private async Task SignedInAsync(Uri console, DesktopHandoffExchange exchange)
+    {
+        env.Secrets.Save(ConsoleAddress.Origin(console), exchange.Token);
+        env.Settings.SignedInConsole = console;
+        env.Settings.Console.Remember(console);
+        ConsolePreference = env.Settings.Console.Preference;
+        var saved = new SavedAccount(exchange.User, exchange.Organization);
+        env.Settings.Account = saved;
+        Account = saved;
+        WaitingForBrowser = false;
+        await BeginAsync(console, exchange.Token);
     }
 
     // Sign-out
@@ -409,6 +469,8 @@ public sealed partial class AppViewModel : ObservableObject
         Remote.Shutdown();
         Engine.Shutdown();
     }
+
+    partial void OnConsoleChanged(ConsoleClient? value) => OnPropertyChanged(nameof(ConsoleHost));
 
     partial void OnAccountChanged(SavedAccount? value)
     {

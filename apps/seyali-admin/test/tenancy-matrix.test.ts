@@ -322,6 +322,8 @@ POST /auth/logout`
 const ACCOUNT_ROUTES = `GET /account/sign-in
 GET /account/ui/sign-in.js
 GET /account/ui/firebase-auth.js
+GET /account/ui/staff.js
+GET /account/staff
 POST /account/api/session
 GET /account/api/me
 POST /account/api/organizations
@@ -334,6 +336,7 @@ DELETE /account/api/org
 GET /account/api/org/export`
 const APPLE_ROUTES = "POST /v1/apple/notifications"
 const PLATFORM_ROUTES = `GET /healthz
+OPTIONS /healthz
 ALL /staff/*
 ALL /account/*
 POST /v1/apple/notifications

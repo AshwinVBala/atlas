@@ -62,9 +62,12 @@ kept in the iOS Keychain with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`
 Sign out in Settings removes this iPhone's push registration and revokes the key (`POST /api/den/api/auth/sign-out`).
 Sessions keep running on the computers.
 
-The console address defaults to `https://seyali-admin.internal.paraframes.org`. IT can set it with managed app
-configuration from the MDM: the key `ConsoleURL` (a string) in the app's managed configuration, which the app reads
-from `UserDefaults` under `com.apple.configuration.managed`. A managed address cannot be changed in the app.
+A new install signs in at `https://seyali.canoe-ai.com`, like the Mac and Windows apps, and keeps the console that
+issued its key: ParaFrames staff are sent on to the internal console by their work address, so the phone ends on the
+same console as their computers. "Sign in to a different server" offers the same choices as on the Mac. An install
+from before 2026-12 keeps the console it was signed in to, or the address it saved. Managed app configuration can pin
+the console with the key `ConsoleURL` (a string) under `com.apple.configuration.managed`; a pinned console cannot be
+changed in the app. The app mentions Tailscale only when it uses the internal console.
 
 ## Live updates
 

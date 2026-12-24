@@ -1,12 +1,13 @@
 import Foundation
 import SeyaliCore
 
-/// Preferences in the app's defaults. IT can set the console address with managed app configuration (MDM): the
-/// `ConsoleURL` key of the `com.apple.configuration.managed` dictionary. A managed address cannot be changed here.
+/// Preferences in the app's defaults. Managed app configuration (MDM) can pin the console with the `ConsoleURL` key
+/// of the `com.apple.configuration.managed` dictionary; a pinned console cannot be changed here.
 enum AppSettings {
     static let managedConfigurationKey = "com.apple.configuration.managed"
-    static let consoleURLKey = "ConsoleURL"
-    private static let savedConsoleKey = "ConsoleAddress"
+    static let consoleURLKey = ConsoleSettings.overrideKey
+    /// Before 2026-12 the address typed on the sign-in screen, moved to `ConsoleSettings.rememberedKey`.
+    private static let legacyConsoleKey = "ConsoleAddress"
     private static let signedInConsoleKey = "SignedInConsole"
     private static let accountKey = "Account"
     private static let notificationsKey = "NotificationsEnabled"
@@ -21,17 +22,18 @@ enum AppSettings {
         return value.isEmpty ? nil : value
     }
 
-    static var consoleIsManaged: Bool { managedConsoleAddress != nil }
+    /// The managed console, else the one the last sign-in came from or the person chose, else the public console:
+    /// the same as the person's computers, which sign in at the public console with the same address.
+    static let console = ConsoleSettings(store: UserDefaults.standard, override: { managedConsoleAddress })
 
-    /// The address the sign-in screen shows: the managed one, else the last one used, else the ParaFrames console.
-    static var consoleAddress: String {
-        if let managed = managedConsoleAddress { return managed }
-        let saved = defaults.string(forKey: savedConsoleKey)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return saved.isEmpty ? ConsoleAddress.defaultAddress : saved
+    /// An install that signed in or saved an address before the update keeps that console.
+    static func migrateConsole() {
+        console.migrate(legacyKey: legacyConsoleKey, legacyIsManaged: false, signedIn: signedInConsole)
     }
 
-    static func rememberConsoleAddress(_ address: String) {
-        if !consoleIsManaged { defaults.set(address, forKey: savedConsoleKey) }
+    /// ParaFrames' own console is reached over Tailscale; the public one over the internet.
+    static var usesTailscale: Bool {
+        ConsoleHosts.isInternal(signedInConsole ?? (try? console.preference.console()))
     }
 
     /// The console the saved key belongs to.

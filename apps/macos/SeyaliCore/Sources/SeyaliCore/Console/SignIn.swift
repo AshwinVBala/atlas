@@ -2,8 +2,6 @@ import Foundation
 
 /// The console's address, reduced to its origin (`https://host[:port]`).
 public enum ConsoleAddress {
-    public static let defaultAddress = "https://seyali-admin.internal.paraframes.org"
-
     /// Accepts `host`, `host:port` or a full URL. Requires HTTPS, except on this machine for local testing.
     public static func normalize(_ input: String) throws -> URL {
         var text = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -30,7 +28,7 @@ public enum ConsoleAddress {
     }
 
     /// `origin` of a URL, for comparing addresses: scheme, host and explicit port.
-    static func origin(of url: URL) -> String {
+    public static func origin(of url: URL) -> String {
         let scheme = url.scheme?.lowercased() ?? ""
         let host = url.host?.lowercased() ?? ""
         let defaultPort = scheme == "https" ? 443 : 80
@@ -52,25 +50,13 @@ public enum DesktopSignIn {
         return components.url ?? console
     }
 
-    /// The one-time code in a callback URL. The console address in it, when present, must be the one signed in to,
-    /// so a link from elsewhere cannot point the app at another server.
-    public static func grant(fromCallback url: URL, console: URL) throws -> String {
+    /// The one-time code in a callback URL and the console that issued it (`denBaseUrl`), which the app keeps: the
+    /// public console sends ParaFrames staff on to the internal one. See `ConsoleIssuer` for which consoles qualify.
+    public static func read(callback url: URL, startedAt console: URL, pinned: Bool) throws -> SignInCallback {
         guard let scheme = url.scheme?.lowercased(), acceptedSchemes.contains(scheme) else {
             throw SeyaliError.invalidSignInLink("This link is not a Seyali Agent sign-in link.")
         }
-        guard url.host?.lowercased() == "den-auth" else {
-            throw SeyaliError.invalidSignInLink("This link is not a Seyali Agent sign-in link.")
-        }
-        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        if let base = items.first(where: { $0.name == "denBaseUrl" })?.value, !base.isEmpty {
-            guard let baseURL = URL(string: base), ConsoleAddress.origin(of: baseURL) == ConsoleAddress.origin(of: console) else {
-                throw SeyaliError.invalidSignInLink("This sign-in link is for another console (\(base)). Sign in again.")
-            }
-        }
-        guard let grant = items.first(where: { $0.name == "grant" })?.value else {
-            throw SeyaliError.invalidSignInLink("The sign-in link has no code. Sign in again.")
-        }
-        return try validGrant(grant)
+        return try SignInCallback.read(url, startedAt: console, pinned: pinned)
     }
 
     /// A code pasted from the console's sign-in page.
@@ -85,5 +71,23 @@ public enum DesktopSignIn {
             throw SeyaliError.invalidSignInLink("That sign-in code is not valid. Sign in again.")
         }
         return grant
+    }
+}
+
+/// A sign-in link's one-time code and the console that issued it.
+public struct SignInCallback: Equatable, Sendable {
+    public var grant: String
+    public var console: URL
+
+    static func read(_ url: URL, startedAt console: URL, pinned: Bool) throws -> SignInCallback {
+        guard url.host?.lowercased() == "den-auth" else {
+            throw SeyaliError.invalidSignInLink("This link is not a Seyali sign-in link.")
+        }
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let issuer = try ConsoleIssuer.of(base: items.first(where: { $0.name == "denBaseUrl" })?.value, startedAt: console, pinned: pinned)
+        guard let grant = items.first(where: { $0.name == "grant" })?.value else {
+            throw SeyaliError.invalidSignInLink("The sign-in link has no code. Sign in again.")
+        }
+        return SignInCallback(grant: try DesktopSignIn.validGrant(grant), console: issuer)
     }
 }

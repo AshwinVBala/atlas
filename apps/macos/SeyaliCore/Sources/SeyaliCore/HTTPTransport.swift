@@ -88,6 +88,9 @@ public enum SeyaliError: Error, Equatable, LocalizedError, Sendable {
             ?? String(data: body.prefix(500), encoding: .utf8)
             ?? ""
         if status == 401 && code == "invalid_token" { return .signedOut }
+        if OrganizationUnavailable.matches(status: status, body: value) {
+            return .http(status: status, code: OrganizationUnavailable.code, message: OrganizationUnavailable.message)
+        }
         if ConsoleTransient.isTransient(status: status) && value?["message"]?.stringValue == nil {
             return .http(status: status, code: code, message: ConsoleTransient.message)
         }

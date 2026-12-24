@@ -156,7 +156,7 @@ not check XAML markup or `x:Bind` expressions, which only the XAML compiler on W
 | Keychain item per console | Windows Credential Manager (`PasswordVault`), resource "Seyali Agent sign-in", one entry per console |
 | `~/Library/Application Support/Seyali Agent` | `%LOCALAPPDATA%\Seyali Agent`: `settings.json`, `engine\` (the engine's config, data, cache and state) |
 | `~/Library/Logs/Seyali Agent/engine.log` | `%LOCALAPPDATA%\Seyali Agent\Logs\engine.log` (and `app.log` for crashes) |
-| `ConsoleURL` from a configuration profile | `ConsoleURL` string under `HKLM\Software\Policies\ParaFrames\Seyali Agent` (or `HKCU`). A managed address shows with a lock and cannot be changed |
+| `ConsoleURL` in the app's defaults pins the console | `ConsoleURL` string under `HKLM\Software\Policies\ParaFrames\Seyali Agent` (or `HKCU`) pins it. A pinned console shows with a lock, cannot be changed, and a sign-in link from another console is refused. Without it the app starts at `https://seyali.canoe-ai.com` and keeps the console that issued its key, as on the Mac (`ConsoleHosts.PublicAddress`) |
 | `ASWebAuthenticationSession` | The default browser, and `seyali-agent://` registered for the signed-in user by the Windows App SDK; a second launch hands the link to the running window |
 | ImageIO | Windows Imaging Component: images are drawn upright, scaled with the Fant filter, written as PNG or JPEG. HEIC needs the HEIF Image Extensions |
 | WKWebView for artifacts | WebView2, with the same sandboxed frame and relay as the Mac app |

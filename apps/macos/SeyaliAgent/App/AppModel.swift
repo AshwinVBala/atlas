@@ -14,7 +14,8 @@ final class AppModel {
     }
 
     private(set) var phase: Phase = .launching
-    var consoleAddress: String = AppSettings.consoleAddress
+    /// The console sign-in starts at, and whether something outside the app pins it.
+    private(set) var consolePreference: ConsolePreference
     private(set) var signingIn = false
     var signInError: String?
     private(set) var account: AppSettings.SavedAccount?
@@ -40,6 +41,8 @@ final class AppModel {
     @ObservationIgnored private let webSignIn = WebSignIn()
 
     init() {
+        AppSettings.migrateConsole()
+        consolePreference = AppSettings.console.preference
         chat = ChatModel(engine: engine)
         imports = ImportedSetupModel(engine: engine)
         remote.attach(engine: engine, chat: chat, models: { [weak self] in self?.modelOptions ?? [] })
@@ -58,7 +61,25 @@ final class AppModel {
         remote.engineChanged()
     }
 
-    var consoleIsManaged: Bool { AppSettings.consoleURLIsManaged }
+    var consoleIsManaged: Bool { consolePreference.isOverridden }
+
+    /// The console's host name, for the sign-in screen and Settings.
+    var consoleHost: String {
+        if let console = console?.console { return ConsolePreference(override: nil, remembered: console).displayHost }
+        return consolePreference.displayHost
+    }
+
+    /// The choices "Sign in to a different server" offers, and the one in use.
+    var consoleChoices: [ConsoleChoice] { ConsoleChoice.offered(remembered: consolePreference.remembered) }
+    var currentConsoleChoice: ConsoleChoice { ConsoleChoice.current(try? consolePreference.console()) }
+
+    /// Keeps the server picked under "Sign in to a different server". Another server must answer like a console.
+    func choose(_ choice: ConsoleChoice, customAddress: String) async throws {
+        let chosen = try await choice.console(customAddress: customAddress)
+        AppSettings.console.remember(chosen)
+        consolePreference = AppSettings.console.preference
+        signInError = nil
+    }
 
     /// The models the member may use, for chat and Automations.
     var modelOptions: [ModelOption] {
@@ -129,8 +150,8 @@ final class AppModel {
         do {
             let me = try await console.me()
             let orgs = try? await console.orgs()
-            if let entry = orgs?.orgs.first {
-                let saved = AppSettings.SavedAccount(user: me.user, organization: ConsoleOrganization(id: entry.id, slug: entry.slug, name: entry.name))
+            if let organization = AppModel.organization(me: me, orgs: orgs, saved: account?.organization) {
+                let saved = AppSettings.SavedAccount(user: me.user, organization: organization)
                 AppSettings.account = saved
                 account = saved
             }
@@ -140,18 +161,30 @@ final class AppModel {
             chat.refreshModelChoice()
         } catch SeyaliError.signedOut {
             await finishSignOut(revoke: false, message: "Your sign-in has ended. Sign in again.")
+        } catch let error where OrganizationUnavailable.matches(error) {
+            chat.notice = OrganizationUnavailable.message
         } catch {
             chat.notice = "The console could not be reached: \(error.localizedDescription)"
         }
+    }
+
+    /// The organization the key belongs to: `/me` names it, `/me/orgs` gives its name.
+    static func organization(me: ConsoleMe, orgs: ConsoleOrgs?, saved: ConsoleOrganization?) -> ConsoleOrganization? {
+        let id = me.organizationId ?? orgs?.activeOrgId ?? saved?.id ?? orgs?.orgs.first?.id
+        guard let id = id else { return nil }
+        if let entry = orgs?.orgs.first(where: { $0.id == id }) { return ConsoleOrganization(id: entry.id, slug: entry.slug, name: entry.name) }
+        if let saved = saved, saved.id == id { return saved }
+        return ConsoleOrganization(id: id, slug: saved?.slug ?? "", name: saved?.name ?? "")
     }
 
     // MARK: Sign-in
 
     func signIn() async {
         signInError = nil
+        let preference = consolePreference
         let console: URL
         do {
-            console = try ConsoleAddress.normalize(consoleAddress)
+            console = try preference.console()
         } catch {
             signInError = error.localizedDescription
             return
@@ -160,22 +193,27 @@ final class AppModel {
         defer { signingIn = false }
         do {
             let callback = try await webSignIn.callback(for: DesktopSignIn.signInURL(console: console))
-            let grant = try DesktopSignIn.grant(fromCallback: callback, console: console)
-            try await complete(console: console, grant: grant)
+            let link = try DesktopSignIn.read(callback: callback, startedAt: console, pinned: preference.isOverridden)
+            try await complete(console: link.console, grant: link.grant)
         } catch {
             if !WebSignIn.wasCancelled(error) { signInError = error.localizedDescription }
         }
     }
 
-    /// The code the console's sign-in page shows, for when the browser cannot hand it back.
+    /// The code the console's sign-in page shows, for when the browser cannot hand it back. Staff who signed in at
+    /// the public console get their code from the internal one, so the other consoles this build knows are tried too.
     func signIn(pastedCode: String) async {
         signInError = nil
         do {
-            let console = try ConsoleAddress.normalize(consoleAddress)
+            let console = try consolePreference.console()
             let grant = try DesktopSignIn.grant(fromPasted: pastedCode)
             signingIn = true
             defer { signingIn = false }
-            try await complete(console: console, grant: grant)
+            let candidates = ConsoleIssuer.candidates(startedAt: console, pinned: consolePreference.isOverridden)
+            let (issuer, exchange) = try await ConsoleIssuer.exchange(candidates: candidates) { candidate in
+                try await ConsoleClient(console: candidate, token: nil, userAgent: AppModel.userAgent).exchange(grant: grant)
+            }
+            try signedIn(console: issuer, exchange: exchange)
         } catch {
             signInError = error.localizedDescription
         }
@@ -183,13 +221,14 @@ final class AppModel {
 
     /// A `seyali-agent://den-auth` link opened from outside the sign-in window.
     func handle(url: URL) {
-        guard phase == .signedOut, let console = try? ConsoleAddress.normalize(consoleAddress) else { return }
+        guard phase == .signedOut, let console = try? consolePreference.console() else { return }
+        let pinned = consolePreference.isOverridden
         Task {
             do {
-                let grant = try DesktopSignIn.grant(fromCallback: url, console: console)
+                let link = try DesktopSignIn.read(callback: url, startedAt: console, pinned: pinned)
                 signingIn = true
                 defer { signingIn = false }
-                try await complete(console: console, grant: grant)
+                try await complete(console: link.console, grant: link.grant)
             } catch {
                 signInError = error.localizedDescription
             }
@@ -198,9 +237,15 @@ final class AppModel {
 
     private func complete(console: URL, grant: String) async throws {
         let exchange = try await ConsoleClient(console: console, token: nil, userAgent: AppModel.userAgent).exchange(grant: grant)
+        try signedIn(console: console, exchange: exchange)
+    }
+
+    /// Keeps the key, and the console that issued it as the one to sign in to next time, even after signing out.
+    private func signedIn(console: URL, exchange: DesktopHandoffExchange) throws {
         try Keychain.save(token: exchange.token, account: console.absoluteString)
         AppSettings.signedInConsole = console
-        AppSettings.rememberConsoleAddress(console.absoluteString)
+        AppSettings.console.remember(console)
+        consolePreference = AppSettings.console.preference
         let saved = AppSettings.SavedAccount(user: exchange.user, organization: exchange.organization)
         AppSettings.account = saved
         account = saved

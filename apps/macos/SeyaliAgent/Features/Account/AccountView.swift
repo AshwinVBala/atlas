@@ -23,10 +23,7 @@ struct AccountView: View {
         }
     }
 
-    private var host: String {
-        guard let console = model.console?.console else { return AppSettings.consoleAddress }
-        return console.host ?? console.absoluteString
-    }
+    private var host: String { model.consoleHost }
 
     private var consoleSection: some View {
         VStack(alignment: .leading, spacing: Theme.Space.sm) {
@@ -55,7 +52,7 @@ struct AccountView: View {
     private var serverCard: some View {
         SeyaliCard {
             SettingsRow(title: "Server") {
-                Text(model.console?.console.absoluteString ?? AppSettings.consoleAddress)
+                Text(model.console?.console.absoluteString ?? model.consoleHost)
                     .font(Typography.body)
                     .foregroundStyle(Theme.foreground)
                     .textSelection(.enabled)

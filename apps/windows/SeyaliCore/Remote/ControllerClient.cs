@@ -24,6 +24,7 @@ public sealed class ControllerError(int status, string code, string message, boo
         if (status == 401) return SeyaliException.SignedOut();
         if (ConsoleTransient.IsTransient(status)) return new ControllerError(status, ConsoleUnavailable, ConsoleTransient.Message, true);
         var value = Json.Parse(body);
+        if (OrganizationUnavailable.Matches(status, value)) return new ControllerError(status, OrganizationUnavailable.Code, OrganizationUnavailable.Message);
         return new ControllerError(status, value.Str("error") ?? $"http_{status}", value.Str("message") ?? $"The console answered with status {status}.",
             value.Get("retryable").AsBool() ?? false);
     }

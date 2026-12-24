@@ -12,8 +12,13 @@ public sealed record ConsoleOrganization(string Id, string Slug, string Name);
 /// <summary><c>POST /api/den/v1/auth/desktop-handoff/exchange</c>. <see cref="Token"/> is the member's personal key.</summary>
 public sealed record DesktopHandoffExchange(string Token, ConsoleUser User, ConsoleOrganization Organization);
 
-/// <summary><c>GET /api/den/v1/me</c>.</summary>
-public sealed record ConsoleMe(ConsoleUser User);
+/// <summary><c>GET /api/den/v1/me</c>. <c>session.activeOrganizationId</c> is the organization the key belongs to.</summary>
+public sealed record ConsoleMe(ConsoleUser User, ConsoleMe.SessionInfo? Session = null)
+{
+    public sealed record SessionInfo(string? ActiveOrganizationId);
+
+    public string? OrganizationId => Session?.ActiveOrganizationId;
+}
 
 /// <summary><c>GET /api/den/v1/me/orgs</c>.</summary>
 public sealed record ConsoleOrgs(IReadOnlyList<ConsoleOrgs.Entry> Orgs, string? ActiveOrgId)

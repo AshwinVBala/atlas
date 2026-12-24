@@ -24,22 +24,23 @@ final class SignInTests: XCTestCase {
         let link = try Fixture.text("sign-in-callback.txt").trimmingCharacters(in: .whitespacesAndNewlines)
         let url = try XCTUnwrap(URL(string: link))
         XCTAssertEqual(url.scheme, DesktopSignIn.callbackScheme)
-        XCTAssertEqual(try DesktopSignIn.grant(fromCallback: url, console: console), "sgr_EXAMPLEgrantEXAMPLEgrantEXAMPLEgr")
+        XCTAssertEqual(try DesktopSignIn.read(callback: url, startedAt: console, pinned: false),
+                       SignInCallback(grant: "sgr_EXAMPLEgrantEXAMPLEgrantEXAMPLEgr", console: console))
         let legacy = try XCTUnwrap(URL(string: link.replacingOccurrences(of: "seyali-agent://", with: "openwork://")))
-        XCTAssertNoThrow(try DesktopSignIn.grant(fromCallback: legacy, console: console))
+        XCTAssertNoThrow(try DesktopSignIn.read(callback: legacy, startedAt: console, pinned: false))
     }
 
     func testRefusesCallbacksForAnotherConsoleOrWithoutACode() throws {
         let other = try XCTUnwrap(URL(string: "seyali-agent://den-auth?grant=sgr_abcdefghijklmnop&denBaseUrl=https%3A%2F%2Fevil.example.org"))
-        XCTAssertThrowsError(try DesktopSignIn.grant(fromCallback: other, console: console))
+        XCTAssertThrowsError(try DesktopSignIn.read(callback: other, startedAt: console, pinned: false))
         let wrongHost = try XCTUnwrap(URL(string: "seyali-agent://elsewhere?grant=sgr_abcdefghijklmnop"))
-        XCTAssertThrowsError(try DesktopSignIn.grant(fromCallback: wrongHost, console: console))
+        XCTAssertThrowsError(try DesktopSignIn.read(callback: wrongHost, startedAt: console, pinned: false))
         let wrongScheme = try XCTUnwrap(URL(string: "https://den-auth?grant=sgr_abcdefghijklmnop"))
-        XCTAssertThrowsError(try DesktopSignIn.grant(fromCallback: wrongScheme, console: console))
+        XCTAssertThrowsError(try DesktopSignIn.read(callback: wrongScheme, startedAt: console, pinned: false))
         let noGrant = try XCTUnwrap(URL(string: "seyali-agent://den-auth?denBaseUrl=https%3A%2F%2Fseyali-admin.internal.paraframes.org"))
-        XCTAssertThrowsError(try DesktopSignIn.grant(fromCallback: noGrant, console: console))
+        XCTAssertThrowsError(try DesktopSignIn.read(callback: noGrant, startedAt: console, pinned: false))
         let badGrant = try XCTUnwrap(URL(string: "seyali-agent://den-auth?grant=sgr_%3Cscript%3E12345"))
-        XCTAssertThrowsError(try DesktopSignIn.grant(fromCallback: badGrant, console: console))
+        XCTAssertThrowsError(try DesktopSignIn.read(callback: badGrant, startedAt: console, pinned: false))
     }
 
     func testAcceptsAPastedCode() throws {

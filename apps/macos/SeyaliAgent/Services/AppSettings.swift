@@ -1,10 +1,11 @@
 import Foundation
 import SeyaliCore
 
-/// Preferences in the app's defaults domain (`org.paraframes.seyali-agent`). IT can force `ConsoleURL` with a
-/// configuration profile (MDM managed preferences); a forced value cannot be changed in the app.
+/// Preferences in the app's defaults domain (`org.paraframes.seyali-agent`). `ConsoleURL` pins the console: set by a
+/// configuration profile, by a tester with `defaults write org.paraframes.seyali-agent ConsoleURL https://…`, or as a
+/// launch argument. A pinned console cannot be changed in the app.
 enum AppSettings {
-    static let consoleURLKey = "ConsoleURL"
+    static let consoleURLKey = ConsoleSettings.overrideKey
     private static let signedInConsoleKey = "SignedInConsole"
     private static let accountKey = "Account"
     /// Before 2026-12 the app kept up to 8 recent folders here; they are copied into `Workspaces` on first launch.
@@ -18,19 +19,13 @@ enum AppSettings {
 
     private static var defaults: UserDefaults { UserDefaults.standard }
 
-    /// True when a configuration profile sets the console address.
-    static var consoleURLIsManaged: Bool {
-        defaults.objectIsForced(forKey: consoleURLKey)
-    }
+    /// The pinned console, else the one the last sign-in came from or the person chose, else the public console.
+    static let console = ConsoleSettings(store: UserDefaults.standard, override: { UserDefaults.standard.string(forKey: consoleURLKey) })
 
-    /// The address to show on the sign-in screen: the managed or saved one, else the ParaFrames console.
-    static var consoleAddress: String {
-        let value = defaults.string(forKey: consoleURLKey)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return value.isEmpty ? ConsoleAddress.defaultAddress : value
-    }
-
-    static func rememberConsoleAddress(_ address: String) {
-        if !consoleURLIsManaged { defaults.set(address, forKey: consoleURLKey) }
+    /// Before 2026-12 the app saved the typed address under `ConsoleURL`, which now pins the console. The first
+    /// launch after the update keeps it, or the console the app was signed in to, as the remembered console.
+    static func migrateConsole() {
+        console.migrate(legacyKey: consoleURLKey, legacyIsManaged: defaults.objectIsForced(forKey: consoleURLKey), signedIn: signedInConsole)
     }
 
     /// The console the saved key belongs to.
