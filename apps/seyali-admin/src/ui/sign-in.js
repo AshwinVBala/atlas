@@ -123,7 +123,7 @@ function methods(message) {
       const url = `${location.origin}/account/sign-in?${new URLSearchParams({ return_to: returnTo })}`
       await sendSignInLinkToEmail(auth, address, { url, handleCodeInApp: true })
       localStorage.setItem(EMAIL_STORAGE, address)
-      show(el("p", {}, `We sent a sign-in link to ${address}. Open it on this device. It works once.`), el("p", {}, el("a", { href: "#", onclick: (event) => { event.preventDefault(); methods() } }, "Use another address")))
+      show(el("p", {}, `We sent a sign-in link to ${address}. Open it in any browser; it works once. If you are signing in to the Seyali app, the page it opens shows a code to paste into the app.`), el("p", {}, el("a", { href: "#", onclick: (event) => { event.preventDefault(); methods() } }, "Use another address")))
     }) }, "Email me a sign-in link")),
     el("div", { class: "row" },
       el("button", { onclick: busy(async () => finish((await signInWithPopup(auth, new GoogleAuthProvider())).user)) }, "Continue with Google"),

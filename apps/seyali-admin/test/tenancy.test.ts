@@ -10,7 +10,7 @@ import { ORG_ID } from "../src/den.ts"
 import { addGroupMember, assignRole, createGroup, createMember, issueKey, listMembers } from "../src/identity.ts"
 import { hashSecret } from "../src/ids.ts"
 import { orgsCommand, platformCommand, staffMembers } from "../src/platform-cli.ts"
-import { openPlatform, PlatformError, PURGE_AFTER_MS } from "../src/platform.ts"
+import { openPlatform, ORG_STAMP, orgScopedTables, PlatformError, PURGE_AFTER_MS, unstampedTables } from "../src/platform.ts"
 import { writePolicy } from "../src/policy.ts"
 import { createProvider } from "../src/providers.ts"
 import { readSettings, updateSettings } from "../src/settings.ts"
@@ -104,9 +104,26 @@ test("tenancy migration backs up a database shaped like today's, keeps every row
   assert.equal(backup.prepare("SELECT count(*) AS n FROM keys").get()?.n, 3)
   backup.close()
 
+  const backupDb = new DatabaseSync(path.join(dir, backups[0] ?? ""), { readOnly: true })
+  const backupDump = dump(backupDb)
+  backupDb.close()
+  for (const table of Object.keys(before)) assert.deepEqual(backupDump[table], before[table], `the backup holds ${table} as it was`)
   const after = dump(internalDb)
   assert.deepEqual(Object.keys(after), Object.keys(before), "no table was added to or removed from the internal database")
-  for (const table of Object.keys(before)) assert.deepEqual(after[table], before[table], `${table} is as it was`)
+  const stamped = orgScopedTables(internalDb)
+  assert.deepEqual(stamped, Object.keys(before).filter((table) => table !== "schema_version"), "every table but the schema version belongs to the organization")
+  assert.deepEqual(unstampedTables(internalDb), [], "every organization table has an org_id column")
+  for (const table of Object.keys(before)) {
+    const rows = before[table] ?? []
+    const settingsStamp = table === "settings" ? [{ key: ORG_STAMP, value: ORG_ID, org_id: ORG_ID }] : []
+    const expected = table === "schema_version" ? rows : [...rows.map((row) => ({ ...row, org_id: ORG_ID })), ...settingsStamp]
+    assert.deepEqual(after[table], expected, `${table} keeps every row, now in the internal organization`)
+  }
+  assert.throws(
+    () => internalDb.prepare("INSERT INTO groups (id, name, created_at, org_id) VALUES (?, ?, ?, ?)").run("grp_foreign", "Foreign", 1, "org_other"),
+    /CHECK constraint failed/,
+    "a row naming another organization is refused",
+  )
   const orgs = platform.list()
   assert.deepEqual(orgs.map((org) => [org.id, org.kind, org.status]), [[ORG_ID, "internal", "active"]])
   const users = listMembers(internalDb).map((member) => platform.users.findByEmail(member.email))
@@ -132,6 +149,11 @@ test("tenancy migration backs up a database shaped like today's, keeps every row
   assert.equal(readSettings(internalDb).vettedAccess.internalGroups[0]?.groupIds[0], cyber.id)
   again.platform.close()
   internalDb.close()
+
+  const switchedOff = openDb(file)
+  const later = createGroup(switchedOff, { name: "Made with the public host unset" })
+  assert.equal(switchedOff.prepare("SELECT org_id FROM groups WHERE id = ?").get(later.id)?.org_id, ORG_ID, "with SEYALI_PUBLIC_HOST unset again, new rows still land in the internal organization")
+  switchedOff.close()
   rmSync(dir, { recursive: true, force: true })
 })
 
@@ -171,10 +193,16 @@ test("Guard uses each organization's own policies, zero data retention and usage
   assert.deepEqual(get((await t.publicCall("GET", "/api/v1/providers", { bearer: a.credentials.admin })).body, "providers"), [])
   const own = await t.publicCall("POST", "/api/v1/providers", { bearer: a.credentials.admin, body: { name: "Mine", kind: "openai", baseURL: "http://10.0.0.5/v1", apiKey: "x" } })
   assert.equal(own.status, 403, "own endpoints are an Enterprise feature")
-  for (const key of ["sandbox", "vettedAccess", "mobileApp", "sso", "trustedProxyHops", "slack", "dlp", "siem", "collaboration"]) {
+  for (const key of ["sandbox", "vettedAccess", "mobileApp", "sso", "autoJoin", "blockPersonalAccounts", "trustedProxyHops", "slack", "dlp", "siem", "collaboration"]) {
     const locked = await t.publicCall("PATCH", "/api/v1/settings", { bearer: a.credentials.admin, body: { [key]: {} } })
     assert.equal(locked.status, 403, `${key} is set by ParaFrames`)
   }
+  const me = await t.publicCall("GET", "/api/v1/me", { bearer: a.credentials.admin })
+  assert.deepEqual(items(me.body, "organization", "locked").sort(), ["autoJoin", "blockPersonalAccounts", "collaboration", "dlp", "mobileApp", "sandbox", "siem", "slack", "sso", "trustedProxyHops", "vettedAccess"], "the console tells the page which settings to leave out")
+  assert.deepEqual(items((await t.internalCall("GET", "/api/v1/me", { bearer: t.staffKey })).body, "organization", "locked"), [], "the internal organization sets everything itself")
+  const security = await t.publicCall("PATCH", "/api/v1/settings", { bearer: a.credentials.admin, body: { domains: ["a.example"], ipAllowlist: [], sessionHours: 8, keyLifetimeDays: 30 } })
+  assert.equal(security.status, 200, `the security page saves what a customer may change: ${security.text}`)
+  assert.equal((await t.publicCall("PATCH", "/api/v1/settings", { bearer: a.credentials.admin, body: { remoteSessions: { ceiling: "created", optIn: true } } })).status, 200, "and the phone settings without the APNs key")
   assert.equal((await t.publicCall("POST", "/api/v1/roles", { bearer: a.credentials.admin, body: { name: "Reviewers", permissions: ["cyber.review"] } })).status, 400)
   assert.equal((await t.publicCall("POST", "/api/v1/roles", { bearer: a.credentials.admin, body: { name: "Staff", permissions: ["platform.manage"] } })).status, 400)
   assert.ok(!items((await t.publicCall("GET", "/api/v1/permissions", { bearer: a.credentials.admin })).body, "permissions").includes("cyber.review"))
@@ -200,6 +228,13 @@ test("platform staff need platform.manage from an internal owner, and suspended 
   assert.equal(listed.status, 200)
   assert.deepEqual(items(listed.body, "organizations").map((org) => get(org, "id")), [ORG_ID, a.org.id, b.org.id])
   assert.equal(get(listed.body, "organizations", 1, "members"), 2)
+  const tooSmall = await t.internalCall("POST", "/staff/api/orgs", { bearer: adminKey, body: { name: "Small", ownerEmail: "owner@small.example", plan: "free" } })
+  assert.equal(tooSmall.status, 400, "a team organization is on Team or Enterprise")
+  assert.equal((await t.internalCall("PUT", `/staff/api/orgs/${a.org.id}/plan`, { bearer: adminKey, body: { plan: "pro" } })).status, 400, "and stays on one")
+  const team = await t.internalCall("POST", "/staff/api/orgs", { bearer: adminKey, body: { name: "Onboarded", ownerEmail: "owner@onboarded.example" } })
+  assert.equal(get(team.body, "organization", "plan"), "team", "a team organization starts on Team")
+  assert.equal((await t.internalCall("POST", "/staff/api/orgs", { bearer: adminKey, body: { name: "Solo", ownerEmail: "solo@onboarded.example", kind: "personal", plan: "team" } })).status, 400, "a personal workspace is on Free, Plus or Pro")
+  assert.equal((await t.internalCall("DELETE", `/staff/api/orgs/${String(get(team.body, "organization", "id"))}`, { bearer: adminKey })).status, 200)
 
   const suspended = await t.internalCall("POST", `/staff/api/orgs/${a.org.id}/suspend`, { bearer: adminKey, body: { reason: "Unpaid invoice" } })
   assert.equal(suspended.status, 200)
@@ -327,6 +362,16 @@ test("each organization's database is stamped with its id, and a file in the wro
   assert.ok(second.orgDb(a.org.id), "a correctly stamped file opens")
   assert.throws(() => second.orgDb(b.org.id), (error: unknown) => error instanceof PlatformError && error.status === 409 && error.message.includes(a.org.id))
   second.close()
+  const relabelled = new DatabaseSync(path.join(dir, "orgs", `${b.org.id}.db`))
+  relabelled.prepare("UPDATE settings SET value = ? WHERE key = ?").run(b.org.id, ORG_STAMP)
+  relabelled.close()
+  const third = open()
+  assert.throws(() => third.orgDb(b.org.id), (error: unknown) => error instanceof PlatformError && error.status === 409 && error.message.includes("org_id"), "rows stamped for org A are refused under org B's name")
+  const aDb = third.orgDb(a.org.id)
+  assert.ok(aDb)
+  assert.deepEqual(unstampedTables(aDb), [])
+  assert.deepEqual(aDb.prepare("SELECT DISTINCT org_id FROM members").all().map((row) => row.org_id), [a.org.id], "a customer's rows carry its own id")
+  third.close()
   db.close()
   rmSync(dir, { recursive: true, force: true })
 })

@@ -149,7 +149,7 @@ test("customers sign up with Firebase, get a personal or team organization, and 
   const me = await t.publicCall("GET", "/api/v1/me", { cookie: entered.session })
   assert.equal(get(me.body, "member", "email"), "new@person.example")
   assert.equal(get(me.body, "member", "role"), "owner")
-  assert.deepEqual(get(me.body, "organization"), { id: teamId, kind: "customer", plan: "team" }, "the console knows which organization it shows")
+  assert.deepEqual([get(me.body, "organization", "id"), get(me.body, "organization", "kind"), get(me.body, "organization", "plan")], [teamId, "customer", "team"], "the console knows which organization it shows")
 
   const signedOut = await t.request(PUBLIC_HOST, "GET", "/?desktopAuth=1&desktopScheme=seyali-agent")
   assert.equal(signedOut.headers.get("location"), "/desktop/sign-in?desktopScheme=seyali-agent")

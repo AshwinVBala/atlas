@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises"
 
 export const KEEPALIVE_EVERY_MS = 15_000
-export const COMMIT_AFTER_MS = 20_000
+export const COMMIT_AFTER_MS = KEEPALIVE_EVERY_MS
 export const SSE_KEEPALIVE = ": keepalive\n\n"
 
 const encoder = new TextEncoder()

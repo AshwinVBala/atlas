@@ -938,8 +938,9 @@ In the Firebase console, in the project ParaFrames already has:
 1. **Project settings › Your apps › Add app › Web.** Note `apiKey`, `authDomain` (`<project>.firebaseapp.com`) and
    `projectId`. No Firebase Hosting is needed.
 2. **Authentication › Sign-in method.** Turn on **Email/Password** with **Email link (passwordless sign-in)** and
-   leave the password half off. Turn on **Google**. Turn on **Apple** with the Services ID, Apple Team ID, Key ID and
-   private key from step 2; Firebase shows the return URL, `https://<project>.firebaseapp.com/__/auth/handler`.
+   leave the password half off. Turn on **Google**. Turn on **Apple**; it needs the Services ID, Team ID, Key ID and
+   private key from the Apple steps below, so you can come back to it. Firebase shows the return URL,
+   `https://<project>.firebaseapp.com/__/auth/handler`, which Apple needs.
 3. **Authentication › Settings › Authorized domains.** Add `seyali.canoe-ai.com`. Remove `localhost` once you are
    done testing.
 4. **Authentication › Settings › User account linking.** Keep "Link accounts that use the same email".
@@ -950,19 +951,30 @@ In the Firebase console, in the project ParaFrames already has:
 
 ### 2. Apple
 
-At developer.apple.com, **Certificates, Identifiers & Profiles**:
+At developer.apple.com, **Certificates, Identifiers & Profiles**. Web sign-in with Apple goes through Firebase,
+and Firebase needs four things from Apple: a Services ID, your Team ID, and a key with its Key ID. Nothing on the
+console itself needs them; the console only needs the identifiers notifications are addressed to.
 
-1. **Identifiers › App IDs.** Turn on **Sign in with Apple** for the iPhone app's App ID (its bundle id).
-2. **Identifiers › Services IDs.** Add one for the web, for example `com.paraframes.seyali.web`, turn on **Sign in
-   with Apple**, choose the App ID above as primary, and under **Configure** add the domain
-   `<project>.firebaseapp.com` and the return URL `https://<project>.firebaseapp.com/__/auth/handler`. Set
-   **Server-to-Server Notification Endpoint** to `https://seyali.canoe-ai.com/v1/apple/notifications`.
-3. **Keys.** Add a key with **Sign in with Apple** for the App ID, and download the `.p8` once. Firebase needs it,
-   its Key ID, and your Team ID.
-4. **Services › Sign in with Apple for Email Communication.** Add `noreply@<project>.firebaseapp.com` (or the
+1. **Identifiers.** The list opens on App IDs, so it shows the iPhone app's App ID (listed as iOS) and nothing else;
+   that is expected. Open it and turn on **Sign in with Apple**, as **Enable as a primary App ID**. Under its
+   **Edit** button, set **Server-to-Server Notification Endpoint** to
+   `https://seyali.canoe-ai.com/v1/apple/notifications`, and save.
+2. **Identifiers › + › Services IDs.** The Services ID is the web counterpart of the App ID, and you create it here:
+   choose **Services IDs** (not App IDs) after **+**, give it a description and an identifier such as
+   `com.paraframes.seyali.web`, and register it. It appears in the list once you pick **Services IDs** in the filter
+   at the top right. Open it, turn on **Sign in with Apple**, **Configure**: primary App ID from step 1, domain
+   `<project>.firebaseapp.com`, return URL `https://<project>.firebaseapp.com/__/auth/handler` (Firebase shows it
+   when you turn Apple on). Save, then **Continue** and **Save** again.
+3. **Keys › +.** Name it, tick **Sign in with Apple**, **Configure** it with the primary App ID, and register it.
+   Download the `.p8` file: Apple offers it once. Note the Key ID beside it, and the Team ID at the top right of the
+   page.
+4. In Firebase, **Authentication › Sign-in method › Apple**: Services ID from step 2, and under **OAuth code flow
+   configuration** the Team ID, Key ID and the contents of the `.p8` file.
+5. **Services › Sign in with Apple for Email Communication.** Add `noreply@<project>.firebaseapp.com` (or the
    sender in your Firebase email template) so sign-in links reach private relay addresses.
 
-`SEYALI_APPLE_CLIENT_IDS` lists the Services ID and the App ID: the audiences Apple's notifications carry.
+`SEYALI_APPLE_CLIENT_IDS` lists the Services ID and the App ID: the audiences Apple's notifications carry. The
+iPhone app's own Sign in with Apple, if it adds one, needs only the App ID.
 
 ### 3. The console
 
@@ -985,7 +997,8 @@ Keep `HOST=127.0.0.1`: Caddy and `cloudflared` both reach the console on loopbac
 
 The first start migrates: it copies the database to `<SEYALI_ADMIN_DB>.pre-tenancy-<timestamp>.bak`, logs where,
 creates `seyali-platform.db` and the `seyali-orgs` folder next to it, and makes ParaFrames the internal
-organization. The console's own database is not changed, and every key, session and desktop sign-in keeps working.
+organization: every table gets an `org_id` column set to ParaFrames' organization, and no row is otherwise
+changed. Every key, session and desktop sign-in keeps working.
 Check it:
 
 ```bash

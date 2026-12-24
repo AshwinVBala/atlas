@@ -23,7 +23,8 @@ deleted.
 
 ## Two hosts
 
-The console reads the `Host` header of every request and refuses (421) any name that is neither host.
+The console reads the `Host` header of every request and refuses (421) any name that is neither host. The one
+exception is `GET /healthz`, which answers `{"ok":true}` and nothing else on any name, for local health checks.
 
 - **Internal host**, over Tailscale and Caddy as today. ParaFrames' own organization with every page it had, its
   single sign-on, and the staff area at `/staff/api/*` for people holding `platform.manage` or `cyber.review`.
@@ -56,12 +57,18 @@ there is no `WHERE org_id = ?` to forget: org A's code has no handle on org B's 
 scheduler and the cloud worker run once per organization with that organization's handle, and cloud runs,
 handoff files and scan uploads live in a folder per organization.
 
-The isolation is structural in a second way: each organization file records its own id under the
-`organization_id` settings key, and the console refuses to open a file whose id differs from the one it asked for.
+Every table in an organization's file except `schema_version` also has an `org_id` column, added as
+`org_id TEXT NOT NULL DEFAULT '<org id>' CHECK (org_id = '<org id>')`. Every row says which organization it
+belongs to, the console's queries need not mention it, and SQLite refuses a row that names any other organization.
+The file also records its id under the `organization_id` settings key. Before serving a file the console checks
+both: a file whose settings key or whose `org_id` columns name another organization is refused with 409, so a file
+copied, restored or renamed into the wrong place is never served. `stampOrgColumns` in `src/platform.ts` adds the
+column to any table a later schema version creates, on the next start.
 
-This is a deliberate departure from an `org_id` column on every table. A column needs every one of the console's
-queries to filter on it, forever; a file per organization needs none, keeps each organization's export, backup,
-restore and purge to one file, and left ParaFrames' own rows where they are.
+The file per organization is what keeps organizations apart; the `org_id` column is a second, independent check.
+Filtering on an `org_id` column in one shared file would need every one of the console's queries to carry
+`WHERE org_id = ?`, forever. A file per organization needs none, keeps each organization's export, backup, restore
+and purge to one file, and left ParaFrames' own rows where they were.
 
 `test/tenancy-matrix.test.ts` lists every route an organization's app, the account pages, the Apple endpoint and the
 platform app register, and fails for a route nobody classified. It seeds two organizations through the API, then
@@ -73,47 +80,60 @@ afterwards. It also checks that every staff route, with every kind of credential
 
 | Setting | Internal organization | Customer organization |
 |---|---|---|
-| Name, domains, auto-join, personal accounts, IP allowlist, session hours, key lifetime | its own | its own |
+| Name, allowed domains, IP allowlist, session hours, key lifetime | its own | its own |
 | Zero data retention, retention days, policies, groups, roles, budgets, Library, Automations | its own | its own |
 | Remote sessions ceiling, handoff on or off, folder size | its own | its own |
 | Handoff file size | its own | its own, capped at 95 MB for Cloudflare |
 | Model providers | its own | the platform's, limited to the plan's models; Enterprise may add its own |
 | Model prices | its own | the platform's prices win over its own |
 | DLP hook, SIEM, connector domains | its own | Enterprise only; empty on other plans |
-| Single sign-on, proxies in front | its own | set by ParaFrames: Firebase sign-in, no proxy hops |
+| Single sign-on, auto-join, Google Workspace only, proxies in front | its own | set by ParaFrames: Firebase sign-in, people join by invitation, no proxy hops |
 | Mobile app (APNs), cloud sandbox, Slack | its own | the internal organization's mobile app and sandbox; no Slack |
 | Vetted access: restricted models | its own | the internal organization's list |
 | Vetted access: internal groups | its own (the cybersecurity group) | always empty; customers apply and ParaFrames staff review |
 | `cyber.review`, `platform.manage` permissions | owners grant them to named people | cannot be granted |
 
-A customer's admin sees the settings ParaFrames sets but cannot change them: the API answers 403 and names them.
+A customer's console pages leave out the settings ParaFrames sets; `GET /api/v1/me` lists them under
+`organization.locked`. Sent anyway, the API answers 403 and names them.
 
 ## Plans
 
 `src/plans.ts` holds the plans and their rules in one place: Free, Plus and Pro for one person, Team and Enterprise
 for companies. Each rule says which platform models the plan offers, whether it may connect its own model
 endpoints, DLP and SIEM, whether it may apply for vetted access, and a monthly token allowance (none yet).
-`SIGN_UP_PLAN` says what sign-up gives: a personal workspace starts on Free, a team organization on Team. Staff move
-an organization to another plan from the staff area or with `seyali-admin orgs plan`. Billing comes later and will
-change the `plan` field only.
+`SIGN_UP_PLAN` says what sign-up gives: a personal workspace starts on Free, a team organization on Team. A
+personal workspace is always on Free, Plus or Pro and a team organization on Team or Enterprise; the console
+refuses any other pairing. Staff move an organization to another plan from the staff area or with `seyali-admin orgs
+plan`. Billing comes later and will change the `plan` field only.
 
 ## Migration
 
 The first start with `SEYALI_PUBLIC_HOST` set:
 
 1. copies the database with `VACUUM INTO` to `<SEYALI_ADMIN_DB>.pre-tenancy-<timestamp>.bak` and logs where;
-2. creates the platform database with ParaFrames as the one `internal` organization (id `org_seyali`, the id the
+2. adds the `org_id` column, set to `org_seyali`, to every table of the database, and records `org_seyali` under
+   the `organization_id` settings key. Adding a column with a default value rewrites no rows, so this takes a moment
+   on a database of any size;
+3. creates the platform database with ParaFrames as the one `internal` organization (id `org_seyali`, the id the
    desktop app already knows) on Enterprise;
-3. makes a user and a membership for each existing member.
+4. makes a user and a membership for each existing member.
 
-The console's own database is not changed: no table, column or row. Existing admin keys, console sessions,
-personal and desktop keys, desktop sign-in codes, runner tokens, the cybersecurity group's zero data retention and
-its restricted-model access keep working. Later starts find the internal organization and take no second backup.
-`test/tenancy.test.ts` builds a database with the schema from before tenancy, puts a row in every one of its 48
-tables, migrates, and compares every table.
+No row is added, removed or changed apart from the new column and the one settings row. Existing admin keys,
+console sessions, personal and desktop keys, desktop sign-in codes, runner tokens, the cybersecurity group's zero
+data retention and its restricted-model access keep working. Later starts find the internal organization and the
+stamped tables, and take no second backup. If a later version adds a table, the next start takes a backup again
+before adding `org_id` to it. If the database is ever replaced by a backup from before tenancy, the next start
+migrates it again.
 
-To go back, unset `SEYALI_PUBLIC_HOST`. The platform database and the organization files stay on disk for when it is
-set again.
+`test/tenancy.test.ts` builds a database with the schema from before tenancy, puts a row in every table, migrates,
+and checks that the backup holds every table as it was, that every row is still there with `org_id` set to
+`org_seyali`, that a row naming another organization is refused, that a second start takes no second backup, and
+that old keys, sessions, desktop sign-in codes, zero data retention and Guard keep working.
+
+To go back, unset `SEYALI_PUBLIC_HOST`. The console then runs as before: the `org_id` column fills itself in on
+every insert and nothing reads it. The platform database and the organization files stay on disk for when it is set
+again. The column can stay where it is; the `.bak` file is for recovering from a failed migration, and restoring it
+drops everything written since.
 
 ## Accounts
 
@@ -146,6 +166,29 @@ to email a sign-in link. Whoever signs in with that address finds the organizati
   person and 20 per address a day, 50 invites per organization and 100 per address a day, 60 organization
   switches per person each 10 minutes, 10 exports per person a day, 300 Apple notifications per address a minute.
 
+### The Firebase SDK on the sign-in page
+
+The sign-in page loads no script from Google's CDN. `src/ui/vendor/firebase-auth.js` is `firebase/app` and
+`firebase/auth` from the `firebase` npm package, version 13.5.1, under the Apache License 2.0, bundled and minified
+with esbuild 0.25.12 with the packages' licence notices kept at the end of the file. `src/ui/vendor/firebase-auth.json`
+records the version, licence, esbuild version and the file's SHA-256. The console serves it from
+`/account/ui/firebase-auth.js`. Google and Apple sign-in open Firebase's own pop-up on `<project>.firebaseapp.com`,
+and Firebase's pop-up helper loads a script from `apis.google.com`; the sign-in page's Content Security Policy allows
+those two and Firebase's two APIs, and nothing else.
+
+To rebuild it, byte for byte:
+
+```bash
+mkdir /tmp/firebase-bundle && cd /tmp/firebase-bundle
+npm init -y && npm install --ignore-scripts firebase@13.5.1
+cd -   # back to apps/seyali-admin
+node scripts/bundle-firebase.mjs /tmp/firebase-bundle
+git diff --stat src/ui/vendor/
+```
+
+No diff means the bundle is what the script makes. To update Firebase, change `VERSION` in
+`scripts/bundle-firebase.mjs`, install that version, run the script and commit both files.
+
 ### Desktop and iPhone sign-in
 
 The endpoints the apps use do not change; on the public host they go through the sign-in page.
@@ -174,7 +217,8 @@ On the internal host the same steps use ParaFrames' single sign-on, as today.
 
 ## Apple server-to-server notifications
 
-Paste this into "Server-to-Server Notification Endpoint" for the Services ID under Sign in with Apple:
+Paste this into "Server-to-Server Notification Endpoint" in the Sign in with Apple settings of the primary App ID
+(README, "Apple"):
 
 ```
 https://seyali.canoe-ai.com/v1/apple/notifications
@@ -203,7 +247,7 @@ The public host runs behind Cloudflare's proxy through a Cloudflare Tunnel, whic
   never read on the public host. IP allowlists, rate limits and the audit see the real address.
 - **Idle connections.** Cloudflare closes a connection that sends nothing for about 100 seconds. Guard streams on
   the public host send an SSE comment (`: keepalive`) every 15 seconds while the model is silent, before the
-  first token and between tokens. A request that has no answer after 20 seconds gets its headers then, and the
+  first token and between tokens. A request that has no answer after 15 seconds gets its headers then, and the
   comments carry it until the model answers; a non-streaming request is held open with spaces before the JSON.
   The remote session event streams and the Automation runner stream send a comment every 25 seconds, and the
   long polls (remote session `waitMs`, handoff `returns`) wait 20 seconds at most.

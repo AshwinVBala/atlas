@@ -67,7 +67,7 @@ function orgJson(platform: Platform, org: Organization) {
 const OrgInput = z.object({
   name: z.string().trim().min(1).max(120),
   kind: z.enum(["customer", "personal"]).default("customer"),
-  plan: PlanName.default("free"),
+  plan: PlanName.optional(),
   ownerEmail: z.string().trim().toLowerCase().email(),
 })
 

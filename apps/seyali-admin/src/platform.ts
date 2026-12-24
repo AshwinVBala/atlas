@@ -8,12 +8,14 @@ import { audit } from "./events.ts"
 import { createMember, getMember, listMembers, removeMember, revokeEveryKey, signOutEverywhere, type Member } from "./identity.ts"
 import { newId } from "./ids.ts"
 import { many, one, parseJson } from "./json.ts"
-import { PlanName, planRules } from "./plans.ts"
+import { PlanName, planRules, SIGN_UP_PLAN } from "./plans.ts"
 import { listProviders } from "./providers.ts"
 import { readSettings, updateSettings, type Settings } from "./settings.ts"
 import { bindTenant, CLOUDFLARE_BODY_BYTES, ORG_KINDS, type OrgKind, type Tenant } from "./tenant.ts"
 
 export const ORG_STAMP = "organization_id"
+export const ORG_COLUMN = "org_id"
+const SCHEMA_BOOKKEEPING_TABLES = new Set(["schema_version"])
 export const ORG_STATUSES = ["active", "suspended", "deleted"] as const
 export const PURGE_AFTER_MS = 30 * 86_400_000
 
@@ -52,6 +54,9 @@ const RouteRow = z.object({ org_id: z.string(), expires_at: z.number().nullable(
 const AccountSessionRow = z.object({ hash: z.string(), user_id: z.string(), auth_time: z.number(), created_at: z.number(), expires_at: z.number() })
 const RunnerClaim = z.object({ o: z.string() })
 const CountRow = z.object({ n: z.number() })
+const NameRow = z.object({ name: z.string() })
+const ColumnRow = z.object({ name: z.string(), dflt_value: z.string().nullable() })
+const StampRow = z.object({ value: z.string() })
 
 const PLATFORM_MIGRATIONS: readonly string[] = [
   `
@@ -165,7 +170,7 @@ export class PlatformError extends Error {
   }
 }
 
-export const ALWAYS_LOCKED_SETTINGS = ["sso", "trustedProxyHops", "mobileApp", "sandbox", "vettedAccess", "slack"] as const
+export const ALWAYS_LOCKED_SETTINGS = ["sso", "autoJoin", "blockPersonalAccounts", "trustedProxyHops", "mobileApp", "sandbox", "vettedAccess", "slack"] as const
 export const OUTBOUND_SETTINGS = ["dlp", "siem", "collaboration"] as const
 
 export function customerSettings(own: Settings, platform: Settings, publicHost: string, outbound: boolean): Settings {
@@ -187,6 +192,16 @@ export function customerSettings(own: Settings, platform: Settings, publicHost: 
     siem: { ...own.siem, url: null, secret: null },
     collaboration: { connectorDomains: [] },
   }
+}
+
+function audienceOf(kind: OrgKind) {
+  return kind === "personal" ? "personal" : "team"
+}
+
+export function planFits(kind: OrgKind, plan: PlanName) {
+  const rules = planRules(plan)
+  if (rules.audience === audienceOf(kind)) return
+  throw new PlatformError(400, kind === "personal" ? `${rules.label} is a plan for teams. A personal workspace is on Free, Plus or Pro.` : `${rules.label} is a plan for one person. A team organization is on Team or Enterprise.`)
 }
 
 export interface PlatformConfig {
@@ -218,6 +233,40 @@ export function backupBeforeTenancy(db: Db, dbPath: string, at: number) {
   const target = `${path.resolve(dbPath)}.pre-tenancy-${stamp}.bak`
   db.exec(`VACUUM INTO ${quoted(target)}`)
   return target
+}
+
+export function orgScopedTables(db: Db) {
+  return many(NameRow, db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all())
+    .map((table) => table.name)
+    .filter((name) => !SCHEMA_BOOKKEEPING_TABLES.has(name))
+}
+
+function orgColumnOf(db: Db, table: string) {
+  return many(ColumnRow, db.prepare(`PRAGMA table_info("${table.replace(/"/g, '""')}")`).all()).find((column) => column.name === ORG_COLUMN)
+}
+
+export function unstampedTables(db: Db) {
+  return orgScopedTables(db).filter((table) => !orgColumnOf(db, table))
+}
+
+export function stampOrgColumns(db: Db, orgId: string) {
+  const expected = quoted(orgId)
+  const foreign = orgScopedTables(db).filter((table) => {
+    const column = orgColumnOf(db, table)
+    return column !== undefined && column.dflt_value !== expected
+  })
+  if (foreign.length) throw new PlatformError(409, `The ${ORG_COLUMN} column of ${foreign.join(", ")} names another organization than ${orgId}. Refusing to serve it.`)
+  const missing = unstampedTables(db)
+  if (!missing.length) return []
+  transaction(db, () => {
+    for (const table of missing)
+      db.exec(`ALTER TABLE "${table.replace(/"/g, '""')}" ADD COLUMN ${ORG_COLUMN} TEXT NOT NULL DEFAULT ${expected} CHECK (${ORG_COLUMN} = ${expected})`)
+  })
+  return missing
+}
+
+export function orgStampOf(db: Db) {
+  return one(StampRow, db.prepare("SELECT value FROM settings WHERE key = ?").get(ORG_STAMP))?.value
 }
 
 export function openPlatform(config: PlatformConfig) {
@@ -322,12 +371,18 @@ export function openPlatform(config: PlatformConfig) {
     if (cached) return cached
     if (orgsDir) mkdirSync(orgsDir, { recursive: true, mode: 0o700 })
     const db = openDb(orgPath(id))
-    const stamp = one(z.object({ value: z.string() }), db.prepare("SELECT value FROM settings WHERE key = ?").get(ORG_STAMP))
-    if (!stamp) db.prepare("INSERT INTO settings (key, value) VALUES (?, ?)").run(ORG_STAMP, id)
-    else if (stamp.value !== id) {
+    const stamp = orgStampOf(db)
+    if (stamp !== undefined && stamp !== id) {
       db.close()
-      throw new PlatformError(409, `${orgPath(id)} holds organization ${stamp.value}, not ${id}. Refusing to serve it.`)
+      throw new PlatformError(409, `${orgPath(id)} holds organization ${stamp}, not ${id}. Refusing to serve it.`)
     }
+    try {
+      stampOrgColumns(db, id)
+    } catch (error) {
+      db.close()
+      throw error
+    }
+    if (stamp === undefined) db.prepare("INSERT INTO settings (key, value) VALUES (?, ?)").run(ORG_STAMP, id)
     bindTenant(db, tenantFor(org))
     open.set(id, db)
     return db
@@ -335,15 +390,20 @@ export function openPlatform(config: PlatformConfig) {
 
   const ensureTenancy = () => {
     const internal = one(OrganizationRow, platformDb.prepare("SELECT * FROM organizations WHERE kind = 'internal'").get())
-    if (!internal) {
+    const stamp = orgStampOf(internalDb)
+    if (stamp !== undefined && stamp !== ORG_ID) throw new PlatformError(409, `${config.internalPath} holds organization ${stamp}, not ${ORG_ID}. Refusing to serve it.`)
+    if (!internal || stamp === undefined || unstampedTables(internalDb).length) {
       const at = clock()
       const backup = backupBeforeTenancy(internalDb, config.internalPath, at)
       if (backup) log(`Tenancy migration: copied ${config.internalPath} to ${backup} before migrating`)
+      const stamped = stampOrgColumns(internalDb, ORG_ID)
+      if (stamp === undefined) internalDb.prepare("INSERT INTO settings (key, value) VALUES (?, ?)").run(ORG_STAMP, ORG_ID)
       transaction(platformDb, () => {
-        platformDb
-          .prepare("INSERT INTO organizations (id, name, kind, plan, status, created_at) VALUES (?, ?, 'internal', 'enterprise', 'active', ?)")
-          .run(ORG_ID, readSettings(internalDb).orgName, at)
-        audit(platformDb, { actor: "system", action: "platform.tenancy_migrated", target: ORG_ID, detail: { backup, members: listMembers(internalDb).length } })
+        if (!internal)
+          platformDb
+            .prepare("INSERT INTO organizations (id, name, kind, plan, status, created_at) VALUES (?, ?, 'internal', 'enterprise', 'active', ?)")
+            .run(ORG_ID, readSettings(internalDb).orgName, at)
+        audit(platformDb, { actor: "system", action: "platform.tenancy_migrated", target: ORG_ID, detail: { backup, members: listMembers(internalDb).length, tables: stamped.length } })
       })
     }
     const org = row(ORG_ID)
@@ -362,10 +422,8 @@ export function openPlatform(config: PlatformConfig) {
   const createOrganization = (input: { name: string; kind: Exclude<OrgKind, "internal">; plan?: PlanName; owner: { email: string; name?: string }; actor: string }) => {
     const name = input.name.trim()
     if (!name || name.length > 120) throw new PlatformError(400, "An organization needs a name of up to 120 characters")
-    const plan = input.plan ?? "free"
-    if (input.kind === "personal" && planRules(plan).audience !== "personal") throw new PlatformError(400, `${planRules(plan).label} is a team plan`)
-    if (input.kind === "customer" && planRules(plan).audience !== "team" && plan !== "free")
-      throw new PlatformError(400, `${planRules(plan).label} is a plan for one person`)
+    const plan = input.plan ?? SIGN_UP_PLAN[audienceOf(input.kind)]
+    planFits(input.kind, plan)
     const id = newId("org")
     platformDb.prepare("INSERT INTO organizations (id, name, kind, plan, status, created_at) VALUES (?, ?, ?, ?, 'active', ?)").run(id, name, input.kind, plan, clock())
     const db = orgDb(id)
@@ -398,7 +456,7 @@ export function openPlatform(config: PlatformConfig) {
 
   const setPlan = (id: string, plan: PlanName, actor: string) => {
     const org = mustCustomer(id)
-    if (planRules(plan).audience === "team" && org.kind === "personal") throw new PlatformError(400, `${planRules(plan).label} needs a team organization`)
+    planFits(org.kind, plan)
     platformDb.prepare("UPDATE organizations SET plan = ? WHERE id = ?").run(plan, id)
     audit(platformDb, { actor, action: "organization.plan_changed", target: id, detail: { from: org.plan, to: plan } })
     return row(id) ?? org

@@ -85,11 +85,13 @@ const date = (ms) => (ms ? new Date(ms).toLocaleString() : "")
 const usd = (value) => `$${Number(value ?? 0).toFixed(value && value < 1 ? 4 : 2)}`
 const field = (label, control) => el("label", { class: "field" }, el("span", {}, label), el("div", {}, control))
 const can = (permission) => state.permissions.has(permission)
+const fixed = (key) => state.locked.has(key)
+const unlocked = (patch) => Object.fromEntries(Object.entries(patch).filter(([key]) => !fixed(key)))
 const lock = (permission) => (can(permission) ? null : el("div", { class: "locked" }, `Read only: changing this needs the ${permission} permission. An owner can grant it in Roles.`))
 
 // ---------- state & routing ----------
 
-const state = { me: null, permissions: new Set(), staff: null }
+const state = { me: null, permissions: new Set(), staff: null, locked: new Set() }
 
 const PAGES = [
   { id: "overview", label: "Overview", permission: "analytics.read", render: overview },
@@ -122,6 +124,7 @@ async function render() {
     state.me = me.member
     state.permissions = new Set(me.permissions)
     state.organization = me.organization ?? null
+    state.locked = new Set(me.organization?.locked ?? [])
   } catch (error) {
     if (error.status === 401 || error.status === 403) return signIn(error.message)
     throw error
@@ -318,8 +321,7 @@ async function policies(main) {
     el("h2", {}, "Models for everyone"),
     lock("models.manage"),
     modelForm(models.org, true, (body) => api("PUT", "/policies/models", body)),
-    el("h2", {}, "Vetted access"),
-    vettedSettings(await api("GET", "/settings"), can("members.read") ? (await api("GET", "/groups")).groups : []),
+    fixed("vettedAccess") ? null : [el("h2", {}, "Vetted access"), vettedSettings(await api("GET", "/settings"), can("members.read") ? (await api("GET", "/groups")).groups : [])],
   )
 }
 
@@ -477,43 +479,43 @@ async function security(main) {
   const siemSecret = el("input", { type: "password", placeholder: s.siem.secret ? "set (leave empty to keep)" : "" })
   const include = Object.fromEntries(["audit", "usage", "transcripts"].map((key) => [key, el("input", { type: "checkbox", checked: s.siem.include[key] })]))
   const keep = (input) => (input.value ? input.value : undefined)
-  const save = () => act(() => api("PATCH", "/settings", {
+  const save = () => act(() => api("PATCH", "/settings", unlocked({
     sso: { issuer: issuer.value.trim() || null, clientId: clientId.value.trim() || null, clientSecret: keep(clientSecret), publicUrl: publicUrl.value.trim() || null },
     domains: lines(domains.value), autoJoin: autoJoin.checked, blockPersonalAccounts: personal.checked,
     ipAllowlist: lines(ips.value), trustedProxyHops: Number(hops.value), sessionHours: Number(hours.value), keyLifetimeDays: Number(keyDays.value),
     dlp: { url: dlpUrl.value.trim() || null, secret: keep(dlpSecret), failClosed: failClosed.checked, inspect: Object.fromEntries(Object.entries(inspect).map(([k, v]) => [k, v.checked])) },
     siem: { url: siemUrl.value.trim() || null, secret: keep(siemSecret), include: Object.fromEntries(Object.entries(include).map(([k, v]) => [k, v.checked])) },
-  }), "Security settings saved")
+  })), "Security settings saved")
   const checks = (map) => el("div", { class: "row" }, Object.entries(map).map(([key, box]) => el("label", { class: "row" }, box, key)))
   add(main, 
     lock("security.manage"),
-    el("h2", {}, "Single sign-on (OpenID Connect)"),
-    field("Issuer", issuer), field("Client ID", clientId), field("Client secret", clientSecret), field("Console URL", publicUrl),
+    fixed("sso") ? null : [el("h2", {}, "Single sign-on (OpenID Connect)"), field("Issuer", issuer), field("Client ID", clientId), field("Client secret", clientSecret), field("Console URL", publicUrl)],
     el("h2", {}, "Domains and accounts"),
     el("p", { class: "muted" }, "Only these exact domains can sign in; list each subdomain separately. With none listed, existing members can sign in but nobody new can join."),
-    field("Company domains", domains), field("Company accounts join on first sign-in", autoJoin), field("Only Google Workspace accounts", el("label", { class: "row" }, personal, "Refuse personal Google accounts, even ones registered with a company address")),
+    field("Company domains", domains), fixed("autoJoin") ? null : field("Company accounts join on first sign-in", autoJoin), fixed("blockPersonalAccounts") ? null : field("Only Google Workspace accounts", el("label", { class: "row" }, personal, "Refuse personal Google accounts, even ones registered with a company address")),
     el("h2", {}, "Network and sessions"),
-    field("IP allowlist", ips), field("Proxies in front of the console", hops), field("Console session (hours)", hours), field("CLI keys expire after (days, 0 = never)", keyDays),
-    el("h2", {}, "Data loss prevention"),
-    field("DLP service URL", dlpUrl), field("Signing secret", dlpSecret), field("Inspect", checks(inspect)), field("Refuse requests when DLP is unavailable", failClosed),
-    el("h2", {}, "SIEM streaming"),
-    field("SIEM URL (NDJSON over HTTPS)", siemUrl), field("Signing secret", siemSecret), field("Send", checks(include)),
-    editable ? el("div", { class: "row" }, el("button", { class: "primary", onclick: save }, "Save security settings"), el("button", { onclick: () => act(() => api("POST", "/siem/flush"), "SIEM flushed") }, "Send queued SIEM events now")) : null,
+    field("IP allowlist", ips), fixed("trustedProxyHops") ? null : field("Proxies in front of the console", hops), field("Console session (hours)", hours), field("CLI keys expire after (days, 0 = never)", keyDays),
+    fixed("dlp") ? null : [el("h2", {}, "Data loss prevention"), field("DLP service URL", dlpUrl), field("Signing secret", dlpSecret), field("Inspect", checks(inspect)), field("Refuse requests when DLP is unavailable", failClosed)],
+    fixed("siem") ? null : [el("h2", {}, "SIEM streaming"), field("SIEM URL (NDJSON over HTTPS)", siemUrl), field("Signing secret", siemSecret), field("Send", checks(include))],
+    fixed("dlp") || fixed("siem") ? el("p", { class: "muted" }, "DLP and SIEM streaming are part of the Enterprise plan.") : null,
+    editable ? el("div", { class: "row" }, el("button", { class: "primary", onclick: save }, "Save security settings"), fixed("siem") ? null : el("button", { onclick: () => act(() => api("POST", "/siem/flush"), "SIEM flushed") }, "Send queued SIEM events now")) : null,
   )
   if (editable) {
-    const slackOn = el("input", { type: "checkbox", checked: s.slack.enabled })
-    const appToken = el("input", { type: "password", placeholder: s.slack.appToken ? "set (leave empty to keep)" : "xapp-..." })
-    const botToken = el("input", { type: "password", placeholder: s.slack.botToken ? "set (leave empty to keep)" : "xoxb-..." })
-    add(main,
-      el("h2", {}, "Slack"),
-      el("p", { class: "muted" }, "Members mention the Seyali app in Slack, or message it directly, to start a cloud run as themselves. Their request and the result pass through Slack, a service outside your infrastructure. Needs the cloud worker, Socket Mode, the bot scopes app_mentions:read, chat:write, im:history and users:read.email, and the events app_mention and message.im."),
-      field("Slack bot", el("label", { class: "row" }, slackOn, "On")),
-      field("App-level token (Socket Mode)", appToken), field("Bot token", botToken),
-      el("div", { class: "row" },
-        el("button", { class: "primary", onclick: () => act(() => api("PATCH", "/settings", { slack: { enabled: slackOn.checked, ...(appToken.value ? { appToken: appToken.value } : {}), ...(botToken.value ? { botToken: botToken.value } : {}) } }), "Slack settings saved") }, "Save Slack settings"),
-        el("button", { onclick: () => act(async () => { const result = await api("POST", "/slack/test"); toast(result.message, !result.ok) }) }, "Test connection"),
-      ),
-    )
+    if (!fixed("slack")) {
+      const slackOn = el("input", { type: "checkbox", checked: s.slack.enabled })
+      const appToken = el("input", { type: "password", placeholder: s.slack.appToken ? "set (leave empty to keep)" : "xapp-..." })
+      const botToken = el("input", { type: "password", placeholder: s.slack.botToken ? "set (leave empty to keep)" : "xoxb-..." })
+      add(main,
+        el("h2", {}, "Slack"),
+        el("p", { class: "muted" }, "Members mention the Seyali app in Slack, or message it directly, to start a cloud run as themselves. Their request and the result pass through Slack, a service outside your infrastructure. Needs the cloud worker, Socket Mode, the bot scopes app_mentions:read, chat:write, im:history and users:read.email, and the events app_mention and message.im."),
+        field("Slack bot", el("label", { class: "row" }, slackOn, "On")),
+        field("App-level token (Socket Mode)", appToken), field("Bot token", botToken),
+        el("div", { class: "row" },
+          el("button", { class: "primary", onclick: () => act(() => api("PATCH", "/settings", { slack: { enabled: slackOn.checked, ...(appToken.value ? { appToken: appToken.value } : {}), ...(botToken.value ? { botToken: botToken.value } : {}) } }), "Slack settings saved") }, "Save Slack settings"),
+          el("button", { onclick: () => act(async () => { const result = await api("POST", "/slack/test"); toast(result.message, !result.ok) }) }, "Test connection"),
+        ),
+      )
+    }
     const m = s.mobileApp
     const teamId = el("input", { value: m.teamId ?? "", placeholder: "e.g. A1B2C3D4E5" })
     const keyId = el("input", { value: m.keyId ?? "", placeholder: "e.g. 9Z8Y7X6W5V" })
@@ -527,14 +529,14 @@ async function security(main) {
       el("p", { class: "muted" }, "Members use the Seyali Agent iPhone app to follow and steer agent sessions on their own computers. The phone talks only to this console, and each computer connects to the console on its own; nothing on a computer is reachable from outside. Notifications go through Apple Push Notification service, outside your network. They carry only a fixed message such as \"A session needs your approval\" and opaque ids, never task text; the phone fetches details from this console."),
       field("What phones can reach", ceiling),
       field("Computers start switched off", el("label", { class: "row" }, optIn, "Nothing reaches a computer until its owner allows it in Seyali Agent on that computer")),
-      field("Apple Team ID", teamId), field("Key ID", keyId), field("APNs key (.p8)", p8), field("Bundle ID", bundleId), field("Default environment", environment),
+      fixed("mobileApp") ? null : [field("Apple Team ID", teamId), field("Key ID", keyId), field("APNs key (.p8)", p8), field("Bundle ID", bundleId), field("Default environment", environment)],
       el("div", { class: "row" },
-        el("button", { class: "primary", onclick: () => act(() => api("PATCH", "/settings", {
+        el("button", { class: "primary", onclick: () => act(() => api("PATCH", "/settings", unlocked({
           remoteSessions: { ceiling: ceiling.value, optIn: optIn.checked },
           mobileApp: { teamId: teamId.value.trim() || null, keyId: keyId.value.trim() || null, bundleId: bundleId.value.trim(), environment: environment.value, ...(p8.value.trim() ? { privateKey: p8.value.trim() } : {}) },
-        }), "Mobile app settings saved") }, "Save mobile app settings"),
+        })), "Mobile app settings saved") }, "Save mobile app settings"),
         el("button", { onclick: () => act(async () => { const result = await api("POST", "/mobile-app/test"); toast(result.message, !result.ok) }) }, "Send test to my iPhone"),
-        m.privateKey ? el("button", { class: "danger", onclick: () => confirm("Remove the APNs key? Phones stop getting notifications.") && act(() => api("PATCH", "/settings", { mobileApp: { privateKey: null } }), "APNs key removed") }, "Remove key") : null,
+        m.privateKey && !fixed("mobileApp") ? el("button", { class: "danger", onclick: () => confirm("Remove the APNs key? Phones stop getting notifications.") && act(() => api("PATCH", "/settings", { mobileApp: { privateKey: null } }), "APNs key removed") }, "Remove key") : null,
       ),
     )
     const h = s.handoff
@@ -550,17 +552,19 @@ async function security(main) {
         el("button", { class: "primary", onclick: () => act(() => api("PATCH", "/settings", { handoff: { enabled: handoffOn.checked, maxFolderBytes: Math.round(Number(folderGb.value) * 1024 ** 3), maxFileBytes: Math.round(Number(fileMb.value) * 1024 ** 2) } }), "Cloud handoff settings saved") }, "Save cloud handoff settings"),
       ),
     )
-    const sb = await api("GET", "/sandbox")
-    const sandboxOn = el("input", { type: "checkbox", checked: sb.setting ?? sb.landlock?.available ?? false })
-    add(main,
-      el("h2", {}, "Cloud sandbox"),
-      el("p", { class: "muted" }, "Cloud sessions and cloud Automations run on this console's host, as the console's own user. The sandbox uses Landlock and seccomp, parts of the Linux kernel, and a supervisor outside each run, so each run reads the system and the shared toolbox, writes only its own folder, private home and temporary folder, and cannot read other members' sessions, the console's database and keys, or the service user's home. Each run gets its own cgroup with memory, CPU, process and disk limits, cannot signal or change other runs or the console, and binds only its own ports. Its network stays open, and it can still see the names of other processes on the host. While the sandbox is on but this host cannot run it, cloud runs fail with the reason instead of running unsandboxed."),
-      field("Sandbox cloud sessions", el("label", { class: "row" }, sandboxOn, "On")),
-      field("Status", sandboxSummary(sb)),
-      el("div", { class: "row" },
-        el("button", { class: "primary", onclick: () => act(() => api("PATCH", "/settings", { sandbox: { enabled: sandboxOn.checked } }), "Cloud sandbox setting saved") }, "Save cloud sandbox setting"),
-      ),
-    )
+    if (!fixed("sandbox")) {
+      const sb = await api("GET", "/sandbox")
+      const sandboxOn = el("input", { type: "checkbox", checked: sb.setting ?? sb.landlock?.available ?? false })
+      add(main,
+        el("h2", {}, "Cloud sandbox"),
+        el("p", { class: "muted" }, "Cloud sessions and cloud Automations run on this console's host, as the console's own user. The sandbox uses Landlock and seccomp, parts of the Linux kernel, and a supervisor outside each run, so each run reads the system and the shared toolbox, writes only its own folder, private home and temporary folder, and cannot read other members' sessions, the console's database and keys, or the service user's home. Each run gets its own cgroup with memory, CPU, process and disk limits, cannot signal or change other runs or the console, and binds only its own ports. Its network stays open, and it can still see the names of other processes on the host. While the sandbox is on but this host cannot run it, cloud runs fail with the reason instead of running unsandboxed."),
+        field("Sandbox cloud sessions", el("label", { class: "row" }, sandboxOn, "On")),
+        field("Status", sandboxSummary(sb)),
+        el("div", { class: "row" },
+          el("button", { class: "primary", onclick: () => act(() => api("PATCH", "/settings", { sandbox: { enabled: sandboxOn.checked } }), "Cloud sandbox setting saved") }, "Save cloud sandbox setting"),
+        ),
+      )
+    }
     const [{ keys: scim }, { keys: adminKeys }] = await Promise.all([api("GET", "/scim-tokens"), can("settings.manage") ? api("GET", "/admin-keys") : { keys: [] }])
     add(main, 
       el("h2", {}, "SCIM provisioning"),
@@ -715,10 +719,12 @@ async function data(main) {
     field("Zero data retention", el("label", { class: "row" }, zero, "Never store prompts and replies (usage metadata is kept)")),
     field("Keep transcripts (days)", transcripts), field("Keep usage records (days)", usageDays), field("Keep audit log (days, 180 or more)", auditDays),
     editable ? el("div", { class: "row" }, el("button", { class: "primary", onclick: () => act(() => api("PATCH", "/settings", { zeroDataRetention: zero.checked, retentionDays: { transcripts: Number(transcripts.value), usage: Number(usageDays.value), audit: Number(auditDays.value) } }), "Retention saved") }, "Save retention"), el("button", { onclick: () => act(() => api("POST", "/compliance/retention/run"), "Retention applied") }, "Apply retention now")) : null,
-    el("h2", {}, "Connectors"),
-    el("p", { class: "muted" }, "Remote connectors (MCP servers) can only reach hosts built into Seyali. List domains here to narrow that further; leave it empty to allow every built-in host. Connectors on the member's own computer are not affected."),
-    field("Connector domains", connectors),
-    can("settings.manage") ? el("button", { onclick: () => act(() => api("PATCH", "/settings", { collaboration: { connectorDomains: lines(connectors.value) } }), "Connector domains saved") }, "Save connector domains") : lock("settings.manage"),
+    fixed("collaboration") ? null : [
+      el("h2", {}, "Connectors"),
+      el("p", { class: "muted" }, "Remote connectors (MCP servers) can only reach hosts built into Seyali. List domains here to narrow that further; leave it empty to allow every built-in host. Connectors on the member's own computer are not affected."),
+      field("Connector domains", connectors),
+      can("settings.manage") ? el("button", { onclick: () => act(() => api("PATCH", "/settings", { collaboration: { connectorDomains: lines(connectors.value) } }), "Connector domains saved") }, "Save connector domains") : lock("settings.manage"),
+    ],
   )
   if (can("compliance.read")) {
     const { holds } = await api("GET", "/compliance/legal-holds")
@@ -1359,7 +1365,7 @@ function grantsTable(grants, showApplication, call) {
 
 const PLAN_LABELS = { free: "Free", plus: "Plus", pro: "Pro", team: "Team", enterprise: "Enterprise" }
 const PERSONAL_PLANS = ["free", "plus", "pro"]
-const TEAM_PLANS = ["free", "team", "enterprise"]
+const TEAM_PLANS = ["team", "enterprise"]
 const ORG_STATUS = { active: ["Active", "ok"], suspended: ["Suspended", "bad"], deleted: ["Deleted", "bad"] }
 
 async function customersPage(main) {
@@ -1397,7 +1403,7 @@ async function customersPage(main) {
   )
   const name = el("input", { placeholder: "Company name" })
   const owner = el("input", { type: "email", placeholder: "owner@company.example" })
-  const plan = el("select", {}, ["team", "enterprise", "free"].map((value) => el("option", { value }, PLAN_LABELS[value])))
+  const plan = el("select", {}, TEAM_PLANS.map((value) => el("option", { value }, PLAN_LABELS[value])))
   add(main,
     el("h2", {}, "Add a team organization"),
     el("p", { class: "muted" }, "People sign up for their own accounts on the public site. Use this for a company you onboard yourself. Its owner signs in on the public site with this address."),

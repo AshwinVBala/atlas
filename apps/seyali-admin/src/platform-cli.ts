@@ -115,8 +115,8 @@ function orgsAction(platform: Platform, argv: string[]) {
   }
   if (action === "create") {
     if (!values.name || !values.owner) return fail("Pass --name and --owner")
-    const plan = PlanName.parse(values.plan ?? "free")
-    const { org } = platform.createOrganization({ name: values.name, kind: values.personal ? "personal" : "customer", plan, owner: { email: values.owner }, actor: "cli" })
+    const plan = values.plan === undefined ? undefined : PlanName.parse(values.plan)
+    const { org } = platform.createOrganization({ name: values.name, kind: values.personal ? "personal" : "customer", ...(plan ? { plan } : {}), owner: { email: values.owner }, actor: "cli" })
     say(`${org.id} created for ${values.owner} on ${org.plan}`)
     return 0
   }

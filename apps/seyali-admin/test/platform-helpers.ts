@@ -6,7 +6,7 @@ import { openPlatform, type Platform } from "../src/platform.ts"
 import { createProvider } from "../src/providers.ts"
 import { createServices } from "../src/remote-sessions-api.ts"
 import { updateSettings } from "../src/settings.ts"
-import type { PlanName } from "../src/plans.ts"
+import { PLAN_RULES, type PlanName } from "../src/plans.ts"
 import { fakeNetwork, UPSTREAM } from "./helpers.ts"
 
 export const INTERNAL_HOST = "admin.internal.example"
@@ -125,7 +125,7 @@ export function platformSetup(options: { internalDb?: Db; internalPath?: string;
 
   const customer = (label: string, plan: PlanName = "team") => {
     const domain = `${label}.example`
-    const { org, db, owner: orgOwner } = platform.createOrganization({ name: `Org ${label}`, kind: "customer", plan, owner: { email: `owner@${domain}` }, actor: "test" })
+    const { org, db, owner: orgOwner } = platform.createOrganization({ name: `Org ${label}`, kind: PLAN_RULES[plan].audience === "personal" ? "personal" : "customer", plan, owner: { email: `owner@${domain}` }, actor: "test" })
     const credentials = credentialsFor(db, orgOwner)
     const colleague = createMember(db, { email: `colleague@${domain}`, name: `Colleague ${label}` }, [])
     const colleagueKey = issueKey(db, { memberId: colleague.id, kind: "personal", name: "cli" }).secret

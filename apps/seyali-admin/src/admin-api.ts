@@ -135,7 +135,7 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
   app.get("/me", (c) => {
     const { member } = c.get("auth")
     const tenant = tenantOf(db)
-    return c.json({ member, permissions: [...permissionsOf(db, member)], organization: { id: orgIdOf(db), kind: tenant?.kind ?? "internal", plan: tenant?.plan() ?? null } })
+    return c.json({ member, permissions: [...permissionsOf(db, member)], organization: { id: orgIdOf(db), kind: tenant?.kind ?? "internal", plan: tenant?.plan() ?? null, locked: tenant?.lockedSettings() ?? [] } })
   })
 
   const customer = isCustomerOrg(db)
