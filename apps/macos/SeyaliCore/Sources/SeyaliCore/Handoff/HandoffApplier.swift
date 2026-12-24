@@ -23,15 +23,18 @@ public struct HandoffApplyResult: Hashable, Sendable {
     /// Paths that already had the cloud's version.
     public var unchanged: [String] = []
     public var conflicts: [HandoffConflict] = []
+    /// Journal files both sides wrote to, merged entry by entry instead of saved as a cloud copy.
+    public var merged: [String] = []
 
     public init() {}
 }
 
 /// Applies a return package's file changes to the folder, three ways per path against the checkpoint the cloud started
 /// from: a path the Mac left as it was takes the cloud's change; a path the Mac changed too keeps the Mac's version and
-/// gets the cloud's next to it as `name.cloud.ext`; a delete happens only when the Mac's file still matches the
-/// checkpoint. Every write goes to a temporary file in the same folder and is renamed over the path, and nothing is
-/// written outside the folder or through a symbolic link. Running it again after a failure skips what was applied.
+/// gets the cloud's next to it as `name.cloud.ext`, except a journal file, whose entries from both sides are merged; a
+/// delete happens only when the Mac's file still matches the checkpoint. Every write goes to a temporary file in the
+/// same folder and is renamed over the path, and nothing is written outside the folder or through a symbolic link.
+/// Running it again after a failure skips what was applied.
 public struct HandoffApplier: Sendable {
     public let folder: URL
 
@@ -107,6 +110,12 @@ public struct HandoffApplier: Sendable {
             _ = try parentIsSafe(change.path, create: true)
             try write(change, to: change.path, mode: mode, blob: blob)
             result.applied.append(change.path)
+            return
+        }
+        if AgentJournalFile.isJournal(change.path), change.kind == .file, case .file = local,
+           let merged = AgentJournalFile.merge(primary: try Data(contentsOf: url(change.path)), other: try blob(change.sha256 ?? "")) {
+            try write(change, to: change.path, mode: mode, blob: { _ in merged })
+            result.merged.append(change.path)
             return
         }
         let copy = try saveCloudCopy(change, mode: mode, blob: blob)

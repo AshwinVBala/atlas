@@ -24,7 +24,8 @@ apps/macos/
     Design/                  Theme (color, type, radius and spacing tokens) and shared components
     Services/                Engine process, keychain, sign-in window, preferences
     Features/                Sign-in, Chat, Artifacts, Automations, Settings, Usage, Account, Imports (setup from
-                             other coding agents, see docs/seyali-agent-imported-setup.md)
+                             other coding agents, see docs/seyali-agent-imported-setup.md), Journal (the agent's
+                             journal and the "While you were away" card, see docs/seyali-agent-journal.md)
     Assets.xcassets/         App icon (filled at build time) and the neutral accent color
   SeyaliCore/                Swift package, Foundation only: everything testable without a Mac UI
     Sources/SeyaliCore/      Console client, sign-in, engine client, event stream, transcript, MCP, artifact host,

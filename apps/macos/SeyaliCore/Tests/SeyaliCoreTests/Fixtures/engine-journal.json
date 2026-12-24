@@ -1,0 +1,57 @@
+{
+  "entries": [
+    {
+      "id": "j82508cc19d",
+      "time": "2026-12-24T20:06:08.931Z",
+      "type": "dead-end",
+      "title": "Polling the socket dropped events",
+      "body": "Events between polls were lost.",
+      "refs": [],
+      "session": "ses_d5656ccb0ffeGjGeumQFFKk16J",
+      "file": ".seyali/journal/2026-12.md"
+    },
+    {
+      "id": "j1379ae8a1e",
+      "time": "2026-12-24T20:06:08.915Z",
+      "type": "question",
+      "title": "Should cached rows expire after a day?",
+      "body": "",
+      "refs": [],
+      "session": "ses_d5656ccb0ffeGjGeumQFFKk16J",
+      "file": ".seyali/journal/2026-12.md"
+    },
+    {
+      "id": "j771d1e16fe",
+      "time": "2026-12-24T20:06:08.898Z",
+      "type": "verification",
+      "title": "Unit tests pass",
+      "body": "",
+      "refs": [],
+      "session": "ses_d5656ccb0ffeGjGeumQFFKk16J",
+      "proof": {
+        "command": "printf '42 passed, 0 failed\\n'",
+        "exit": 0,
+        "excerpt": "42 passed, 0 failed",
+        "call": "call_2_0"
+      },
+      "file": ".seyali/journal/2026-12.md"
+    },
+    {
+      "id": "j20663d17b3",
+      "time": "2026-12-24T20:06:08.732Z",
+      "type": "decision",
+      "title": "Store the cache in SQLite",
+      "body": "Redis was more than we need. Tried api_key=[hidden] first.\n\nIt is also easier to back up.",
+      "refs": [
+        "src/cache.ts"
+      ],
+      "session": "ses_d5656ccb0ffeGjGeumQFFKk16J",
+      "file": ".seyali/journal/2026-12.md"
+    }
+  ],
+  "settings": {
+    "enabled": true,
+    "git": false,
+    "blocked": false
+  }
+}

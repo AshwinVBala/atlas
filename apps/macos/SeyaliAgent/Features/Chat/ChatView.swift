@@ -64,10 +64,32 @@ struct ChatBanners: View {
             if let question = model.imports.prompt(for: model.chat.folder) {
                 ImportedToolsPrompt(question: question)
             }
+            if let id = model.chat.selectedSessionID, let catchUp = model.journal.catchUp, catchUp.session == id {
+                JournalCatchUpCard(card: catchUp.card)
+            }
         }
         .task(id: "\(model.chat.folder ?? "")|\(model.engine.generation)") {
             await model.imports.refresh(folder: model.chat.folder)
         }
+        .task(id: "\(model.chat.selectedSessionID ?? "")|\(model.engine.generation)") {
+            await model.journal.opened(session: model.chat.selectedSessionID, folder: model.chat.folder, heldInCloud: model.chat.selectedHeldInCloud)
+        }
+        .onChange(of: model.chat.transcript?.running) { wasRunning, running in
+            // The person watched the agent reach a stop here, so its entries so far are seen.
+            if wasRunning == true, running == false, let id = model.chat.selectedSessionID, !model.chat.selectedHeldInCloud {
+                model.journal.watched(session: id)
+            }
+        }
+        .onChange(of: returnedHere) { _, returned in
+            if returned, let id = model.chat.selectedSessionID, let folder = model.chat.folder {
+                Task { await model.journal.returned(session: id, folder: folder) }
+            }
+        }
+    }
+
+    /// The open session just came back from the cloud.
+    private var returnedHere: Bool {
+        model.chat.selectedSessionID.map { model.handoff.returned[$0] != nil } ?? false
     }
 }
 

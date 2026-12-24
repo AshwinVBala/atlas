@@ -50,6 +50,7 @@ import type { WebSearch } from "@opencode/schema/websearch"
 import type { UsageLimits } from "@opencode/schema/usage-limits"
 import type { Config } from "@opencode/schema/config"
 import type { ImportedSetup } from "@opencode/schema/imported-setup"
+import type { Journal } from "@opencode/schema/journal"
 
 export type ServerInfoOutput = {
   readonly version: string
@@ -3261,6 +3262,70 @@ export interface ExperimentalConfigApi<E = never> {
   }
 }
 
+export type ExperimentalJournalListInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly since?: string | undefined
+  readonly type?: Journal.Type | undefined
+  readonly session?: string | undefined
+  readonly limit?: number | undefined
+}
+export type ExperimentalJournalListOutput = Journal.List
+export type ExperimentalJournalListOperation<E = never> = (
+  input?: ExperimentalJournalListInput,
+) => Effect.Effect<ExperimentalJournalListOutput, E>
+
+export type ExperimentalJournalSearchInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly since?: string | undefined
+  readonly type?: Journal.Type | undefined
+  readonly session?: string | undefined
+  readonly limit?: number | undefined
+  readonly query: string
+}
+export type ExperimentalJournalSearchOutput = Journal.List
+export type ExperimentalJournalSearchOperation<E = never> = (
+  input: ExperimentalJournalSearchInput,
+) => Effect.Effect<ExperimentalJournalSearchOutput, E>
+
+export type ExperimentalJournalUpdateInput = {
+  readonly id: string
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly title?: string | undefined
+  readonly body?: string | undefined
+  readonly type?: Journal.Type | undefined
+  readonly resolved?: boolean | undefined
+}
+export type ExperimentalJournalUpdateOutput = Journal.Entry
+export type ExperimentalJournalUpdateOperation<E = never> = (
+  input: ExperimentalJournalUpdateInput,
+) => Effect.Effect<ExperimentalJournalUpdateOutput, E>
+
+export type ExperimentalJournalSettingsInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+}
+export type ExperimentalJournalSettingsOutput = Journal.Settings
+export type ExperimentalJournalSettingsOperation<E = never> = (
+  input?: ExperimentalJournalSettingsInput,
+) => Effect.Effect<ExperimentalJournalSettingsOutput, E>
+
+export type ExperimentalJournalConfigureInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly enabled?: boolean | undefined
+  readonly git?: boolean | undefined
+}
+export type ExperimentalJournalConfigureOutput = Journal.Settings
+export type ExperimentalJournalConfigureOperation<E = never> = (
+  input?: ExperimentalJournalConfigureInput,
+) => Effect.Effect<ExperimentalJournalConfigureOutput, E>
+
+export interface ExperimentalJournalApi<E = never> {
+  readonly list: ExperimentalJournalListOperation<E>
+  readonly search: ExperimentalJournalSearchOperation<E>
+  readonly update: ExperimentalJournalUpdateOperation<E>
+  readonly settings: ExperimentalJournalSettingsOperation<E>
+  readonly configure: ExperimentalJournalConfigureOperation<E>
+}
+
 /** @deprecated Use `ExperimentalSessionStatsInput`. Removed in the next minor. */
 export type SessionStatsInput = ExperimentalSessionStatsInput
 
@@ -3509,6 +3574,7 @@ export interface AppApi<E = never> {
     readonly usage: ExperimentalUsageApi<E>
     readonly flag: ExperimentalFlagApi<E>
     readonly config: ExperimentalConfigApi<E>
+    readonly journal: ExperimentalJournalApi<E>
   }
   readonly message: MessageApi<E>
   readonly model: ModelApi<E>

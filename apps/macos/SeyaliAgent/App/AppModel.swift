@@ -37,6 +37,8 @@ final class AppModel {
     let handoff = HandoffController()
     /// What the open folder brings from Claude Code, Codex, Cursor and GitHub Copilot.
     let imports: ImportedSetupModel
+    /// The agent's journal of the open folder, and the catch-up for a session it worked on while the person was away.
+    let journal: JournalModel
 
     @ObservationIgnored private let webSignIn = WebSignIn()
 
@@ -45,6 +47,7 @@ final class AppModel {
         consolePreference = AppSettings.console.preference
         chat = ChatModel(engine: engine)
         imports = ImportedSetupModel(engine: engine)
+        journal = JournalModel(engine: engine)
         remote.attach(engine: engine, chat: chat, models: { [weak self] in self?.modelOptions ?? [] })
         handoff.attach(engine: engine, chat: chat, remote: remote)
         imports.onChange = { [weak self] in
@@ -268,6 +271,7 @@ final class AppModel {
         engine.stop()
         chat.reset()
         imports.reset()
+        journal.reset()
         artifacts.reset()
         automations.reset()
         usage.reset()
@@ -296,6 +300,8 @@ enum AppRoute: Hashable {
     case chat
     case artifacts
     case automations
+    /// The journal of a workspace folder.
+    case journal(String)
     case settings(SettingsPage)
 }
 
@@ -303,6 +309,7 @@ enum AppRoute: Hashable {
 enum SettingsPage: String, CaseIterable, Identifiable, Hashable {
     case preferences
     case imported
+    case journal
     case account
     case usage
 
@@ -312,6 +319,7 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .preferences: return "Preferences"
         case .imported: return "Imported setup"
+        case .journal: return "Journal"
         case .account: return "Account"
         case .usage: return "Usage"
         }
@@ -321,6 +329,7 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .preferences: return "slider.horizontal.3"
         case .imported: return "square.and.arrow.down.on.square"
+        case .journal: return "book"
         case .account: return "person.crop.circle"
         case .usage: return "gauge.with.dots.needle.33percent"
         }

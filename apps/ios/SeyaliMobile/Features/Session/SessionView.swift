@@ -95,6 +95,14 @@ struct ReachableSession: View {
 
     var body: some View {
         TranscriptScroll(current: current, session: session)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let card = session.catchUp {
+                    CatchUpCard(card: card) { session.dismissCatchUp() }
+                        .padding(.horizontal, Theme.Space.md)
+                        .padding(.vertical, Theme.Space.sm)
+                        .background(.bar)
+                }
+            }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: Theme.Space.sm) {
                     ReconnectingLine()
@@ -403,5 +411,75 @@ struct StartingSession: View {
         }
         .padding(Theme.Space.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// "While you were away": what the agent did, decided and needs since the person last looked, from its journal.
+struct CatchUpCard: View {
+    let card: AgentJournalCatchUp
+    let dismiss: () -> Void
+    @State private var expanded = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.sm) {
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.sm) {
+                Button {
+                    expanded.toggle()
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("While you were away")
+                            .font(Typography.bodyMedium)
+                            .foregroundStyle(Theme.foreground)
+                        Text(verbatim: card.headline)
+                            .font(Typography.small)
+                            .foregroundStyle(Theme.mutedForeground)
+                    }
+                }
+                .buttonStyle(.plain)
+                Spacer(minLength: 0)
+                Button(action: dismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Theme.mutedForeground)
+                        .frame(width: 32, height: 32)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close")
+            }
+            if expanded {
+                section("Needs you", card.needs, icon: "questionmark.circle", tint: Theme.warning)
+                section("Decided", card.decided, icon: "arrow.triangle.branch", tint: Theme.mutedForeground)
+                section("Did", card.did, icon: "checkmark.circle", tint: Theme.mutedForeground)
+            }
+        }
+        .padding(Theme.Space.md)
+        .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(Theme.muted))
+    }
+
+    @ViewBuilder
+    private func section(_ title: String, _ lines: [AgentJournalCatchUp.Line], icon: String, tint: Color) -> some View {
+        if !lines.isEmpty {
+            VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                Text(title)
+                    .font(Typography.small)
+                    .foregroundStyle(Theme.mutedForeground)
+                ForEach(lines) { line in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: line.passed == false ? "xmark.circle" : icon)
+                            .foregroundStyle(line.passed == false ? Theme.destructiveText : tint)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(verbatim: line.text.replacingOccurrences(of: "`", with: ""))
+                                .font(Typography.small)
+                                .foregroundStyle(Theme.foreground)
+                            if let detail = line.detail {
+                                Text(verbatim: detail)
+                                    .font(Typography.small)
+                                    .foregroundStyle(Theme.mutedForeground)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

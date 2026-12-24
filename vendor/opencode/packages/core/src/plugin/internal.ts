@@ -46,6 +46,7 @@ import { Global } from "@opencode/util/global"
 import { Image } from "../image.js"
 import { InstructionDiscovery } from "../instruction-discovery.js"
 import { ImportedSetupService } from "../imported/index.js"
+import { JournalService } from "../journal/index.js"
 import { Integration } from "../integration.js"
 import { Job } from "../job.js"
 import { KV } from "../kv.js"
@@ -99,6 +100,7 @@ import { CodeModeAgentsPlugin } from "../tool/plugin/codemode-agents.js"
 import { CodeModeAgents } from "../codemode/agents.js"
 import { CodeModeRepl } from "../codemode/repl.js"
 import { TodoTool } from "../tool/plugin/todo.js"
+import { JournalTools } from "../tool/plugin/journal.js"
 import { Tool } from "../tool.js"
 import { ToolOutput } from "../tool-output.js"
 import { WebFetchTool } from "../tool/plugin/webfetch.js"
@@ -166,6 +168,7 @@ const nodes = [
   InstructionDiscovery.node,
   ImportedSetupService.node,
   Integration.node,
+  JournalService.node,
   Job.node,
   KV.node,
   aiClient,
@@ -255,6 +258,7 @@ const pre = [
   SubagentTool.Plugin,
   CodeModeAgentsPlugin.Plugin,
   TodoTool.Plugin,
+  JournalTools.Plugin,
   WebFetchTool.Plugin,
   WebSearchTool.Plugin,
   WriteTool.Plugin,

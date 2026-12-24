@@ -24,6 +24,7 @@ import { Generate } from "@opencode/schema/generate"
 import { ImportedSetup } from "@opencode/schema/imported-setup"
 import { Instruction } from "@opencode/schema/instruction"
 import { InstructionEntry } from "@opencode/schema/instruction-entry"
+import { Journal } from "@opencode/schema/journal"
 import { Integration } from "@opencode/schema/integration"
 import { Job } from "@opencode/schema/job"
 import { Location } from "@opencode/schema/location"
@@ -88,6 +89,7 @@ const effectTypeReferences = [
   ...namespaceTypes("Instruction", "@opencode/schema/instruction", Instruction),
   ...namespaceTypes("InstructionEntry", "@opencode/schema/instruction-entry", InstructionEntry),
   ...namespaceTypes("Integration", "@opencode/schema/integration", Integration),
+  ...namespaceTypes("Journal", "@opencode/schema/journal", Journal),
   ...namespaceTypes("Job", "@opencode/schema/job", Job),
   typeReference("Location.PublicRef", "@opencode/schema/location", Location.PublicRef),
   typeReference("Location.PublicInfo", "@opencode/schema/location", Location.PublicInfo),

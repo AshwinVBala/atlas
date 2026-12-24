@@ -396,3 +396,12 @@ export class PushDeviceNotFoundError extends Schema.TaggedError<PushDeviceNotFou
   },
   { httpApiStatus: 404 },
 ) {}
+
+export class JournalEntryNotFoundError extends Schema.TaggedError<JournalEntryNotFoundError>()(
+  "JournalEntryNotFoundError",
+  {
+    id: Schema.String,
+    message: Schema.String,
+  },
+  { httpApiStatus: 404 },
+) {}

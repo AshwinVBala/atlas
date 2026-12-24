@@ -18,7 +18,7 @@ public sealed partial class ShellView : UserControl, INotifyPropertyChanged
         model.PropertyChanged += OnModelChanged;
         model.Chat.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(ChatViewModel.SelectedSessionID)) RaiseFills();
+            if (e.PropertyName is nameof(ChatViewModel.SelectedSessionID) or nameof(ChatViewModel.Folder)) RaiseFills();
         };
         ShowRoute();
         ApplySidebar();
@@ -30,6 +30,9 @@ public sealed partial class ShellView : UserControl, INotifyPropertyChanged
     public Brush NewSessionFill => Fill(Model.Route == AppRoute.Chat && Model.Chat.SelectedSessionID is null);
     public Brush ArtifactsFill => Fill(Model.Route == AppRoute.Artifacts);
     public Brush AutomationsFill => Fill(Model.Route == AppRoute.Automations);
+    public Brush JournalFill => Fill(Model.Route == AppRoute.Journal);
+    /// <summary>The journal belongs to a folder, so it opens once one is.</summary>
+    public bool HasFolder => Model.Chat.Folder is not null;
 
     public static double MissingOpacity(bool missing) => missing ? 0.55 : 1;
     public static FontWeight Weight(bool strong) => strong ? FontWeights.Medium : FontWeights.Normal;
@@ -59,6 +62,7 @@ public sealed partial class ShellView : UserControl, INotifyPropertyChanged
         {
             AppRoute.Artifacts => new ArtifactsView(Model),
             AppRoute.Automations => new AutomationsView(Model),
+            AppRoute.Journal => new JournalView(Model),
             AppRoute.Settings => new SettingsView(Model),
             _ => Page.Content as ChatView ?? new ChatView(Model),
         };
@@ -71,11 +75,17 @@ public sealed partial class ShellView : UserControl, INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(NewSessionFill)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ArtifactsFill)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AutomationsFill)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(JournalFill)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasFolder)));
     }
 
     private void NewSession(object sender, RoutedEventArgs e) => Model.StartNewSession();
     private void ShowArtifacts(object sender, RoutedEventArgs e) => Model.Route = AppRoute.Artifacts;
     private void ShowAutomations(object sender, RoutedEventArgs e) => Model.Route = AppRoute.Automations;
+    private async void ShowJournal(object sender, RoutedEventArgs e)
+    {
+        if (Model.Chat.Folder is { } folder) await Model.ShowJournalAsync(folder);
+    }
     private void ShowPreferences(object sender, RoutedEventArgs e) => Model.ShowSettings(SettingsPage.Preferences);
     private void ShowUsage(object sender, RoutedEventArgs e) => Model.ShowSettings(SettingsPage.Usage);
     private void ShowAccount(object sender, RoutedEventArgs e) => Model.ShowSettings(SettingsPage.Account);

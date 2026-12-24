@@ -54,7 +54,7 @@ public struct HandoffReturner: Sendable {
                 try Data(contentsOf: blobs.appendingPathComponent(hash))
             }
             progress.filesApplied = true
-            progress.changed = applied.applied.count
+            progress.changed = applied.applied.count + applied.merged.count
             progress.conflicts = applied.conflicts
             store.setProgress(progress, handoffId: handoffId)
         }

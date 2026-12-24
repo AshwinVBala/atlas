@@ -68,6 +68,8 @@ struct MainArea: View {
             ArtifactsView()
         case .automations:
             AutomationsView()
+        case .journal(let folder):
+            JournalView(folder: folder)
         case .chat, .settings:
             ChatView()
         }

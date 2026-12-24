@@ -388,6 +388,16 @@ import type {
   ExperimentalConfigImportedListOutput,
   ExperimentalConfigImportedDecideInput,
   ExperimentalConfigImportedDecideOutput,
+  ExperimentalJournalListInput,
+  ExperimentalJournalListOutput,
+  ExperimentalJournalSearchInput,
+  ExperimentalJournalSearchOutput,
+  ExperimentalJournalUpdateInput,
+  ExperimentalJournalUpdateOutput,
+  ExperimentalJournalSettingsInput,
+  ExperimentalJournalSettingsOutput,
+  ExperimentalJournalConfigureInput,
+  ExperimentalJournalConfigureOutput,
 } from "../api/api.js"
 import { ClientError } from "./client-error.js"
 
@@ -2420,6 +2430,67 @@ const adaptGroupExperimentalConfig = (raw: RawClient["server.config"]) => ({
   },
 })
 
+const EndpointExperimentalJournalList = (raw: RawClient["server.journal"]) => (input?: ExperimentalJournalListInput) =>
+  preserveEffect<ExperimentalJournalListOutput>()(
+    raw["journal.list"]({
+      query: {
+        location: input?.["location"],
+        since: input?.["since"],
+        type: input?.["type"],
+        session: input?.["session"],
+        limit: input?.["limit"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointExperimentalJournalSearch =
+  (raw: RawClient["server.journal"]) => (input: ExperimentalJournalSearchInput) =>
+    preserveEffect<ExperimentalJournalSearchOutput>()(
+      raw["journal.search"]({
+        query: {
+          location: input["location"],
+          since: input["since"],
+          type: input["type"],
+          session: input["session"],
+          limit: input["limit"],
+          query: input["query"],
+        },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalJournalUpdate =
+  (raw: RawClient["server.journal"]) => (input: ExperimentalJournalUpdateInput) =>
+    preserveEffect<ExperimentalJournalUpdateOutput>()(
+      raw["journal.update"]({
+        params: { id: input["id"] },
+        query: { location: input["location"] },
+        payload: { title: input["title"], body: input["body"], type: input["type"], resolved: input["resolved"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalJournalSettings =
+  (raw: RawClient["server.journal"]) => (input?: ExperimentalJournalSettingsInput) =>
+    preserveEffect<ExperimentalJournalSettingsOutput>()(
+      raw["journal.settings"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalJournalConfigure =
+  (raw: RawClient["server.journal"]) => (input?: ExperimentalJournalConfigureInput) =>
+    preserveEffect<ExperimentalJournalConfigureOutput>()(
+      raw["journal.configure"]({
+        query: { location: input?.["location"] },
+        payload: { enabled: input?.["enabled"], git: input?.["git"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const adaptGroupExperimentalJournal = (raw: RawClient["server.journal"]) => ({
+  list: EndpointExperimentalJournalList(raw),
+  search: EndpointExperimentalJournalSearch(raw),
+  update: EndpointExperimentalJournalUpdate(raw),
+  settings: EndpointExperimentalJournalSettings(raw),
+  configure: EndpointExperimentalJournalConfigure(raw),
+})
+
 const adaptClient = (raw: RawClient) => {
   const client = {
     server: adaptGroupServer(raw["server.server"]),
@@ -2439,6 +2510,7 @@ const adaptClient = (raw: RawClient) => {
       usage: adaptGroupExperimentalUsage(raw["server.usage"]),
       flag: adaptGroupExperimentalFlag(raw["server.flag"]),
       config: adaptGroupExperimentalConfig(raw["server.config"]),
+      journal: adaptGroupExperimentalJournal(raw["server.journal"]),
     },
     message: adaptGroupMessage(raw["server.message"]),
     model: adaptGroupModel(raw["server.model"]),

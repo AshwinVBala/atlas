@@ -495,6 +495,17 @@ export type ImportedSetupTool = "claude-code" | "codex" | "cursor" | "copilot" |
 
 export type ImportedSetupScope = "project" | "user"
 
+export type JournalType = "decision" | "dead-end" | "assumption" | "question" | "verification"
+
+export type JournalProof = {
+  command: string
+  exit: number | "Infinity" | "-Infinity" | "NaN" | null
+  excerpt: string
+  call?: string
+}
+
+export type JournalSettings = { enabled: boolean; git: boolean; blocked: boolean }
+
 export type LocationPublicRef = { directory: AbsolutePath }
 
 export type FileSystemWrite = { path: AbsolutePath }
@@ -1322,6 +1333,19 @@ export type ImportedSetupServer = {
   status: "on" | "off" | "blocked" | "unavailable"
   decided: boolean
   reason?: string
+}
+
+export type JournalEntry = {
+  id: string
+  time: string
+  type: JournalType
+  title: string
+  body: string
+  refs: Array<string>
+  session?: string
+  proof?: JournalProof
+  resolved?: boolean
+  file: string
 }
 
 export type SessionMessageLocationSwitched = {
@@ -2738,6 +2762,8 @@ export type ImportedSetupSummary = {
   permissions: Array<ImportedSetupRule>
 }
 
+export type JournalList = { entries: Array<JournalEntry>; settings: JournalSettings }
+
 export type SessionInboxMove = {
   id: SessionMessageID
   sessionID: SessionID
@@ -3008,6 +3034,7 @@ export type ConfigEntry =
         websearch?: false | { provider: "random" | WebSearchID }
         plugins?: Array<string | { package: string; options?: { [x: string]: JsonValue } }>
         worktree?: ConfigWorktree
+        journal?: { enabled?: boolean; git?: boolean }
         warming?: boolean | { prompt?: string; interval?: "auto" | (string & {}); duration?: string }
         providers?: {
           [x: string]: {
@@ -3901,6 +3928,14 @@ export type VcsInitNotSupportedError = {
 }
 export const isVcsInitNotSupportedError = (value: unknown): value is VcsInitNotSupportedError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "VcsInitNotSupportedError"
+
+export type JournalEntryNotFoundError = {
+  readonly _tag: "JournalEntryNotFoundError"
+  readonly id: string
+  readonly message: string
+}
+export const isJournalEntryNotFoundError = (value: unknown): value is JournalEntryNotFoundError =>
+  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "JournalEntryNotFoundError"
 
 export type ServerInfoOutput = ServerInfo
 
@@ -5695,6 +5730,52 @@ export type ExperimentalConfigImportedDecideInput = {
 }
 
 export type ExperimentalConfigImportedDecideOutput = ImportedSetupServer
+
+export type ExperimentalJournalListInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly since?: string | undefined
+  readonly type?: ("decision" | "dead-end" | "assumption" | "question" | "verification") | undefined
+  readonly session?: string | undefined
+  readonly limit?: number | undefined
+}
+
+export type ExperimentalJournalListOutput = JournalList
+
+export type ExperimentalJournalSearchInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly since?: string | undefined
+  readonly type?: ("decision" | "dead-end" | "assumption" | "question" | "verification") | undefined
+  readonly session?: string | undefined
+  readonly limit?: number | undefined
+  readonly query: string
+}
+
+export type ExperimentalJournalSearchOutput = JournalList
+
+export type ExperimentalJournalUpdateInput = {
+  readonly id: string
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly title?: string | undefined
+  readonly body?: string | undefined
+  readonly type?: ("decision" | "dead-end" | "assumption" | "question" | "verification") | undefined
+  readonly resolved?: boolean | undefined
+}
+
+export type ExperimentalJournalUpdateOutput = JournalEntry
+
+export type ExperimentalJournalSettingsInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+}
+
+export type ExperimentalJournalSettingsOutput = JournalSettings
+
+export type ExperimentalJournalConfigureInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly enabled?: boolean | undefined
+  readonly git?: boolean | undefined
+}
+
+export type ExperimentalJournalConfigureOutput = JournalSettings
 
 /** @deprecated Use `ExperimentalSessionStatsInput`. Removed in the next minor. */
 export type SessionStatsInput = ExperimentalSessionStatsInput

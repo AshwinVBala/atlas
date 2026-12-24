@@ -20,6 +20,8 @@ public enum AppRoute
     Chat,
     Artifacts,
     Automations,
+    /// <summary>The journal of the open workspace folder.</summary>
+    Journal,
     Settings,
 }
 
@@ -35,6 +37,8 @@ public enum SettingsPage
     Cloud,
     /// <summary>What the open folder brings from other coding agents.</summary>
     ImportedSetup,
+    /// <summary>Whether the agent keeps a journal in the open folder, and whether it goes into git.</summary>
+    Journal,
 }
 
 /// <summary>The signed-in member, the console client, the engine and the feature view models. Ported from the Mac app's <c>AppModel</c>.</summary>
@@ -61,6 +65,7 @@ public sealed partial class AppViewModel : ObservableObject
         Remote = new RemoteAccessViewModel(env, Engine, Chat, () => ModelOptions);
         Handoff = new HandoffViewModel(env, Engine, Chat, Remote);
         Imports = new ImportedSetupViewModel(Engine);
+        Journal = new JournalViewModel(Engine, env.Settings);
         Engine.Changed += () =>
         {
             Remote.EngineChanged();
@@ -71,6 +76,14 @@ public sealed partial class AppViewModel : ObservableObject
         Chat.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(ChatViewModel.Folder)) _ = Imports.RefreshAsync(Chat.Folder);
+            if (e.PropertyName == nameof(ChatViewModel.SelectedSessionID)) _ = Journal.OpenedAsync(Chat.SelectedSessionID, Chat.Folder, Chat.SelectedHeldInCloud);
+            if (e.PropertyName == nameof(ChatViewModel.IsRunning)) WatchForStop();
+        };
+        Handoff.PropertyChanged += (_, e) =>
+        {
+            // The open session came back from the cloud: show what it did there.
+            if (e.PropertyName != nameof(HandoffViewModel.Revision) || Chat.SelectedSessionID is not { } id || Chat.Folder is not { } folder) return;
+            if (Handoff.Returned.ContainsKey(id) && returnShown.Add(id)) _ = Journal.ReturnedAsync(id, folder);
         };
         BeforeQuit.Add(Handoff.MoveForQuitAsync);
         env.Settings.MigrateConsole();
@@ -89,6 +102,25 @@ public sealed partial class AppViewModel : ObservableObject
     public HandoffViewModel Handoff { get; }
     /// <summary>What the open folder brings from Claude Code, Codex, Cursor and GitHub Copilot.</summary>
     public ImportedSetupViewModel Imports { get; }
+    /// <summary>The agent's journal of the open folder, and the catch-up for a session it worked on while the person was away.</summary>
+    public JournalViewModel Journal { get; }
+    private readonly HashSet<string> returnShown = [];
+    private bool wasRunning;
+
+    /// <summary>The person watched the open session reach a stop, so what it wrote so far is seen.</summary>
+    private void WatchForStop()
+    {
+        var running = Chat.IsRunning;
+        if (wasRunning && !running && Chat.SelectedSessionID is { } id && !Chat.SelectedHeldInCloud) Journal.Watched(id);
+        wasRunning = running;
+    }
+
+    /// <summary>Opens the journal of <paramref name="workspace"/>.</summary>
+    public async Task ShowJournalAsync(string workspace)
+    {
+        Route = AppRoute.Journal;
+        await Journal.LoadAsync(workspace);
+    }
     /// <summary>Told each time the engine's state changes, so the remote runner and cloud handoff follow it.</summary>
     public event Action? EngineReady;
     /// <summary>Told after sign-in and before sign-out, for the remote runner and cloud handoff.</summary>
@@ -445,6 +477,7 @@ public sealed partial class AppViewModel : ObservableObject
         Handoff.SignedOut();
         Remote.SignedOut();
         Imports.Reset();
+        Journal.Reset();
         if (env.Settings.SignedInConsole is { } signedIn) env.Secrets.Delete(ConsoleAddress.Origin(signedIn));
         env.Settings.SignedInConsole = null;
         env.Settings.Account = null;

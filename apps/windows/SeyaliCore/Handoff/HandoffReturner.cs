@@ -50,7 +50,7 @@ public sealed class HandoffReturner(HandoffConsole console, IHandoffEngine engin
                 .Select(change => change.Sha256!).Distinct().OrderBy(hash => hash, StringComparer.Ordinal);
             foreach (var hash in wanted) await FetchAsync(hash).ConfigureAwait(false);
             var applied = new HandoffApplier(folder, style).Apply(package.Changes, hash => File.ReadAllBytes(Path.Combine(blobs, hash)));
-            progress = progress with { FilesApplied = true, Changed = applied.Applied.Count, Conflicts = applied.Conflicts.ToValueList() };
+            progress = progress with { FilesApplied = true, Changed = applied.Applied.Count + applied.Merged.Count, Conflicts = applied.Conflicts.ToValueList() };
             store.SetProgress(progress, handoffId);
         }
         string? kept = null;

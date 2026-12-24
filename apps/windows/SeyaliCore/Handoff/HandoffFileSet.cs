@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using SeyaliCore.Engine;
 using SeyaliCore.Http;
 
 namespace SeyaliCore.Handoff;
@@ -31,6 +32,13 @@ public static class HandoffFileSet
     public static readonly ValueList<string> DefaultIgnores = ["node_modules/", ".build/", "DerivedData/", "dist/", "build/", ".venv/", "__pycache__/", ".DS_Store"];
 
     /// <summary>
+    /// Folders a checkpoint holds even when git ignores them: the agent's journal stays out of git by default
+    /// (<c>.git/info/exclude</c>), yet entries written in the cloud must come back. Their ignore lines are not sent
+    /// either, so the cloud's walk on return finds new journal files too.
+    /// </summary>
+    public static readonly ValueList<string> AlwaysIncluded = [AgentJournalFile.Directory];
+
+    /// <summary>
     /// Lists the folder's files. <paramref name="git"/> null (or a folder outside any git work tree) walks the folder with
     /// <paramref name="defaultIgnores"/>. Paths the console would refuse stop the scan with a sentence naming them.
     /// </summary>
@@ -46,8 +54,10 @@ public static class HandoffFileSet
                 if (HasGitSegment(path)) continue;
                 if (Entry(root, path, executable.Contains(path)) is { } file) files.Add(file);
             }
+            AddAlwaysIncluded(root, files);
             RequireSafe(files);
-            return new HandoffScan(true, git.IgnorePatterns(root), files.OrderBy(file => file.Path, StringComparer.Ordinal).ToValueList());
+            var ignores = git.IgnorePatterns(root).Where(pattern => !AgentJournalFile.CoversJournal(pattern)).ToValueList();
+            return new HandoffScan(true, ignores, files.OrderBy(file => file.Path, StringComparer.Ordinal).ToValueList());
         }
         var rules = (defaultIgnores ?? DefaultIgnores).Select(HandoffIgnoreRule.Parse).OfType<HandoffIgnoreRule>().ToList();
         var walked = new List<HandoffScannedFile>();
@@ -136,6 +146,29 @@ public static class HandoffFileSet
 
     /// <summary>The full path of <paramref name="relative"/> (with <c>/</c>) under <paramref name="root"/>.</summary>
     public static string Full(string root, string relative) => Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
+
+    /// <summary>Adds the files of <see cref="AlwaysIncluded"/> folders that git left out, without following links.</summary>
+    private static void AddAlwaysIncluded(string root, List<HandoffScannedFile> files)
+    {
+        var listed = files.Select(file => file.Path).ToHashSet(StringComparer.Ordinal);
+        foreach (var folder in AlwaysIncluded)
+        {
+            // Every folder on the way must be a real folder, so a link or junction can't pull in files from elsewhere.
+            var current = root;
+            var safe = true;
+            foreach (var segment in folder.Split('/'))
+            {
+                current = Path.Combine(current, segment);
+                var info = new DirectoryInfo(current);
+                if (!info.Exists || info.LinkTarget is not null) { safe = false; break; }
+            }
+            if (!safe) continue;
+            var found = new List<HandoffScannedFile>();
+            Walk(root, folder, [], found);
+            foreach (var file in found)
+                if (listed.Add(file.Path)) files.Add(file);
+        }
+    }
 
     private static void Walk(string root, string relative, List<HandoffIgnoreRule> rules, List<HandoffScannedFile> files)
     {

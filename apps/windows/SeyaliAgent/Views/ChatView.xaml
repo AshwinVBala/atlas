@@ -98,6 +98,8 @@
                     <!-- P9: tools found in another agent's setup run only after the person says yes. -->
                     <local:ImportedToolsPrompt App="{x:Bind Model}" />
                     <local:HandoffReturnBanner App="{x:Bind Model}" />
+                    <!-- What the agent did, decided and needs while the person was away, from its journal. -->
+                    <local:JournalCatchUpCard App="{x:Bind Model}" />
                 </StackPanel>
                 <!-- Home: "What do you need done?", the composer and four suggestions. -->
                 <ScrollViewer Grid.Row="1" Visibility="{x:Bind Chat.ShowsConversation, Mode=OneWay, Converter={StaticResource VisibleUnless}}">

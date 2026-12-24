@@ -55,6 +55,7 @@ import { SkillInstructions } from "./skill/instructions.js"
 import { Snapshot } from "./snapshot.js"
 import { InstructionDiscovery } from "./instruction-discovery.js"
 import { ImportedSetupService } from "./imported/index.js"
+import { JournalService } from "./journal/index.js"
 import { InstructionBuiltIns } from "./instructions/builtins.js"
 import { SessionInstructions } from "./session/instructions.js"
 import { McpTool } from "./tool/mcp.js"
@@ -98,6 +99,7 @@ const nodes = [
   InstructionBuiltIns.node,
   InstructionDiscovery.node,
   ImportedSetupService.node,
+  JournalService.node,
   FileAccess.node,
   FileMutation.node,
   FileWrite.node,

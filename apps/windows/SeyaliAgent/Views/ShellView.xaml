@@ -98,6 +98,13 @@
                         <TextBlock Text="Automations" />
                     </StackPanel>
                 </Button>
+                <Button Style="{StaticResource SeyaliGhostButton}" Click="ShowJournal" Background="{x:Bind JournalFill, Mode=OneWay}"
+                        IsEnabled="{x:Bind HasFolder, Mode=OneWay}">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <FontIcon Style="{StaticResource SeyaliIcon}" Glyph="&#xE82D;" Width="18" />
+                        <TextBlock Text="Journal" />
+                    </StackPanel>
+                </Button>
             </StackPanel>
             <Grid Grid.Row="2" Padding="20,16,10,4">
                 <Border Background="{ThemeResource SeyaliMutedBrush}" CornerRadius="6" Padding="8,3" HorizontalAlignment="Left">

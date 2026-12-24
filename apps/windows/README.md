@@ -19,6 +19,7 @@ apps/
     SeyaliCore/                Class library (net10.0), no Windows-only APIs: builds and tests on Linux and macOS too
       Http/                    Transport, JSON, server-sent events, errors, retries while the console restarts
       Engine/                  Engine client, events, transcript, chat turns, Markdown, images, workspaces, imported setup,
+                               the agent journal,
                                the engine's environment and the controller that starts, watches and restarts it
       Console/                 Console client, sign-in, models and the model picker, Automations, usage
       Artifacts/               MCP client and the artifact host (MCP Apps)
@@ -27,7 +28,7 @@ apps/
       Handoff/                 Cloud handoff: settings, file set, hashes, checkpoints, the three-way return, leaving on quit
       Platform/                Interfaces for secrets, processes, paths, notifications and settings, with portable versions
     SeyaliCore.ViewModels/     View models (CommunityToolkit.Mvvm): app, chat, sidebar rows, artifacts, Automations, usage,
-                               remote access, cloud handoff and imported setup
+                               remote access, cloud handoff, imported setup and the journal
     SeyaliCore.Tests/          xUnit v3 tests; the Mac app's recorded fixtures are linked, not copied
     SeyaliAgent/               The WinUI 3 app: unpackaged, self-contained, x64 and ARM64
       Themes/Theme.xaml        Design tokens (light and dark), type, radii and button styles
@@ -211,6 +212,13 @@ What the engine picks up from Claude Code, Codex, Cursor and GitHub Copilot (`GE
 `docs/seyali-agent-imported-setup.md`) shows under Settings, Imported setup, per agent, with a switch per tool. Tools
 found in a folder wait above the conversation with "Found N tools from ... Turn them on?" and a switch each; nothing
 runs until the person says yes, and the answer is kept by the engine (`PUT /api/experimental/config/imported/mcp/:id`).
+
+### Journal
+
+The agent's journal of the open folder (`docs/seyali-agent-journal.md`, `GET /api/experimental/journal`) opens from
+the sidebar: entries by day, a type filter, search, a link to each entry's session, and editing in place. Settings,
+Journal turns it on or off for the folder and includes it in git. A session the agent worked on while the person was
+away opens with a "While you were away" card above the conversation.
 
 ### The engine
 

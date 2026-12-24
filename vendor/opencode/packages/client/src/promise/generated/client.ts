@@ -392,6 +392,16 @@ import type {
   ExperimentalConfigImportedListOutput,
   ExperimentalConfigImportedDecideInput,
   ExperimentalConfigImportedDecideOutput,
+  ExperimentalJournalListInput,
+  ExperimentalJournalListOutput,
+  ExperimentalJournalSearchInput,
+  ExperimentalJournalSearchOutput,
+  ExperimentalJournalUpdateInput,
+  ExperimentalJournalUpdateOutput,
+  ExperimentalJournalSettingsInput,
+  ExperimentalJournalSettingsOutput,
+  ExperimentalJournalConfigureInput,
+  ExperimentalJournalConfigureOutput,
 } from "./types.js"
 import { ClientError } from "./client-error.js"
 
@@ -2314,6 +2324,83 @@ export function make(options: ClientOptions) {
               requestOptions,
             ),
         },
+      },
+      journal: {
+        list: (input?: ExperimentalJournalListInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalJournalListOutput>(
+            {
+              method: "GET",
+              path: `/api/experimental/journal`,
+              query: {
+                location: input?.["location"],
+                since: input?.["since"],
+                type: input?.["type"],
+                session: input?.["session"],
+                limit: input?.["limit"],
+              },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        search: (input: ExperimentalJournalSearchInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalJournalSearchOutput>(
+            {
+              method: "GET",
+              path: `/api/experimental/journal/search`,
+              query: {
+                location: input["location"],
+                since: input["since"],
+                type: input["type"],
+                session: input["session"],
+                limit: input["limit"],
+                query: input["query"],
+              },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        update: (input: ExperimentalJournalUpdateInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalJournalUpdateOutput>(
+            {
+              method: "PATCH",
+              path: `/api/experimental/journal/entry/${encodeURIComponent(input.id)}`,
+              query: { location: input["location"] },
+              body: { title: input["title"], body: input["body"], type: input["type"], resolved: input["resolved"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404, 409],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        settings: (input?: ExperimentalJournalSettingsInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalJournalSettingsOutput>(
+            {
+              method: "GET",
+              path: `/api/experimental/journal/settings`,
+              query: { location: input?.["location"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        configure: (input?: ExperimentalJournalConfigureInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalJournalConfigureOutput>(
+            {
+              method: "PUT",
+              path: `/api/experimental/journal/settings`,
+              query: { location: input?.["location"] },
+              body: { enabled: input?.["enabled"], git: input?.["git"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404, 409],
+              empty: false,
+            },
+            requestOptions,
+          ),
       },
     },
     message: {

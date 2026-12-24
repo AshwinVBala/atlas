@@ -35,6 +35,11 @@ public struct HandoffScan: Sendable {
 public enum HandoffFileSet {
     public static let defaultIgnores = ["node_modules/", ".build/", "DerivedData/", "dist/", "build/", ".venv/", "__pycache__/", ".DS_Store"]
 
+    /// Folders a checkpoint holds even when git ignores them: the agent's journal stays out of git by default
+    /// (`.git/info/exclude`), yet entries written in the cloud must come back. Their ignore lines are not sent either,
+    /// so the cloud's walk on return finds new journal files too.
+    public static let alwaysIncluded = [AgentJournalFile.directory]
+
     /// Lists the folder's files. `git` nil (or a folder outside any git work tree) walks the folder with
     /// `defaultIgnores`. Paths the console would refuse stop the scan with a sentence naming them.
     public static func scan(folder: URL, defaultIgnores: [String] = HandoffFileSet.defaultIgnores, git: HandoffGit? = HandoffGit.find()) throws -> HandoffScan {
@@ -44,8 +49,10 @@ public enum HandoffFileSet {
             for path in listed where !hasGitSegment(path) {
                 if let file = try entry(root: root, path: path) { files.append(file) }
             }
+            try addAlwaysIncluded(root: root, into: &files)
             try requireSafe(files)
-            return HandoffScan(git: true, ignores: git.ignorePatterns(in: root), files: files.sorted { $0.path < $1.path })
+            let ignores = git.ignorePatterns(in: root).filter { !AgentJournalFile.coversJournal($0) }
+            return HandoffScan(git: true, ignores: ignores, files: files.sorted { $0.path < $1.path })
         }
         let rules = defaultIgnores.compactMap(HandoffIgnoreRule.init)
         var files: [HandoffScannedFile] = []
@@ -94,6 +101,27 @@ public enum HandoffFileSet {
     }
 
     // MARK: Walking
+
+    /// Adds the files of `alwaysIncluded` folders that git left out, without following links.
+    private static func addAlwaysIncluded(root: URL, into files: inout [HandoffScannedFile]) throws {
+        var listed = Set(files.map(\.path))
+        for folder in alwaysIncluded {
+            var info = stat()
+            guard lstat(root.appendingPathComponent(folder).path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { continue }
+            // Every folder above it must be a real folder, so a link can't pull in files from elsewhere.
+            var parent = root
+            var safe = true
+            for segment in folder.split(separator: "/").dropLast() {
+                parent = parent.appendingPathComponent(String(segment), isDirectory: true)
+                var above = stat()
+                if lstat(parent.path, &above) != 0 || above.st_mode & S_IFMT != S_IFDIR { safe = false }
+            }
+            guard safe else { continue }
+            var found: [HandoffScannedFile] = []
+            try walk(root: root, relative: folder, rules: [], into: &found)
+            for file in found where listed.insert(file.path).inserted { files.append(file) }
+        }
+    }
 
     private static func hasGitSegment(_ path: String) -> Bool {
         path.split(separator: "/").contains(".git")

@@ -19,6 +19,7 @@ public sealed partial class SettingsView
         (SettingsPage.Phone, "iPhone", "\uE8EA"),
         (SettingsPage.Cloud, "Cloud", "\uE753"),
         (SettingsPage.ImportedSetup, "Imported setup", "\uEA86"),
+        (SettingsPage.Journal, "Journal", "\uE82D"),
     ];
 
     /// <summary>Redraws when what a page shows changes, and loads what it needs when it opens.</summary>
@@ -28,16 +29,19 @@ public sealed partial class SettingsView
         Model.Remote.PropertyChanged += Redraw;
         Model.Handoff.PropertyChanged += Redraw;
         Model.Imports.PropertyChanged += Redraw;
+        Model.Journal.PropertyChanged += Redraw;
         Unloaded += (_, _) =>
         {
             Model.Remote.PropertyChanged -= Redraw;
             Model.Handoff.PropertyChanged -= Redraw;
             Model.Imports.PropertyChanged -= Redraw;
+            Model.Journal.PropertyChanged -= Redraw;
         };
         Loaded += async (_, _) =>
         {
             if (Model.SettingsPage == SettingsPage.Cloud) await Model.Handoff.RefreshSettingsAsync();
             if (Model.SettingsPage == SettingsPage.ImportedSetup) await Model.Imports.RefreshAsync(Model.Chat.Folder, force: true);
+            if (Model.SettingsPage == SettingsPage.Journal) await Model.Journal.LoadSettingsAsync(Model.Chat.Folder);
         };
     }
 

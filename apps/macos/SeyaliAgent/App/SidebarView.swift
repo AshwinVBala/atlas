@@ -87,6 +87,11 @@ struct SidebarView: View {
             SidebarRow(icon: "clock", title: "Automations", selected: model.route == .automations) {
                 model.route = .automations
             }
+            if let folder = model.chat.folder {
+                SidebarRow(icon: "book", title: "Journal", selected: model.route == .journal(folder)) {
+                    model.route = .journal(folder)
+                }
+            }
         }
         .padding(.horizontal, 10)
         .padding(.top, Theme.Space.sm)
@@ -266,6 +271,7 @@ struct WorkspaceMenu: View {
             Button("Locate…") { model.chat.locate(workspace: path) }
         } else {
             Button("New Session") { model.startNewSession(in: path) }
+            Button("Journal") { model.route = .journal(path) }
             Button("Show in Finder") { model.chat.showInFinder(path) }
         }
         Divider()

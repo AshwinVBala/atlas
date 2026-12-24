@@ -23,6 +23,13 @@ final class SessionModel {
     var notice: String?
     /// The computer's name, for "<Computer> didn't answer".
     var computerLabel: String?
+    /// What the agent did, decided and needs since the person last looked at this session on this iPhone, from the
+    /// journal entries it wrote.
+    private(set) var catchUp: AgentJournalCatchUp?
+
+    @ObservationIgnored private let seen = AgentJournalSeen()
+    /// When the person last looked before this visit; nil once the catch-up is closed.
+    @ObservationIgnored private var catchUpSince: Date?
 
     @ObservationIgnored private var sessionRef: String?
     @ObservationIgnored private var client: ControllerClient?
@@ -37,7 +44,12 @@ final class SessionModel {
         self.client = client
         self.sessionRef = sessionRef
         attachState = .idle
-        if changed { conversation = ControllerConversation() }
+        if changed {
+            conversation = ControllerConversation()
+            catchUp = nil
+            catchUpSince = seen.lastSeen(sessionRef) ?? .distantPast
+            seen.markSeen(sessionRef)
+        }
         startFeed()
         await load()
     }
@@ -69,6 +81,7 @@ final class SessionModel {
             if let page = result.page {
                 conversation.applyNewest(page)
                 loadError = nil
+                refreshCatchUp()
             } else if let failure = result.failure {
                 loadError = failure.message
             } else if result.isPending {
@@ -100,6 +113,20 @@ final class SessionModel {
     /// The session's state from the list, so the transcript knows whether a turn runs.
     func follow(status: String) {
         conversation.setStatus(status)
+        // The person watched it reach a stop, so what it wrote so far is seen.
+        if status == "idle", let ref = sessionRef { seen.markSeen(ref) }
+    }
+
+    private func refreshCatchUp() {
+        guard let since = catchUpSince else { return }
+        let card = AgentJournalCatchUp.build(messages: conversation.messages, since: since)
+        catchUp = card.isEmpty ? nil : card
+    }
+
+    func dismissCatchUp() {
+        catchUp = nil
+        catchUpSince = nil
+        if let ref = sessionRef { seen.markSeen(ref) }
     }
 
     // MARK: Actions

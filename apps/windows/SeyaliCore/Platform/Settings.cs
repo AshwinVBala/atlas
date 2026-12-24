@@ -96,6 +96,9 @@ public sealed class AppSettings(ISettingsStore store)
     private const string RemoteAccessKey = "RemoteAccess";
     private const string RemoteLastConnectedKey = "RemoteLastConnected";
     private const string HandoffKey = "CloudHandoff";
+    private const string JournalSeenKey = "JournalSeen";
+    /// <summary>Sessions whose last look is kept, newest first.</summary>
+    public const int JournalSeenLimit = 500;
 
     public ISettingsStore Store { get; } = store;
 
@@ -179,6 +182,22 @@ public sealed class AppSettings(ISettingsStore store)
 
     public void SetCloudHandoff(bool enabled, Uri console, string organization, string member) =>
         Store.Set($"{HandoffKey}.{ConsoleAddress.Origin(console)}.{organization}.{member}", enabled);
+
+    /// <summary>When the person last looked at a session on this PC, so the catch-up shows only what the agent wrote since. Null for a session never seen here.</summary>
+    public DateTimeOffset? JournalSeen(string session) =>
+        Store.Get(JournalSeenKey)?[session].AsLong() is { } ms ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : null;
+
+    public void SetJournalSeen(string session, DateTimeOffset at)
+    {
+        var times = Store.Get(JournalSeenKey) as JsonObject ?? new JsonObject();
+        times[session] = at.ToUnixTimeMilliseconds();
+        if (times.Count > JournalSeenLimit)
+        {
+            var oldest = times.OrderBy(item => item.Value.AsLong() ?? 0).Take(times.Count - JournalSeenLimit).Select(item => item.Key).ToList();
+            foreach (var key in oldest) times.Remove(key);
+        }
+        Store.Set(JournalSeenKey, times);
+    }
 
     private List<string>? Strings(string key) => Store.Get(key) is JsonArray array ? array.Select(item => item.AsString()).OfType<string>().ToList() : null;
 }

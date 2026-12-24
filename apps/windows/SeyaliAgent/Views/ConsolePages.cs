@@ -435,6 +435,9 @@ public sealed partial class SettingsView : PanelPage
             case SettingsPage.ImportedSetup:
                 RenderImportedSetup(stack);
                 break;
+            case SettingsPage.Journal:
+                RenderJournal(stack);
+                break;
         }
         page.Content = stack;
     }

@@ -19,6 +19,7 @@ import { Flag } from "../flag.js"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { InstructionDiscovery } from "../instruction-discovery.js"
 import { ImportedSetupService } from "../imported/index.js"
+import { JournalService } from "../journal/index.js"
 import { Instructions } from "../instructions/index.js"
 import { AgentInstructions } from "../instructions/agent.js"
 import { InstructionBuiltIns } from "../instructions/builtins.js"
@@ -101,6 +102,7 @@ const layer = Layer.effect(
     const db = (yield* Database.Service).db
     const discovery = yield* InstructionDiscovery.Service
     const imported = yield* ImportedSetupService.Service
+    const journal = yield* JournalService.Service
     const entries = yield* InstructionEntry.Service
     const flags = yield* Flag.Service
     const environment = yield* Environment.Service
@@ -221,6 +223,10 @@ const layer = Layer.effect(
           discovery: discovery.load(),
           // Sized to this step's model, so a small window gets a short list instead of whole files.
           imported: imported.instructions(policyModel?.limit),
+          // The journal digest, sized to this step's model; empty for an agent that cannot write to the journal.
+          journal: Permission.Policy.isActionDenied(policy, "journal")
+            ? Effect.succeed(Instructions.empty)
+            : journal.instructions(policyModel?.limit),
           skills: skillInstructions.load(policy, skillModel),
           references: referenceInstructions.load(),
           mcp: mcpInstructions.load(tools),
@@ -247,6 +253,7 @@ const layer = Layer.effect(
           loaded.machines,
           loaded.discovery,
           loaded.imported,
+          loaded.journal,
           loaded.builtins,
           loaded.cwd,
           loaded.entries,
@@ -312,6 +319,7 @@ export const node = makeLocationNode({
     InstructionBuiltIns.node,
     InstructionDiscovery.node,
     ImportedSetupService.node,
+    JournalService.node,
     InstructionEntry.node,
     Location.node,
     MachineInstructions.node,

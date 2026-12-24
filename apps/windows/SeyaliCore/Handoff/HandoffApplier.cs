@@ -18,15 +18,17 @@ public sealed class HandoffApplyResult
     /// <summary>Paths that already had the cloud's version.</summary>
     public List<string> Unchanged { get; } = [];
     public List<HandoffConflict> Conflicts { get; } = [];
+    /// <summary>Journal files both sides wrote to, merged entry by entry instead of saved as a cloud copy.</summary>
+    public List<string> Merged { get; } = [];
 }
 
 /// <summary>
 /// Applies a return package's file changes to the folder, three ways per path against the checkpoint the cloud started
 /// from: a path the PC left as it was takes the cloud's change; a path the PC changed too keeps the PC's version and
-/// gets the cloud's next to it as <c>name.cloud.ext</c>; a delete happens only when the PC's file still matches the
-/// checkpoint. Every write goes to a temporary file in the same folder and is renamed over the path, and nothing is
-/// written outside the folder or through a link (a symbolic link or a Windows junction). Running it again after a
-/// failure skips what was applied.
+/// gets the cloud's next to it as <c>name.cloud.ext</c>, except a journal file, whose entries from both sides are merged;
+/// a delete happens only when the PC's file still matches the checkpoint. Every write goes to a temporary file in the
+/// same folder and is renamed over the path, and nothing is written outside the folder or through a link (a symbolic
+/// link or a Windows junction). Running it again after a failure skips what was applied.
 ///
 /// Windows rules: the folder's names compare without regard to letter case, so two cloud paths that differ only in case
 /// meet the same file and the second is kept as a cloud copy; a name Windows does not allow (<c>CON</c>, <c>aux.txt</c>, a
@@ -129,6 +131,13 @@ public sealed class HandoffApplier(string folder, PathStyle? style = null)
             {
                 result.Conflicts.Add(new HandoffConflict(change.Path, null, refused.Message));
             }
+            return;
+        }
+        if (AgentJournalFile.IsJournal(change.Path) && change.Kind == HandoffKind.File && local is Local.File
+            && AgentJournalFile.Merge(System.IO.File.ReadAllBytes(Full(change.Path)), blob(change.Sha256 ?? "")) is { } merged)
+        {
+            Write(change, change.Path, mode, _ => merged);
+            result.Merged.Add(change.Path);
             return;
         }
         try

@@ -137,6 +137,53 @@ public struct EngineClient: Sendable {
         return try await transport.json(try request("PUT", "/api/experimental/config/imported/mcp/\(segment(id))", query: query, body: body), as: ImportedServer.self)
     }
 
+    // MARK: Journal
+
+    /// The project's journal entries, newest first, with its settings. `since` keeps entries written after a time, for
+    /// the catch-up of what the agent did while nobody watched; `session` keeps one session's.
+    public func journal(directory: String, since: Date? = nil, session: String? = nil, type: AgentJournalType? = nil, limit: Int? = nil) async throws -> AgentJournalList {
+        var query = [URLQueryItem(name: "location[directory]", value: directory)]
+        if let since = since {
+            let format = ISO8601DateFormatter()
+            format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            query.append(URLQueryItem(name: "since", value: format.string(from: since)))
+        }
+        if let session = session { query.append(URLQueryItem(name: "session", value: session)) }
+        if let type = type { query.append(URLQueryItem(name: "type", value: type.rawValue)) }
+        if let limit = limit { query.append(URLQueryItem(name: "limit", value: String(limit))) }
+        return try await transport.json(try request("GET", "/api/experimental/journal", query: query), as: AgentJournalList.self)
+    }
+
+    /// Entries matching every word of `query`, best matches first.
+    public func searchJournal(directory: String, query text: String) async throws -> AgentJournalList {
+        let query = [URLQueryItem(name: "location[directory]", value: directory), URLQueryItem(name: "query", value: text)]
+        return try await transport.json(try request("GET", "/api/experimental/journal/search", query: query), as: AgentJournalList.self)
+    }
+
+    /// Edits an entry in place. The engine hides secret values before saving.
+    @discardableResult
+    public func updateJournalEntry(directory: String, id: String, _ update: AgentJournalUpdate) async throws -> AgentJournalEntry {
+        let query = [URLQueryItem(name: "location[directory]", value: directory)]
+        return try await transport.json(try request("PATCH", "/api/experimental/journal/entry/\(segment(id))", query: query, body: try jsonBody(update)), as: AgentJournalEntry.self)
+    }
+
+    public func journalSettings(directory: String) async throws -> AgentJournalSettings {
+        let query = [URLQueryItem(name: "location[directory]", value: directory)]
+        return try await transport.json(try request("GET", "/api/experimental/journal/settings", query: query), as: AgentJournalSettings.self)
+    }
+
+    /// Turns the journal on or off for the project, or includes it in git. Nil leaves a setting as it is.
+    @discardableResult
+    public func setJournalSettings(directory: String, enabled: Bool? = nil, git: Bool? = nil) async throws -> AgentJournalSettings {
+        struct Body: Encodable {
+            var enabled: Bool?
+            var git: Bool?
+        }
+        let query = [URLQueryItem(name: "location[directory]", value: directory)]
+        let body = try jsonBody(Body(enabled: enabled, git: git))
+        return try await transport.json(try request("PUT", "/api/experimental/journal/settings", query: query, body: body), as: AgentJournalSettings.self)
+    }
+
     // MARK: Commands
 
     /// Names of the commands the engine offers in `directory`, including ones imported from other agents.

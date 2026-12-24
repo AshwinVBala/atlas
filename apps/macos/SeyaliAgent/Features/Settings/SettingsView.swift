@@ -42,6 +42,8 @@ struct SettingsView: View {
             PreferencesView()
         case .imported:
             ImportedSetupView()
+        case .journal:
+            JournalSettingsView()
         case .account:
             AccountView()
         case .usage:
@@ -77,6 +79,7 @@ struct SettingsNavigation: View {
             SectionHeader(title: "Workspace")
             row(.preferences)
             row(.imported)
+            row(.journal)
             SectionHeader(title: "Cloud")
             row(.account)
             row(.usage)
