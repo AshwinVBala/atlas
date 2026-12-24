@@ -460,7 +460,8 @@ function user(member: Member) {
 
 function updatedAt(db: Db) {
   const row = one(UpdatedRow, db.prepare("SELECT max(at) AS at FROM (SELECT max(updated_at) AS at FROM providers UNION ALL SELECT max(updated_at) FROM policies)").get())
-  return new Date(row?.at ?? 0).toISOString()
+  const platform = tenantOf(db)?.platformProviders().map((provider) => provider.updatedAt) ?? []
+  return new Date(Math.max(row?.at ?? 0, ...platform)).toISOString()
 }
 
 async function usableEntries(db: Db, member: Member, fetcher: typeof fetch) {

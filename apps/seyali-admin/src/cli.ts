@@ -17,15 +17,17 @@ import { createSandbox, DEFAULT_FILE_SIZE_BYTES, defaultPython, defaultToolbox, 
 import { cgroupPlan, DEFAULT_LIMITS, DEFAULT_PORTS, enforcement, findSystemdRun, sweepCgroups, type PortPlan, type SandboxLimits } from "./sandbox-cgroup.ts"
 import { launcherProblem, toolboxLauncher } from "./sandbox-launcher.ts"
 import { prepareToolbox } from "./sandbox-toolbox.ts"
+import { describePorts, PROTECTED_PORTS_ENV, portProtection, providerSources } from "./sandbox-ports.ts"
 import { catalog } from "./providers.ts"
 import { defaultScanRoot } from "./security-scans.ts"
 import { readSettings } from "./settings.ts"
 import { sharedLimiter, startCloudWorker, type WorkerLimiter } from "./worker.ts"
 import { createPlatformApp } from "./platform-app.ts"
+import { defaultPlatformPath, openPlatformDb } from "./platform.ts"
 import { internalDomainGaps, internalDomainsFromEnv } from "./account-api.ts"
 import { accountFromEnv, appleFromEnv, ORGS_USAGE, orgsCommand, PLATFORM_USAGE, platformCommand, platformFromEnv } from "./platform-cli.ts"
 import type { Services } from "./remote-sessions-api.ts"
-import { rmSync } from "node:fs"
+import { existsSync, rmSync } from "node:fs"
 import { startSlackBot } from "./slack.ts"
 
 const SHUTDOWN_GRACE_MS = 2_000
@@ -57,7 +59,8 @@ Cloud sandbox: SEYALI_SANDBOX_TOOLBOX (default seyali-toolbox next to the databa
   SEYALI_SANDBOX_FILE_SIZE_GB (largest file a sandboxed command may write, default 16), SEYALI_SANDBOX_MEMORY_GB (default 4),
   SEYALI_SANDBOX_CPU_PERCENT (default 200), SEYALI_SANDBOX_TASKS (default 512), SEYALI_SANDBOX_IO_WEIGHT (default 50),
   SEYALI_SANDBOX_DISK_GB (default 20), SEYALI_SANDBOX_DISK_FILES (default 1000000), SEYALI_SANDBOX_PORT_BASE (default 20000),
-  SEYALI_SANDBOX_CGROUP_PARENT (a cgroup v2 folder for runs when there is no systemd user manager)`
+  SEYALI_SANDBOX_CGROUP_PARENT (a cgroup v2 folder for runs when there is no systemd user manager),
+  SEYALI_SANDBOX_PROTECTED_PORTS (ports runs may not connect to, such as 5432,9000-9010; model providers on this host are added for you)`
 
 export async function main(argv: string[]) {
   const [command, ...rest] = argv
@@ -146,7 +149,9 @@ function portsFromEnv(): PortPlan {
   return { ...DEFAULT_PORTS, base: base + DEFAULT_PORTS.size * DEFAULT_PORTS.slots <= 65_536 ? base : DEFAULT_PORTS.base }
 }
 
-async function sandboxHost(dbPath: string): Promise<SandboxHost> {
+const consolePort = () => Number(process.env.PORT ?? 8787)
+
+async function sandboxHost(dbPath: string, dbs: () => { internal: Db | null; platform: Db | null }): Promise<SandboxHost> {
   const toolbox = defaultToolbox(dbPath)
   const launcher = { path: toolboxLauncher(toolbox), digest: null }
   const problem = launcherProblem(launcher, toolboxState(toolbox).manifest?.launcher ?? null)
@@ -155,6 +160,11 @@ async function sandboxHost(dbPath: string): Promise<SandboxHost> {
     ? { ok: false, landlock: false, abi: null, seccomp: false, reason: problem, ptraceScope: null, kernel: "", arch: "", notify: false, version: "", cgroup: null }
     : await probeSandbox(launcher.path, parent)
   const gb = Number(process.env.SEYALI_SANDBOX_FILE_SIZE_GB ?? 16)
+  const ports = portsFromEnv()
+  const providers = () => {
+    const { internal, platform } = dbs()
+    return internal ? providerSources(internal, platform) : []
+  }
   return {
     launcher,
     toolbox,
@@ -162,47 +172,70 @@ async function sandboxHost(dbPath: string): Promise<SandboxHost> {
     fileSizeBytes: Number.isFinite(gb) && gb > 0 ? Math.round(gb * 1024 ** 3) : DEFAULT_FILE_SIZE_BYTES,
     cgroup: cgroupPlan(probe.cgroup, { parent, systemdRun: findSystemdRun(), env: process.env }),
     limits: limitsFromEnv(),
-    ports: portsFromEnv(),
+    ports,
+    protection: portProtection({ config: process.env[PROTECTED_PORTS_ENV], consolePort: consolePort(), plan: ports, providers }),
   }
+}
+
+function statusDbs(dbPath: string) {
+  const internal = dbPath !== ":memory:" && existsSync(dbPath) ? openDb(dbPath) : null
+  const platformPath = process.env.SEYALI_PLATFORM_DB?.trim() || defaultPlatformPath(dbPath)
+  const platform = internal && process.env.SEYALI_PUBLIC_HOST?.trim() && existsSync(platformPath) ? openPlatformDb(platformPath) : null
+  return { internal, platform }
 }
 
 const MB = 1024 ** 2
 
+async function sandboxStatus(host: SandboxHost) {
+  const probe = host.probe
+  const toolbox = toolboxState(host.toolbox)
+  const problem = hostLauncherProblem(host)
+  const ways = enforcement(host.cgroup)
+  const guarded = await host.protection?.current()
+  const configError = host.protection?.configError ?? null
+  const usable = probe.ok && !problem && host.cgroup.kind !== "none" && !configError
+  const separated = host.ports !== null && (probe.abi ?? 0) >= 4
+  const lines = [
+    `Landlock: ${probe.landlock ? `available, ABI ${probe.abi ?? "unknown"}` : `not usable (${probe.reason ?? "unknown reason"})`}`,
+    `Seccomp filter and supervisor: ${probe.seccomp && probe.notify ? "available" : "not usable"}`,
+    `Kernel: ${probe.kernel || "unknown"} ${probe.arch}`,
+    `Yama ptrace_scope: ${probe.ptraceScope ?? "not present"}${probe.ptraceScope === 0 ? " (set it to 1 or more)" : ""}`,
+    `Launcher: ${host.launcher.path}${probe.version ? ` (seyali-sandbox ${probe.version})` : ""}${problem ? `\n  not usable: ${problem}` : ", checksum matches the toolbox manifest"}`,
+    host.cgroup.kind === "none"
+      ? `Cgroups: none (${host.cgroup.reason})`
+      : `Cgroups: ${host.cgroup.kind === "systemd" ? `systemd-run --user scopes in ${host.cgroup.root}` : `folders in ${host.cgroup.root}`}, controllers: ${host.cgroup.controllers.join(" ") || "none"}`,
+    "Limits per run:",
+    `  memory ${Math.round(host.limits.memoryBytes / MB)} MB: ${ways.memory}`,
+    `  tasks ${host.limits.tasks}: ${ways.tasks}`,
+    `  CPU ${host.limits.cpuPercent}%: ${ways.cpu}`,
+    `  IO weight ${host.limits.ioWeight}: ${ways.io}`,
+    `  disk ${Math.round(host.limits.diskBytes / MB)} MB and ${host.limits.diskFiles} files: ${ways.disk}`,
+    `  largest file ${Math.round(host.fileSizeBytes / MB)} MB: RLIMIT_FSIZE`,
+    `Ports: ${host.ports && separated ? `each run gets ${host.ports.size} of the ports ${host.ports.base} to ${host.ports.base + host.ports.size * host.ports.slots - 1}, may bind only those and ephemeral ports, and cannot connect to other runs' ports` : "not separated (needs Landlock ABI 4)"}`,
+    `Protected ports: ${configError ?? (guarded?.ports.length ? `runs cannot connect to these ports on any address${separated ? "" : ", once Landlock ABI 4 is available"}` : `none (set ${PROTECTED_PORTS_ENV} to protect other services on this host)`)}`,
+    ...describePorts(guarded?.ports ?? []).map((line) => `  ${line}`),
+    ...(guarded?.warnings ?? []).map((line) => `  note: ${line}`),
+    `Toolbox: ${toolbox.path}`,
+    toolbox.ready && toolbox.manifest
+      ? `  ready: Python ${toolbox.manifest.python.version}, Node.js ${toolbox.manifest.node.version}, uv ${toolbox.manifest.uv.version}, prepared ${new Date(toolbox.manifest.preparedAt).toISOString()}`
+      : `  not ready: ${toolbox.reason ?? "unknown"}`,
+    `  scanners: ${toolboxScanners(toolbox.path).join(", ") || "none (add them with --hook sandbox/hooks/security-scanners.sh)"}`,
+    `Sandbox: ${usable ? "cloud sessions can run sandboxed" : "cloud sessions cannot run sandboxed on this host"}`,
+  ]
+  process.stdout.write(`${lines.join("\n")}\n`)
+  return usable ? 0 : 1
+}
+
 async function sandboxCommand(argv: string[], dbPath: string) {
   const [action, ...rest] = argv
   if (action === "status") {
-    const host = await sandboxHost(dbPath)
-    const probe = host.probe
-    const toolbox = toolboxState(host.toolbox)
-    const problem = hostLauncherProblem(host)
-    const ways = enforcement(host.cgroup)
-    const usable = probe.ok && !problem && host.cgroup.kind !== "none"
-    const lines = [
-      `Landlock: ${probe.landlock ? `available, ABI ${probe.abi ?? "unknown"}` : `not usable (${probe.reason ?? "unknown reason"})`}`,
-      `Seccomp filter and supervisor: ${probe.seccomp && probe.notify ? "available" : "not usable"}`,
-      `Kernel: ${probe.kernel || "unknown"} ${probe.arch}`,
-      `Yama ptrace_scope: ${probe.ptraceScope ?? "not present"}${probe.ptraceScope === 0 ? " (set it to 1 or more)" : ""}`,
-      `Launcher: ${host.launcher.path}${probe.version ? ` (seyali-sandbox ${probe.version})` : ""}${problem ? `\n  not usable: ${problem}` : ", checksum matches the toolbox manifest"}`,
-      host.cgroup.kind === "none"
-        ? `Cgroups: none (${host.cgroup.reason})`
-        : `Cgroups: ${host.cgroup.kind === "systemd" ? `systemd-run --user scopes in ${host.cgroup.root}` : `folders in ${host.cgroup.root}`}, controllers: ${host.cgroup.controllers.join(" ") || "none"}`,
-      "Limits per run:",
-      `  memory ${Math.round(host.limits.memoryBytes / MB)} MB: ${ways.memory}`,
-      `  tasks ${host.limits.tasks}: ${ways.tasks}`,
-      `  CPU ${host.limits.cpuPercent}%: ${ways.cpu}`,
-      `  IO weight ${host.limits.ioWeight}: ${ways.io}`,
-      `  disk ${Math.round(host.limits.diskBytes / MB)} MB and ${host.limits.diskFiles} files: ${ways.disk}`,
-      `  largest file ${Math.round(host.fileSizeBytes / MB)} MB: RLIMIT_FSIZE`,
-      `Ports: ${host.ports && (probe.abi ?? 0) >= 4 ? `each run gets ${host.ports.size} of the ports ${host.ports.base} to ${host.ports.base + host.ports.size * host.ports.slots - 1}, may bind only those and ephemeral ports, and cannot connect to other runs' ports` : "not separated (needs Landlock ABI 4)"}`,
-      `Toolbox: ${toolbox.path}`,
-      toolbox.ready && toolbox.manifest
-        ? `  ready: Python ${toolbox.manifest.python.version}, Node.js ${toolbox.manifest.node.version}, uv ${toolbox.manifest.uv.version}, prepared ${new Date(toolbox.manifest.preparedAt).toISOString()}`
-        : `  not ready: ${toolbox.reason ?? "unknown"}`,
-      `  scanners: ${toolboxScanners(toolbox.path).join(", ") || "none (add them with --hook sandbox/hooks/security-scanners.sh)"}`,
-      `Sandbox: ${usable ? "cloud sessions can run sandboxed" : "cloud sessions cannot run sandboxed on this host"}`,
-    ]
-    process.stdout.write(`${lines.join("\n")}\n`)
-    return usable ? 0 : 1
+    const dbs = statusDbs(dbPath)
+    try {
+      return await sandboxStatus(await sandboxHost(dbPath, () => dbs))
+    } finally {
+      dbs.internal?.close()
+      dbs.platform?.close()
+    }
   }
   if (action === "prepare") {
     const { values } = parseArgs({ args: rest, options: { hook: { type: "string", multiple: true } } })
@@ -227,15 +260,18 @@ const orgFolder = (root: string | null, orgId: string) => (root ? path.join(root
 async function run(db: Db, dbPath: string) {
   const port = Number(process.env.PORT ?? 8787)
   const hostname = process.env.HOST ?? "127.0.0.1"
-  const host = await sandboxHost(dbPath)
+  const dbs: { internal: Db; platform: Db | null } = { internal: db, platform: null }
+  const host = await sandboxHost(dbPath, () => dbs)
   const sandbox = createSandbox(db, host)
   sandbox.adopt()
-  reportSandbox(sandbox)
   const swept = await sweepCgroups(host.cgroup)
   if (swept.length) console.error(`Cloud sandbox: stopped ${swept.length} run${swept.length === 1 ? "" : "s"} left from an earlier console`)
   const services = createServices(db, { handoff: handoffOptions(dbPath), sandbox, scans: { root: defaultScanRoot(dbPath) } })
   await services.scans.start()
   const platform = platformFromEnv(db, dbPath)
+  dbs.platform = platform?.platformDb ?? null
+  await host.protection?.current()
+  reportSandbox(sandbox)
   const orgServices = async (orgId: string, orgDb: Db) => {
     const base = handoffOptions(dbPath)
     const created = createServices(orgDb, {
@@ -281,7 +317,10 @@ async function run(db: Db, dbPath: string) {
         }
       })
       .catch((error: unknown) => console.error(what, error))
-  const warm = () => each((runtime) => warmCatalog(runtime.db, fetch), "Model list refresh failed")
+  const warm = () => {
+    each((runtime) => warmCatalog(runtime.db, fetch), "Model list refresh failed")
+    void host.protection?.current().catch((error: unknown) => console.error("Protected ports refresh failed", error))
+  }
   warm()
   const models = setInterval(warm, 45_000)
   const siem = setInterval(() => each((runtime) => flushSiem(runtime.db), "SIEM delivery failed"), 30_000)
@@ -352,6 +391,7 @@ function reportSandbox(sandbox: Sandbox) {
   if (status.state === "on") process.stdout.write(`Cloud sandbox on (Landlock ABI ${status.landlock?.abi ?? "unknown"}${status.toolbox?.ready ? ", toolbox ready" : ", no toolbox"})\n`)
   else if (status.state === "blocked") console.error(`Cloud sandbox is on but unavailable, so cloud runs will fail: ${status.reason ?? "unknown reason"}`)
   else process.stdout.write(`Cloud sandbox off${status.reason ? `: ${status.reason}` : ""}\n`)
+  if (status.state === "on" && status.protectedPorts?.ports.length) process.stdout.write(`Cloud sandbox protected ports: ${describePorts(status.protectedPorts.ports).join("; ")}\n`)
   for (const warning of status.warnings) console.error(`Cloud sandbox: ${warning}`)
 }
 

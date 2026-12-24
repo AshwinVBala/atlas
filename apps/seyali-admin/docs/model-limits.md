@@ -24,6 +24,9 @@ PATCH /api/v1/providers/<id>
 
 A `PATCH` replaces the whole `modelLimits` map, as for `imageInput`. The audit log's `provider.updated` entry records it.
 
+Staff set the same limits for the models ParaFrames offers to customers on **Platform models**, with
+`PATCH /staff/api/providers/<id>`. Customers' requests are held to them in the same way.
+
 ## What Guard publishes
 
 `GET /v1/models` adds two fields to a model whose limits are set, beside `input_modalities`:

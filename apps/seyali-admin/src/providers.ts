@@ -1,10 +1,12 @@
 import { createSign } from "node:crypto"
 import { z } from "zod"
 import type { Db } from "./db.ts"
+import { EgressError, egressFetch, REFUSED_ADDRESS, verifiedAddresses } from "./egress.ts"
 import { newId } from "./ids.ts"
 import { many, one, parseJson, record, records, text } from "./json.ts"
 import { ProviderRow } from "./rows.ts"
 import { toResponsesRequest } from "./openai-responses.ts"
+import { MODELS_UNAVAILABLE } from "./upstream-errors.ts"
 import { planOffers, planRules } from "./plans.ts"
 import { tenantOf } from "./tenant.ts"
 
@@ -166,6 +168,44 @@ export function guardProviders(db: Db): Provider[] {
   return [...(planRules(tenant.plan()).ownProviders ? own : []), ...tenant.platformProviders()]
 }
 
+export function isPlatformProvider(db: Db, provider: Pick<Provider, "id">) {
+  const tenant = tenantOf(db)
+  return !!tenant && tenant.kind !== "internal" && tenant.platformProviders().some((item) => item.id === provider.id)
+}
+
+export function isCustomerOwnProvider(db: Db, provider: Pick<Provider, "id">) {
+  const tenant = tenantOf(db)
+  return !!tenant && tenant.kind !== "internal" && !isPlatformProvider(db, provider)
+}
+
+export function providerFetcher(db: Db, provider: Pick<Provider, "id">, fetcher: typeof fetch): typeof fetch {
+  const egress = isCustomerOwnProvider(db, provider) ? tenantOf(db)?.egress() : undefined
+  return egress ? egressFetch(egress) : fetcher
+}
+
+const refusalsLogged = new Map<string, number>()
+const REFUSAL_LOG_EVERY_MS = 60_000
+
+export function logEgressRefusal(db: Db, error: EgressError, context: Record<string, unknown>) {
+  const key = `${tenantOf(db)?.orgId ?? ""}:${JSON.stringify(context)}:${JSON.stringify(error.detail)}`
+  const last = refusalsLogged.get(key) ?? 0
+  if (now() - last < REFUSAL_LOG_EVERY_MS) return
+  refusalsLogged.set(key, now())
+  tenantOf(db)?.staffLog("guard.provider_address_refused", { ...context, ...error.detail })
+}
+
+export async function checkOwnProvider(db: Db, config: ProviderConfig) {
+  const egress = tenantOf(db)?.kind === "internal" ? undefined : tenantOf(db)?.egress()
+  if (!egress) return
+  const urls = [config.kind === "openai" ? config.baseURL : null]
+  if (config.kind === "vertex" && config.vertex) {
+    urls.push(providerBase({ ...config, id: "", position: 0, updatedAt: 0 }))
+    const account = ServiceAccountSchema.safeParse(safeJson(config.vertex.serviceAccount))
+    if (account.success) urls.push(account.data.token_uri)
+  }
+  for (const url of urls) if (url) await verifiedAddresses(new URL(url), egress)
+}
+
 function planAllows(db: Db, entry: CatalogEntry) {
   const tenant = tenantOf(db)
   if (!tenant || tenant.kind === "internal") return true
@@ -188,9 +228,7 @@ export function createProvider(db: Db, input: unknown): Provider {
   return created
 }
 
-export function updateProvider(db: Db, id: string, patch: unknown): Provider {
-  const current = getProvider(db, id)
-  if (!current) throw new ProviderError(404, "No such provider")
+export function mergeProviderPatch(current: Provider, patch: unknown): ProviderConfig {
   const changes = record(patch)
   const config = configOf(current)
   const merged: Record<string, unknown> = { ...config, ...changes }
@@ -198,7 +236,14 @@ export function updateProvider(db: Db, id: string, patch: unknown): Provider {
   if (changes.apiKey === undefined || changes.apiKey === "") merged.apiKey = config.apiKey
   const vertexPatch = changes.vertex === undefined || changes.vertex === null ? undefined : record(changes.vertex)
   if (vertexPatch && config.vertex && !text(vertexPatch.serviceAccount)) merged.vertex = { ...vertexPatch, serviceAccount: config.vertex.serviceAccount }
-  const next = ProviderSchema.parse(merged)
+  return ProviderSchema.parse(merged)
+}
+
+export function updateProvider(db: Db, id: string, patch: unknown): Provider {
+  const current = getProvider(db, id)
+  if (!current) throw new ProviderError(404, "No such provider")
+  const changes = record(patch)
+  const next = mergeProviderPatch(current, patch)
   const nextPosition = typeof changes.position === "number" && Number.isInteger(changes.position) ? changes.position : current.position
   db.prepare("UPDATE providers SET config = ?, position = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(next), nextPosition, Math.max(now(), current.updatedAt + 1), id)
   const updated = getProvider(db, id)
@@ -357,19 +402,19 @@ export async function providerCatalog(provider: Provider, fetcher: typeof fetch)
   return ids.map((upstream) => entryOf(provider, upstream))
 }
 
-export async function catalog(db: Db, fetcher: typeof fetch): Promise<{ entries: CatalogEntry[]; failures: { provider: string; message: string }[] }> {
+export type CatalogFailure = { provider: string; providerId: string; platform: boolean; message: string }
+
+export async function catalog(db: Db, fetcher: typeof fetch): Promise<{ entries: CatalogEntry[]; failures: CatalogFailure[] }> {
   const entries: CatalogEntry[] = []
-  const failures: { provider: string; message: string }[] = []
+  const failures: CatalogFailure[] = []
   const seen = new Set<string>()
   const providers = guardProviders(db).filter((item) => item.enabled)
-  const results = await Promise.allSettled(providers.map((provider) => providerCatalog(provider, fetcher)))
+  const results = await Promise.allSettled(providers.map((provider) => providerCatalog(provider, providerFetcher(db, provider, fetcher))))
   results.forEach((result, index) => {
     const provider = providers[index]
     if (!provider) return
     if (result.status === "rejected") {
-      const error: unknown = result.reason
-      const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")
-      failures.push({ provider: provider.name, message: timedOut ? `${provider.name} took too long to list its models` : error instanceof Error ? error.message : String(error) })
+      failures.push({ provider: provider.name, providerId: provider.id, platform: isPlatformProvider(db, provider), message: failureMessage(db, provider, result.reason) })
       return
     }
     for (const entry of result.value) {
@@ -379,6 +424,15 @@ export async function catalog(db: Db, fetcher: typeof fetch): Promise<{ entries:
     }
   })
   return { entries, failures }
+}
+
+export function failureMessage(db: Db, provider: Provider, error: unknown) {
+  if (error instanceof EgressError) {
+    logEgressRefusal(db, error, { providerId: provider.id, during: "model discovery" })
+    return REFUSED_ADDRESS
+  }
+  const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")
+  return timedOut ? `${provider.name} took too long to list its models` : error instanceof Error ? error.message : String(error)
 }
 
 export async function route(db: Db, model: string, fetcher: typeof fetch): Promise<CatalogEntry> {
@@ -391,4 +445,12 @@ export async function route(db: Db, model: string, fetcher: typeof fetch): Promi
     if (upstream && planAllows(db, entry)) return entry
   }
   throw new ProviderError(404, `No model provider offers ${model}`)
+}
+
+export function visibleFailures(failures: CatalogFailure[]) {
+  return { failures: failures.filter((failure) => !failure.platform), notice: failures.some((failure) => failure.platform) ? MODELS_UNAVAILABLE : null }
+}
+
+export function shownProviderName(db: Db, provider: Provider) {
+  return isPlatformProvider(db, provider) ? "seyali" : provider.name
 }

@@ -185,12 +185,12 @@ test("Guard uses each organization's own policies, zero data retention and usage
   assert.equal((await t.publicCall("POST", "/v1/chat/completions", { bearer: a.colleagueKey, body: { model: "qwen3-coder-30b", messages: [{ role: "user", content: "hi" }] } })).status, 403, "org A's policy applies to org A")
   assert.equal((await t.publicCall("POST", "/v1/chat/completions", { bearer: b.colleagueKey, body: { model: "qwen3-coder-30b", messages: [{ role: "user", content: "hi" }] } })).status, 200, "and not to org B")
 
-  for (const path of ["/api/v1/providers", "/api/v1/providers/catalog", "/api/v1/settings"]) {
+  for (const path of ["/api/v1/providers/catalog", "/api/v1/settings"]) {
     const seen = await t.publicCall("GET", path, { bearer: a.credentials.admin })
     assert.equal(seen.status, 200)
     assert.ok(!seen.text.includes("platform-upstream-secret") && !seen.text.includes("platform-models.test"), `${path} shows no platform provider key or address`)
   }
-  assert.deepEqual(get((await t.publicCall("GET", "/api/v1/providers", { bearer: a.credentials.admin })).body, "providers"), [])
+  assert.equal((await t.publicCall("GET", "/api/v1/providers", { bearer: a.credentials.admin })).status, 403, "Team has no providers of its own to list")
   const own = await t.publicCall("POST", "/api/v1/providers", { bearer: a.credentials.admin, body: { name: "Mine", kind: "openai", baseURL: "http://10.0.0.5/v1", apiKey: "x" } })
   assert.equal(own.status, 403, "own endpoints are an Enterprise feature")
   for (const key of ["sandbox", "vettedAccess", "mobileApp", "sso", "autoJoin", "blockPersonalAccounts", "trustedProxyHops", "slack", "dlp", "siem", "collaboration"]) {

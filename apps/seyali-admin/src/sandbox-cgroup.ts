@@ -103,14 +103,15 @@ export function enforcement(plan: CgroupPlan): Enforcement {
 
 const taken = new Set<number>()
 
-export function allocatePorts(plan: PortPlan): PortRange | null {
+export function allocatePorts(plan: PortPlan, avoid: readonly { from: number; to: number }[] = []): PortRange | null {
   const start = Math.floor(Math.random() * plan.slots)
   for (let i = 0; i < plan.slots; i++) {
     const slot = (start + i) % plan.slots
-    if (taken.has(slot)) continue
-    taken.add(slot)
     const from = plan.base + slot * plan.size
-    return { from, to: from + plan.size - 1, slot, reserved: { from: plan.base, to: plan.base + plan.size * plan.slots - 1 } }
+    const to = from + plan.size - 1
+    if (taken.has(slot) || avoid.some((span) => span.from <= to && from <= span.to)) continue
+    taken.add(slot)
+    return { from, to, slot, reserved: { from: plan.base, to: plan.base + plan.size * plan.slots - 1 } }
   }
   return null
 }

@@ -6,7 +6,7 @@ import { accountRoutes, firebaseConfigFromEnv, internalDomainsFromEnv } from "./
 import { appleClientIdsFromEnv, appleRoutes } from "./apple.ts"
 import { PlanName, PLANS } from "./plans.ts"
 import type { PlatformAppOptions } from "./platform-app.ts"
-import { openPlatform, PlatformError, type Platform } from "./platform.ts"
+import { DEFAULT_CONSOLE_PORT, openPlatform, PlatformError, type Platform } from "./platform.ts"
 
 export const PLATFORM_USAGE = `  seyali-admin platform staff list|add|remove [email] show, give or take away the platform.manage permission (staff area)`
 export const ORGS_USAGE = `  seyali-admin orgs list                               list customer organizations
@@ -35,7 +35,8 @@ export function platformFromEnv(db: Db, dbPath: string): Platform | null {
   if (internalHost === publicHost) throw new PlatformError(400, "SEYALI_INTERNAL_HOST and SEYALI_PUBLIC_HOST must differ")
   const platformPath = process.env.SEYALI_PLATFORM_DB?.trim()
   const orgsDir = process.env.SEYALI_ORGS_DIR?.trim()
-  return openPlatform({ internalDb: db, internalPath: dbPath, publicHost, internalHost, ...(platformPath ? { platformPath } : {}), ...(orgsDir ? { orgsDir } : {}) })
+  const consolePort = Number(process.env.PORT ?? DEFAULT_CONSOLE_PORT)
+  return openPlatform({ internalDb: db, internalPath: dbPath, publicHost, internalHost, consolePort, ...(platformPath ? { platformPath } : {}), ...(orgsDir ? { orgsDir } : {}) })
 }
 
 export function appleFromEnv(): PlatformAppOptions["apple"] {

@@ -4,8 +4,9 @@ import { accountRoutes } from "../src/account-api.ts"
 import { appleRoutes } from "../src/apple.ts"
 import { issueKey } from "../src/identity.ts"
 import { PUBLIC_HOST_ROUTES, type PlatformAppOptions } from "../src/platform-app.ts"
+import { createProvider, listProviders } from "../src/providers.ts"
 import { staffRoutes } from "../src/staff-api.ts"
-import { applicationForm, credentialsFor, dump, platformSetup, PUBLIC_HOST, type CustomerSetup, type PlatformSetup } from "./platform-helpers.ts"
+import { applicationForm, credentialsFor, dump, get, PLATFORM_UPSTREAM, platformSetup, PUBLIC_HOST, type CustomerSetup, type PlatformSetup } from "./platform-helpers.ts"
 
 type Row = Record<string, unknown>
 
@@ -436,10 +437,47 @@ test("every route an organization's app registers is classified, and staff-only 
   t.platform.close()
 })
 
+const FAILING_PLATFORM = { name: "Quokka Failing Upstream", baseURL: "http://quokka-failing.test/v1", apiKey: "quokka-upstream-secret", body: "quokka-refusal-text" }
+
+function failingPlatformProvider(t: PlatformSetup) {
+  createProvider(t.platform.platformDb, { name: FAILING_PLATFORM.name, kind: "openai", baseURL: FAILING_PLATFORM.baseURL, apiKey: FAILING_PLATFORM.apiKey })
+  t.network.handlers.unshift((url) => (url.startsWith(FAILING_PLATFORM.baseURL) ? new Response(FAILING_PLATFORM.body, { status: 401 }) : undefined))
+  return [FAILING_PLATFORM.name, FAILING_PLATFORM.baseURL, "quokka-failing.test", FAILING_PLATFORM.apiKey, FAILING_PLATFORM.body, "ParaFrames models", PLATFORM_UPSTREAM, "platform-models.test", ...listProviders(t.platform.platformDb).map((provider) => provider.id)]
+}
+
+const OWN_PROVIDER_ROUTES = `GET /api/v1/providers
+POST /api/v1/providers
+PATCH /api/v1/providers/:id
+DELETE /api/v1/providers/:id
+POST /api/v1/providers/:id/test`
+
+test("plans without their own providers get 403 on every provider route, and Enterprise keeps them", async () => {
+  const t = platformSetup()
+  const team = t.customer("team")
+  const enterprise = t.customer("ent", "enterprise")
+  const created = await t.publicCall("POST", "/api/v1/providers", { bearer: enterprise.credentials.admin, body: { name: "Own", kind: "openai", baseURL: "https://models.ent.example/v1", apiKey: "own" } })
+  assert.equal(created.status, 201, created.text)
+  const id = String(get(created.body, "provider", "id"))
+  for (const line of OWN_PROVIDER_ROUTES.split("\n")) {
+    assert.equal(ROUTE_CLASSES[line], "customer", `${line} is a customer route`)
+    const [method = "GET", path = "/"] = line.split(" ")
+    const body = method === "POST" && !path.includes(":") ? { name: "Mine", kind: "openai", baseURL: "https://models.team.example/v1" } : { enabled: false }
+    const refused = await t.publicCall(method, path.replace(":id", id), { bearer: team.credentials.admin, body })
+    assert.equal(refused.status, 403, `${line} for Team`)
+    assert.match(refused.text, /Connecting your own model endpoints is part of Enterprise/)
+    if (method === "DELETE") continue
+    const allowed = await t.publicCall(method, path.replace(":id", id), { bearer: enterprise.credentials.admin, body })
+    assert.ok(allowed.status < 300, `${line} for Enterprise: ${allowed.status} ${allowed.text}`)
+  }
+  assert.equal((await t.publicCall("DELETE", `/api/v1/providers/${id}`, { bearer: enterprise.credentials.admin })).status, 204)
+  t.platform.close()
+})
+
 test("cross-tenant matrix: org A's credentials never read, list, change or delete org B's objects on any route", async () => {
   const t = platformSetup({ extra: publicExtras })
   const a = t.customer("orga")
   const b = t.customer("orgb")
+  const platformMarkers = failingPlatformProvider(t)
   await seed(t, a)
   await seed(t, b)
   const runtime = await t.built.runtimeFor(b.org.id)
@@ -449,7 +487,7 @@ test("cross-tenant matrix: org A's credentials never read, list, change or delet
   const internalBefore = dump(t.internalDb)
   const forbidden = markersOf(before, [dump(a.db), internalBefore])
   for (const marker of markersOf(internalBefore, [dump(a.db), before])) forbidden.add(marker)
-  for (const secret of [...Object.values(b.credentials), b.colleagueKey, t.staffKey, "platform-upstream-secret", "internal-upstream-secret"]) forbidden.add(secret)
+  for (const secret of [...Object.values(b.credentials), b.colleagueKey, t.staffKey, "platform-upstream-secret", "internal-upstream-secret", ...platformMarkers]) forbidden.add(secret)
   assert.ok(forbidden.has(b.owner.email) && forbidden.has(b.colleague.id) && forbidden.has(b.group.id))
   const ids = idsOf(before)
   assert.ok(ids.length >= 10, `org B has objects to probe: ${ids.length}`)

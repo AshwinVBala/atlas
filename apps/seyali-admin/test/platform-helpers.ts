@@ -2,6 +2,7 @@ import { AUP, type TxtResolver } from "../src/cyber-access.ts"
 import { openDb, type Db } from "../src/db.ts"
 import { assignRole, createGroup, createMember, issueKey, saveRole, setGroupMembers, type Member } from "../src/identity.ts"
 import { createPlatformApp, type PlatformAppOptions } from "../src/platform-app.ts"
+import type { EgressOptions } from "../src/egress.ts"
 import { openPlatform, type Platform } from "../src/platform.ts"
 import { createProvider } from "../src/providers.ts"
 import { createServices } from "../src/remote-sessions-api.ts"
@@ -12,6 +13,8 @@ import { fakeNetwork, UPSTREAM } from "./helpers.ts"
 export const INTERNAL_HOST = "admin.internal.example"
 export const PUBLIC_HOST = "seyali.example"
 export const PLATFORM_UPSTREAM = "http://platform-models.test/v1"
+export const PUBLIC_ADDRESS = "203.0.113.10"
+export const CONSOLE_PORT = 8787
 export const PLATFORM_MODELS = ["qwen3-coder-30b", "seyali-cyber", "seyali-lite-1", "openai/gpt-5-mini", "openai/gpt-5"]
 
 export function get(value: unknown, ...keys: (string | number)[]): unknown {
@@ -72,17 +75,6 @@ export function platformSetup(options: { internalDb?: Db; internalPath?: string;
     updateSettings(internalDb, { domains: ["paraframes.example"], vettedAccess: { restrictedModels: ["seyali-cyber"] } })
     createProvider(internalDb, { name: "Internal upstream", kind: "openai", baseURL: UPSTREAM, apiKey: "internal-upstream-secret" })
   }
-  const platform = openPlatform({
-    internalDb,
-    internalPath: options.internalPath ?? ":memory:",
-    ...(options.platformPath ? { platformPath: options.platformPath } : {}),
-    orgsDir: options.orgsDir ?? null,
-    publicHost: PUBLIC_HOST,
-    internalHost: INTERNAL_HOST,
-    log: () => undefined,
-    ...(options.now ? { now: options.now } : {}),
-  })
-  createProvider(platform.platformDb, { name: "ParaFrames models", kind: "openai", baseURL: PLATFORM_UPSTREAM, apiKey: "platform-upstream-secret" })
   const network = fakeNetwork()
   network.handlers.push((url, _init, body) => {
     if (url === `${PLATFORM_UPSTREAM}/models`) return Response.json({ object: "list", data: PLATFORM_MODELS.map((id) => ({ id, object: "model" })) })
@@ -92,6 +84,35 @@ export function platformSetup(options: { internalDb?: Db; internalPath?: string;
     }
     return undefined
   })
+  const names = new Map<string, string[][]>()
+  const lookups: string[] = []
+  const pinned: { host: string; address: string; redirect: RequestInit["redirect"] }[] = []
+  const egress: Partial<EgressOptions> = {
+    resolve: async (hostname) => {
+      lookups.push(hostname)
+      const queued = names.get(hostname)
+      const answer = queued && queued.length > 1 ? queued.shift() : queued?.[0]
+      return answer ?? [PUBLIC_ADDRESS]
+    },
+    transport: (url, init, address) => {
+      pinned.push({ host: url.hostname, address, redirect: init.redirect })
+      return network.fetcher(url.toString(), init)
+    },
+    ownAddresses: () => ["127.0.0.1", "::1", "203.0.113.200"],
+  }
+  const platform = openPlatform({
+    internalDb,
+    internalPath: options.internalPath ?? ":memory:",
+    ...(options.platformPath ? { platformPath: options.platformPath } : {}),
+    orgsDir: options.orgsDir ?? null,
+    publicHost: PUBLIC_HOST,
+    internalHost: INTERNAL_HOST,
+    log: () => undefined,
+    consolePort: CONSOLE_PORT,
+    egress,
+    ...(options.now ? { now: options.now } : {}),
+  })
+  createProvider(platform.platformDb, { name: "ParaFrames models", kind: "openai", baseURL: PLATFORM_UPSTREAM, apiKey: "platform-upstream-secret" })
   const dns = new Map<string, string[][]>()
   const resolveTxt: TxtResolver = async (name) => {
     const found = dns.get(name)
@@ -134,7 +155,7 @@ export function platformSetup(options: { internalDb?: Db; internalPath?: string;
     return { org, db, owner: orgOwner, colleague, colleagueKey, group, credentials, domain }
   }
 
-  return { internalDb, platform, network, dns, app: built.app, built, request, publicCall, internalCall, owner, staffKey, makeStaff, customer, env }
+  return { internalDb, platform, network, names, lookups, pinned, dns, app: built.app, built, request, publicCall, internalCall, owner, staffKey, makeStaff, customer, env }
 }
 
 export type PlatformSetup = ReturnType<typeof platformSetup>

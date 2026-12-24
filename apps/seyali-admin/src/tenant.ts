@@ -1,4 +1,5 @@
 import type { Db } from "./db.ts"
+import type { EgressOptions } from "./egress.ts"
 import { ORG_ID } from "./den.ts"
 import type { Member } from "./identity.ts"
 import { planRules, type PlanName } from "./plans.ts"
@@ -15,6 +16,8 @@ export interface Tenant {
   settings(own: Settings): Settings
   lockedSettings(): readonly string[]
   platformProviders(): Provider[]
+  egress(): EgressOptions | undefined
+  staffLog(action: string, detail: Record<string, unknown>): void
   credentialIssued(hash: string, expiresAt: number | null): void
   memberAdded(member: Member): void
   memberRemoved(member: Member): void

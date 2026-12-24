@@ -54,7 +54,7 @@
 #include <sys/utsname.h>
 #include <sys/wait.h>
 
-#define VERSION "1.0.0"
+#define VERSION "1.1.0"
 #define EXIT_LAUNCH_FAILED 125
 #define EXIT_NOT_FOUND 127
 #define EXIT_LIMIT 137
@@ -589,6 +589,7 @@ typedef struct {
   char **watch;
   size_t nwatch;
   int port_from, port_to, reserved_from, reserved_to;
+  uint8_t *protected_ports;
 } policy_t;
 
 static bool is_abs(const char *p) { return p && p[0] == '/'; }
@@ -605,6 +606,8 @@ static int port_of(const jv *obj, const char *key) {
   if (!v || v->type != J_NUM || !v->integer || v->num < 1 || v->num > 65535) fail("ports.%s must be a port number", key);
   return (int)v->num;
 }
+
+static bool port_set(const uint8_t *bits, int port) { return bits && (bits[port >> 3] >> (port & 7)) & 1; }
 
 static void read_policy(const char *file, policy_t *p) {
   memset(p, 0, sizeof *p);
@@ -716,6 +719,19 @@ static void read_policy(const char *file, policy_t *p) {
       p->reserved_to = port_of(reserved, "to");
       if (p->reserved_from > p->reserved_to) fail("ports.reserved.from must not be above ports.reserved.to");
     }
+    const jv *protect = jget(ports, "protected");
+    if (protect) {
+      if (protect->type != J_ARR) fail("ports.protected must be a list of port ranges");
+      if (protect->count) p->protected_ports = calloc(65536 / 8, 1);
+      if (protect->count && !p->protected_ports) fail("out of memory");
+      for (size_t i = 0; i < protect->count; i++) {
+        const jv *range = &protect->items[i];
+        if (range->type != J_OBJ) fail("ports.protected must be a list of port ranges");
+        int from = port_of(range, "from"), to = port_of(range, "to");
+        if (from > to) fail("a protected port range must not start above its end");
+        for (int port = from; port <= to; port++) p->protected_ports[port >> 3] |= (uint8_t)(1u << (port & 7));
+      }
+    }
   }
 }
 
@@ -822,14 +838,16 @@ static void add_rule_targets(int ruleset, const rule_t *rule, uint64_t rights) {
 
 static bool in_range(int port, int from, int to) { return from && port >= from && port <= to; }
 
-/* Builds the ruleset; returns its fd. Bind is limited to the session's ports and ephemeral ports (port 0);
- * connect is refused to the ports reserved for other sessions. */
+/* Builds the ruleset; returns its fd. Bind is limited to the session's ports and ephemeral ports (port 0).
+ * Once TCP connect is handled, Landlock refuses every port without an allow rule, on every address, so connect
+ * gets a rule for each port except other sessions' ports and the protected ports. */
 static int build_ruleset(const policy_t *p, int abi) {
   struct ruleset_attr attr = {handled_fs(abi), 0, 0};
   size_t size = sizeof(uint64_t);
   bool ports = abi >= 4 && p->network && p->port_from;
+  bool connect = ports && (p->reserved_from || p->protected_ports);
   if (ports) {
-    attr.net = NET_BIND_TCP | (p->reserved_from ? NET_CONNECT_TCP : 0);
+    attr.net = NET_BIND_TCP | (connect ? NET_CONNECT_TCP : 0);
     size = 2 * sizeof(uint64_t);
   }
   if (abi >= 6) {
@@ -841,10 +859,12 @@ static int build_ruleset(const policy_t *p, int abi) {
   for (size_t i = 0; i < p->nrules; i++) add_rule_targets(ruleset, &p->rules[i], access_rights(p->rules[i].access, attr.fs));
   if (ports) {
     add_port_rule(ruleset, 0, NET_BIND_TCP);
-    for (int port = p->port_from; port <= p->port_to; port++) add_port_rule(ruleset, (uint64_t)port, NET_BIND_TCP | (p->reserved_from ? NET_CONNECT_TCP : 0));
-    if (p->reserved_from)
-      for (int port = 1; port <= 65535; port++)
-        if (!in_range(port, p->reserved_from, p->reserved_to) && !in_range(port, p->port_from, p->port_to)) add_port_rule(ruleset, (uint64_t)port, NET_CONNECT_TCP);
+    for (int port = 1; port <= 65535; port++) {
+      bool own = in_range(port, p->port_from, p->port_to);
+      uint64_t rights = own ? NET_BIND_TCP : 0;
+      if (connect && !port_set(p->protected_ports, port) && (own || !in_range(port, p->reserved_from, p->reserved_to))) rights |= NET_CONNECT_TCP;
+      if (rights) add_port_rule(ruleset, (uint64_t)port, rights);
+    }
   }
   return ruleset;
 }
@@ -864,6 +884,7 @@ static void emit(prog_t *p, uint16_t code, uint8_t jt, uint8_t jf, uint32_t k) {
 #define OP_LD (BPF_LD | BPF_W | BPF_ABS)
 #define OP_JEQ (BPF_JMP | BPF_JEQ | BPF_K)
 #define OP_JGE (BPF_JMP | BPF_JGE | BPF_K)
+#define OP_JSET (BPF_JMP | BPF_JSET | BPF_K)
 #define OP_RET (BPF_RET | BPF_K)
 #define ARG(i) ((uint32_t)(offsetof(struct seccomp_data, args) + 8 * (i)))
 #define RET_ALLOW SECCOMP_RET_ALLOW
@@ -998,6 +1019,18 @@ static prog_t build_filter(filter_opts o) {
     ret(&b, RET_ERRNO(EACCES));
   }
   when(&p, SYS_socket, &b);
+
+  /* MSG_FASTOPEN connects a TCP socket from sendto, sendmsg or sendmmsg; it is refused as when the host turns
+   * TCP Fast Open off, so every connect goes through connect(2) and Landlock's port rules. */
+  static const struct { long nr; int flags; } sends[] = {{SYS_sendto, 3}, {SYS_sendmsg, 2}, {SYS_sendmmsg, 3}};
+  for (size_t i = 0; i < sizeof sends / sizeof *sends; i++) {
+    b.n = 0;
+    ld(&b, ARG(sends[i].flags));
+    emit(&b, OP_JSET, 0, 1, MSG_FASTOPEN);
+    ret(&b, RET_ERRNO(EOPNOTSUPP));
+    ret(&b, RET_ALLOW);
+    when(&p, sends[i].nr, &b);
+  }
 
   if (o.count_tasks) {
     when_ret(&p, SYS_clone, RET_NOTIFY);

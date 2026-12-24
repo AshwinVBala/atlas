@@ -100,6 +100,54 @@ afterwards. It also checks that every staff route, with every kind of credential
 A customer's console pages leave out the settings ParaFrames sets; `GET /api/v1/me` lists them under
 `organization.locked`. Sent anyway, the API answers 403 and names them.
 
+## Models a customer organization sees
+
+Platform providers are ParaFrames' business. A customer never sees their names, addresses, keys, statuses or
+failure messages: not on the console's pages, in `/v1/models` (`owned_by` is `seyali`), in the desktop apps' provider
+list, nor in anything the organization's audit log or usage records.
+
+- **Model providers page.** A plan without `ownProviders` (every plan but Enterprise) gets a read-only list of the
+  models it can use: the platform models its plan offers, after the organization's own allow and deny rules, with
+  their image, context and output limits. `GET /api/v1/providers`, `POST /api/v1/providers`,
+  `PATCH /api/v1/providers/:id`, `DELETE /api/v1/providers/:id` and `POST /api/v1/providers/:id/test` answer 403 for
+  those plans. `GET /api/v1/me` says which with `organization.ownProviders`. Enterprise keeps its own providers;
+  platform models appear in its table without a provider name and cannot be edited there.
+- **Discovery failures.** When a platform provider cannot list its models, customers read "Some models are
+  temporarily unavailable" at most. Staff see the provider and the reason on **Platform models**
+  (`GET /staff/api/providers/catalog`).
+- **Upstream errors.** When a platform provider refuses or fails a customer's request, Guard answers with the
+  upstream status and `{"error": {"message": "<model> couldn't answer this request (error <status>). If it keeps
+  happening, contact support.", "type": "invalid_request_error" or "server_error", "code": "upstream_error"}}`,
+  with the `x-seyali-request-id` header. A provider that cannot be reached answers 502 the same way. In a stream, an
+  error event from the provider, or a stream that breaks, becomes the same message as an SSE `error` event followed by
+  `[DONE]`. The platform audit records `guard.upstream_failed` with the organization, request id, model, provider
+  id, status, the error's type, code and param, and the message cut to 300 characters with keys, tokens and anything
+  that looks like message content removed. Under the organization's zero data retention it records no message at
+  all. The internal organization still gets the provider's own error.
+- **Per-model settings.** Staff set **Accepts images**, **Context**, **Max output** and **Refused fields** for
+  platform models on **Platform models**, as on the internal Model providers page. Guard enforces them for customer
+  requests exactly as for the internal organization, and `/v1/models` and the desktop provider list publish them.
+- **Base URL.** Guard calls a platform provider from the console's own host, so its base URL only has to be reachable
+  there, such as `http://127.0.0.1:8000/v1` for a model server on the same machine. The staff API refuses a base URL
+  that is the console itself: the public or internal host name, or the console's port (`PORT`, default 8787) on a
+  loopback address.
+
+### An Enterprise organization's own providers
+
+Guard never lets an organization's own provider reach the console host's network. Its base URL must be `https://`,
+carry no user name or password, and use port 443 or a port from 1024 up. The console refuses a host name that is
+`localhost` or ends in `.localhost`, either of the console's own host names, and any address, given or resolved, that
+is loopback, unspecified, private (10/8, 172.16/12, 192.168/16, fc00::/7), link-local (169.254/16 with cloud metadata,
+fe80::/10), shared 100.64/10 (Tailscale), multicast or reserved, one of this host's own interface addresses, or an
+IPv6 form that embeds one of those (IPv4-mapped, IPv4-compatible, NAT64, 6to4, Teredo). Every answer of a name must
+pass.
+
+The check runs when the provider is saved and again on every request, model listing and Test: Guard resolves the
+name, checks every answer and connects to the checked address, with the provider's name for TLS and `Host`, so a name
+that later resolves elsewhere cannot redirect it. Redirects are refused. The customer reads "That address can't be
+used for a model provider."; the platform audit records `guard.provider_address_refused` with the host, the address
+and the reason. Platform providers and the internal organization's providers are exempt.
+
 ## Plans
 
 `src/plans.ts` holds the plans and their rules in one place: Free, Plus and Pro for one person, Team and Enterprise

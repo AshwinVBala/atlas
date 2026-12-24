@@ -504,7 +504,9 @@ sandbox aims to keep a run from:
 - reading or changing another run's files, the console's database and keys, or the service user's home;
 - signalling, renicing, limiting, tracing or reading another run's processes, its supervisor, or the console;
 - starving the host of memory, processes, CPU or disk;
-- binding the ports other runs use, or connecting to them.
+- binding the ports other runs use, or connecting to them;
+- connecting to the organization's own model servers and other protected services on the host, so Seyali Guard
+  stays the only way to the models.
 
 It is weaker than a virtual machine. Every run shares the host's kernel, so a kernel bug reachable from inside a
 run (in Landlock, seccomp, a file system, the network stack or any other system call the filter allows) can escape
@@ -542,6 +544,8 @@ code 125 and a message that starts with `seyali-sandbox:`, and nothing runs.
   `fanotify_init`, even on the run's own processes (`EPERM`);
 - `fcntl(F_SETOWN_EX)` and the `FIOSETOWN`, `SIOCSPGRP` and `TIOCSTI` ioctls, which name a process through a
   pointer the supervisor cannot read, or push input into a terminal (`EPERM`);
+- `sendto`, `sendmsg` and `sendmmsg` with `MSG_FASTOPEN`, which connect a TCP socket without `connect`, as if
+  the host had TCP Fast Open turned off (`EOPNOTSUPP`), so every connection meets the port rules below;
 - system calls for another CPU architecture, and x32.
 
 **The supervisor.** Every process of the run is the console's user, and Linux lets a process signal or change any
@@ -633,6 +637,34 @@ port ranges, so this takes one rule per port: about 80 ms more to start a run an
 run. `SEYALI_SANDBOX_PORT_BASE` moves the block. Runs with
 `"network": "none"` get no port rules, since they cannot make sockets.
 
+**Protected ports.** Seyali Guard is the only way a run should reach a model: it applies the plan's limits, vetted
+access for cyber models, zero data retention and the audit log. A self-hosted model such as `seyali-cyber` runs on
+the console's host behind its own API key, and Guard proxies to it. Without more, a customer's run on the same host
+could connect to that server's port directly and try to skip all of that. So runs cannot connect to the protected
+ports, on any address (`127.0.0.1`, `::1`, the host's own addresses alike: Landlock port rules are not tied to an
+address), and get `EACCES`. The protected ports are, together:
+
+- every port in `SEYALI_SANDBOX_PROTECTED_PORTS`, a comma-separated list of ports and ranges such as
+  `5432,9000-9010`;
+- the port of every model provider of the organization and every platform provider whose base URL points at this
+  host: a loopback address (`127.0.0.0/8`, `::1`), `localhost`, one of the host's own addresses, or a name that
+  resolves to one. The console works this out again for every run, so a provider added or changed in the console
+  is protected from the next run on, without a restart;
+- the ports `cloudflared` listens on (its metrics server), found from the process.
+
+The console's own port is never protected, because runs reach Guard there, and neither are the ports runs get. If
+`SEYALI_SANDBOX_PROTECTED_PORTS` names the console's port (`PORT`, default 8787) or a port runs get, the sandbox
+refuses to start runs and says why, under **Security › Cloud sandbox**, in `seyali-admin sandbox status` and when
+the console starts. A provider on the console's port, or on port 80 or 443 that runs need for websites, is not
+protected; status shows a note for it. A run is never given the 20 ports that hold a protected port. Protecting a
+port only leaves it out of the connect rules, so it costs no extra rules or start time (measured: about 55,750
+Landlock rules and 60 ms to start a run, with or without protected ports). It needs Landlock ABI 4, like the rest
+of the port rules.
+
+Serve a self-hosted model on loopback only (for example `--host 127.0.0.1`), never on `0.0.0.0` or a public
+address, and give it a long random API key (for example `openssl rand -hex 32`) that only the console knows. Then a
+run cannot reach it, and nobody who could reach it has the key.
+
 **Turning it on.** At start the console probes the host with `seyali-sandbox probe`, which tries a real sandbox:
 the filter, the supervisor answering a signal inside and refusing one outside, a pidfd handed over, and Landlock. If
 the probe succeeds, the launcher matches the checksum `prepare` recorded, the console has a cgroup for runs, and
@@ -640,8 +672,9 @@ nobody has chosen yet, **Security › Cloud sandbox** turns on and stays on. Whi
 (Landlock missing or older than ABI 3, the launcher missing, changed since `prepare` or built from an older
 `seyali-sandbox.c`, or no cgroup for runs), cloud Automations fail with the reason and cloud handoff keeps sessions
 on their Macs (`sandbox_unavailable`); nothing runs unsandboxed. An owner or admin may turn it off. The Security and
-Computers pages show the state, the Landlock ABI and the toolbox; `seyali-admin sandbox status` prints the rest on
-the host. On a host whose service manager delegates no controllers, its cgroup and limit lines read:
+Computers pages show the state, the Landlock ABI, the toolbox and the protected ports; `seyali-admin sandbox status`
+prints the rest on the host. On a host whose service manager delegates no controllers, its cgroup, limit and port
+lines read:
 
 ```
 Cgroups: folders in /sys/fs/cgroup/seyali, controllers: none
@@ -653,6 +686,10 @@ Limits per run:
   disk 20480 MB and 1000000 files: the supervisor sums the run's folders every few seconds
   largest file 16384 MB: RLIMIT_FSIZE
 Ports: each run gets 20 of the ports 20000 to 29999, may bind only those and ephemeral ports, and cannot connect to other runs' ports
+Protected ports: runs cannot connect to these ports on any address
+  5432 (SEYALI_SANDBOX_PROTECTED_PORTS)
+  8001 (provider seyali-cyber, platform provider seyali-cyber)
+  20241 (cloudflared)
 ```
 
 With controllers delegated, a limit reads `cgroup memory.max`, `cgroup pids.max` and so on.
@@ -699,6 +736,7 @@ packages, so `python -m pytest` works and `pip install` and `uv pip install` ins
 | `SEYALI_SANDBOX_DISK_FILES` | Files and folders per run, default 1000000 |
 | `SEYALI_SANDBOX_PORT_BASE` | First of the 10000 ports runs get 20 each of, default 20000 |
 | `SEYALI_SANDBOX_CGROUP_PARENT` | A cgroup v2 folder for runs' cgroups, on a host without a systemd user manager |
+| `SEYALI_SANDBOX_PROTECTED_PORTS` | Ports and ranges runs may not connect to, such as `5432,9000-9010`; model providers on this host are added for you |
 
 **Security scanners.** `sandbox/hooks/security-scanners.sh` adds the scanners that security scans (see Shared
 library) run in the sandbox:
@@ -767,7 +805,7 @@ still work), so the command reaches no network, TCP or UDP, on any Landlock ABI.
 - A run may open another run's terminal under `/dev/pts`, which the same user owns, and read or write it; runs need
   `/dev/pts` for their own terminals. Pushing input with `TIOCSTI` is refused.
 - The network is open: runs reach the console for models and the internet for packages, and they can reach any
-  service listening on the host's loopback. Ports are separated only for TCP, only with Landlock ABI 4, and not for
+  service listening on the host's loopback except the protected ports. Ports are separated and protected only for TCP, only with Landlock ABI 4, and not for
   ephemeral ports: a cloud engine listens on one, and needs its own password, which only it can read. UDP is not
   separated.
 - Without the `cpu` and `io` controllers there is no CPU limit or IO weight; without `memory` and `pids` the

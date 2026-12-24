@@ -4,6 +4,7 @@ import path from "node:path"
 import { z } from "zod"
 import { openDb, runMigrations, transaction, type Db } from "./db.ts"
 import { ORG_ID } from "./den.ts"
+import { defaultEgress, type EgressOptions } from "./egress.ts"
 import { audit } from "./events.ts"
 import { createMember, getMember, listMembers, removeMember, revokeEveryKey, signOutEverywhere, type Member } from "./identity.ts"
 import { newId } from "./ids.ts"
@@ -18,6 +19,7 @@ export const ORG_COLUMN = "org_id"
 const SCHEMA_BOOKKEEPING_TABLES = new Set(["schema_version"])
 export const ORG_STATUSES = ["active", "suspended", "deleted"] as const
 export const PURGE_AFTER_MS = 30 * 86_400_000
+export const DEFAULT_CONSOLE_PORT = 8787
 
 export const OrganizationRow = z.object({
   id: z.string(),
@@ -213,6 +215,8 @@ export interface PlatformConfig {
   internalHost: string
   now?: () => number
   log?: (line: string) => void
+  consolePort?: number
+  egress?: Partial<EgressOptions>
 }
 
 export function defaultPlatformPath(internalPath: string) {
@@ -277,6 +281,7 @@ export function openPlatform(config: PlatformConfig) {
   const platformDb = openPlatformDb(platformPath)
   const internalDb = config.internalDb
   const open = new Map<string, Db>()
+  const egress = defaultEgress([config.publicHost, config.internalHost], config.egress)
 
   const row = (id: string) => one(OrganizationRow, platformDb.prepare("SELECT * FROM organizations WHERE id = ?").get(id))
   const list = () => many(OrganizationRow, platformDb.prepare("SELECT * FROM organizations ORDER BY kind = 'internal' DESC, created_at").all())
@@ -342,6 +347,8 @@ export function openPlatform(config: PlatformConfig) {
         settings: (own) => own,
         lockedSettings: () => [],
         platformProviders: () => [],
+        egress: () => undefined,
+        staffLog: () => undefined,
         credentialIssued: () => undefined,
         memberAdded: (member) => linkMembership(org.id, member),
         memberRemoved: (member) => unlinkMembership(org.id, member),
@@ -354,6 +361,8 @@ export function openPlatform(config: PlatformConfig) {
       settings: (own) => customerSettings(own, readSettings(internalDb), config.publicHost, outbound()),
       lockedSettings: () => [...ALWAYS_LOCKED_SETTINGS, ...(outbound() ? [] : OUTBOUND_SETTINGS)],
       platformProviders: () => listProviders(platformDb),
+      egress: () => egress,
+      staffLog: (action, detail) => audit(platformDb, { actor: "guard", action, target: org.id, detail }),
       credentialIssued: (hash, expiresAt) =>
         void platformDb.prepare("INSERT OR REPLACE INTO credential_routes (hash, org_id, expires_at, created_at) VALUES (?, ?, ?, ?)").run(hash, org.id, expiresAt, clock()),
       memberAdded: (member) => linkMembership(org.id, member),
@@ -585,6 +594,7 @@ export function openPlatform(config: PlatformConfig) {
     internalDb,
     publicHost: config.publicHost,
     internalHost: config.internalHost,
+    consolePort: config.consolePort ?? DEFAULT_CONSOLE_PORT,
     orgsDir,
     now: clock,
     row,

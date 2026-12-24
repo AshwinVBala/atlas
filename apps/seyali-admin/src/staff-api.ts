@@ -10,7 +10,8 @@ import { clientIp, type NodeBindings } from "./http.ts"
 import { authenticate, permissionsOf, type Authenticated, type Permission } from "./identity.ts"
 import { PlanName, PLAN_RULES } from "./plans.ts"
 import { PlatformError, type Organization, type Platform } from "./platform.ts"
-import { createProvider, deleteProvider, getProvider, listProviders, ProviderError, providerCatalog, redactProvider, updateProvider } from "./providers.ts"
+import { pointsAtConsole } from "./egress.ts"
+import { createProvider, deleteProvider, failureMessage, getProvider, listProviders, mergeProviderPatch, ProviderError, providerCatalog, ProviderSchema, redactProvider, updateProvider, type ProviderConfig } from "./providers.ts"
 import { ipAllowed, readSettings } from "./settings.ts"
 import { SESSION_COOKIE } from "./sso.ts"
 
@@ -118,15 +119,40 @@ export function staffRoutes(platform: Platform, options: { fetcher?: typeof fetc
   app.delete("/orgs/:id", can("platform.manage"), (c) => c.json({ organization: orgJson(platform, platform.softDelete(c.req.param("id"), c.get("auth").member.email)) }))
   app.post("/orgs/:id/restore", can("platform.manage"), (c) => c.json({ organization: orgJson(platform, platform.restore(c.req.param("id"), c.get("auth").member.email)) }))
 
+  const notConsole = (config: ProviderConfig) => {
+    if (config.baseURL && pointsAtConsole(config.baseURL, { hosts: [platform.publicHost, platform.internalHost], port: platform.consolePort }))
+      throw new PlatformError(400, "That base URL is this console. Use the address this console's host reaches the model server at, such as http://127.0.0.1:8000/v1, not the console's own address.")
+  }
   app.get("/providers", can("platform.manage"), (c) => c.json({ providers: listProviders(platform.platformDb).map(redactProvider) }))
+  app.get("/providers/catalog", can("platform.manage"), async (c) => {
+    const providers = listProviders(platform.platformDb).filter((provider) => provider.enabled)
+    const results = await Promise.allSettled(providers.map((provider) => providerCatalog(provider, fetcher)))
+    const models: Record<string, unknown>[] = []
+    const failures: { provider: string; providerId: string; message: string }[] = []
+    results.forEach((result, index) => {
+      const provider = providers[index]
+      if (!provider) return
+      if (result.status === "rejected") failures.push({ provider: provider.name, providerId: provider.id, message: failureMessage(internal, provider, result.reason) })
+      else
+        for (const entry of result.value)
+          models.push({ id: entry.id, provider: provider.name, providerId: provider.id, upstream: entry.upstream, images: entry.images, imagesSetByAdmin: entry.imagesSetByAdmin, context: entry.limits.context, output: entry.limits.output })
+    })
+    return c.json({ models, failures })
+  })
   app.post("/providers", can("platform.manage"), async (c) => {
-    const provider = createProvider(platform.platformDb, await c.req.json())
+    const config = ProviderSchema.parse(await c.req.json())
+    notConsole(config)
+    const provider = createProvider(platform.platformDb, config)
     log(c, "platform.provider_created", provider.name, { id: provider.id, kind: provider.kind, baseURL: provider.baseURL, prefix: provider.prefix })
     return c.json({ provider: redactProvider(provider) }, 201)
   })
   app.patch("/providers/:id", can("platform.manage"), async (c) => {
-    const provider = updateProvider(platform.platformDb, c.req.param("id"), await c.req.json())
-    log(c, "platform.provider_updated", provider.name, { id: provider.id, enabled: provider.enabled })
+    const patch: unknown = await c.req.json()
+    const current = getProvider(platform.platformDb, c.req.param("id"))
+    if (!current) return c.json({ error: "No such provider" }, 404)
+    notConsole(mergeProviderPatch(current, patch))
+    const provider = updateProvider(platform.platformDb, current.id, patch)
+    log(c, "platform.provider_updated", provider.name, { id: provider.id, enabled: provider.enabled, baseURL: provider.baseURL, imageInput: provider.imageInput, modelLimits: provider.modelLimits, omitFields: provider.omitFields })
     return c.json({ provider: redactProvider(provider) })
   })
   app.delete("/providers/:id", can("platform.manage"), (c) => {

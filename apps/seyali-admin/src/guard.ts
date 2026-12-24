@@ -5,11 +5,14 @@ import { audit } from "./events.ts"
 import { consultDlp, inspectionOf } from "./dlp.ts"
 import { authenticate, type Authenticated } from "./identity.ts"
 import { newId } from "./ids.ts"
-import { effectiveModelAccess, resolveEffort } from "./policy.ts"
+import { effectiveModelAccess, effectiveRetention, resolveEffort } from "./policy.ts"
 import { budgetStates, describeBudget, recordUsage, type UsageRecord } from "./spend.ts"
 import { storeTranscript } from "./compliance.ts"
 import { ipAllowed, readSettings, type Settings } from "./settings.ts"
-import { catalog, guardProviders, inputModalities, ProviderError, providerHeaders, publishedLimits, route, upstreamRequest, type UpstreamRequest } from "./providers.ts"
+import { catalog, guardProviders, inputModalities, isPlatformProvider, logEgressRefusal, ProviderError, providerFetcher, providerHeaders, publishedLimits, route, shownProviderName, upstreamRequest, visibleFailures, type UpstreamRequest } from "./providers.ts"
+import { EgressError, REFUSED_ADDRESS } from "./egress.ts"
+import { failureDetail, plainErrorBody, plainStream, plainUpstreamMessage, scrubbed, upstreamDetail } from "./upstream-errors.ts"
+import { tenantOf } from "./tenant.ts"
 import { chatErrorBody, chatStreamFromResponses, fromResponsesResponse, ResponsesTranslationError } from "./openai-responses.ts"
 import { isRecord, parseJson, record, records, text, type Json } from "./json.ts"
 import { clientIp, type NodeBindings } from "./http.ts"
@@ -51,11 +54,14 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
   app.get("/models", async (c) => {
     const auth = c.get("auth")
     const { entries, failures } = await catalog(db, fetcher)
-    if (!entries.length && failures.length) return error(c, 502, "providers_unavailable", failures.map((failure) => failure.message).join("; "))
+    if (!entries.length && failures.length) {
+      const visible = visibleFailures(failures)
+      return error(c, 502, "providers_unavailable", [...visible.failures.map((failure) => failure.message), ...(visible.notice ? [visible.notice] : [])].join("; "))
+    }
     const access = effectiveModelAccess(db, auth.member)
     const data = entries
       .filter((entry) => access.allowed(entry.id).ok)
-      .map((entry) => ({ id: entry.id, object: "model", owned_by: entry.provider.name, input_modalities: inputModalities(entry), ...publishedLimits(entry) }))
+      .map((entry) => ({ id: entry.id, object: "model", owned_by: shownProviderName(db, entry.provider), input_modalities: inputModalities(entry), ...publishedLimits(entry) }))
     return c.json({ object: "list", data })
   })
 
@@ -135,16 +141,33 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
       recordRefusal(db, auth, model, c, 400, "upstream_error")
       return error(c, 400, "unsupported_request", failure.message)
     }
+    const platformTarget = isPlatformProvider(db, target.provider)
+    const send = providerFetcher(db, target.provider, fetcher)
+    const zeroDataRetention = effectiveRetention(db, auth.member).zeroDataRetention
+    const report = (detail: Record<string, unknown>) =>
+      tenantOf(db)?.staffLog("guard.upstream_failed", { requestId, model, providerId: target.provider.id, ...detail })
     const unreachable = (failure: unknown) => {
       recordRefusal(db, auth, model, c, 502, "upstream_error")
-      return error(c, 502, "provider_unavailable", failure instanceof Error ? failure.message : `${target.provider.name} could not be reached`)
+      const headers = { "x-seyali-request-id": requestId }
+      if (failure instanceof EgressError) {
+        logEgressRefusal(db, failure, { requestId, model, providerId: target.provider.id })
+        return error(c, 502, "provider_unavailable", REFUSED_ADDRESS, headers)
+      }
+      if (platformTarget) {
+        report(failureDetail(failure, zeroDataRetention))
+        return error(c, 502, "provider_unavailable", plainUpstreamMessage(model, 502), headers)
+      }
+      return error(c, 502, "provider_unavailable", failure instanceof Error ? failure.message : `${target.provider.name} could not be reached`, headers)
     }
     const handle = async (upstream: Response): Promise<Response> => {
       const headers = new Headers({ "x-seyali-request-id": requestId })
       if (soft.length) headers.set("x-seyali-budget-warning", soft.map((state) => `${state.budget.scope_type}:${state.budget.period}`).join(","))
       if (!upstream.ok) {
         recordRefusal(db, auth, model, c, upstream.status, "upstream_error")
-        return passError(upstream, request.api)
+        if (!platformTarget) return passError(upstream, request.api, headers)
+        report(upstreamDetail(upstream.status, await upstream.text(), zeroDataRetention))
+        headers.set("content-type", "application/json")
+        return new Response(plainErrorBody(model, upstream.status), { status: upstream.status, headers })
       }
 
       const finish = (usage: { input: number; output: number }, text: string) => {
@@ -161,13 +184,15 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
           reply = parsed
         } catch {
           recordRefusal(db, auth, model, c, 502, "upstream_error")
-          return error(c, 502, "bad_upstream_reply", "The model endpoint sent a reply that is not JSON")
+          if (platformTarget) report({ status: 502, message: "The reply was not JSON" })
+          return error(c, 502, "bad_upstream_reply", platformTarget ? plainUpstreamMessage(model, 502) : "The model endpoint sent a reply that is not JSON", { "x-seyali-request-id": requestId })
         }
         if (request.api === "responses") {
           const translated = fromResponsesResponse(reply, target.upstream)
           if (!translated.ok) {
             recordRefusal(db, auth, model, c, 502, "upstream_error")
-            return error(c, 502, "bad_upstream_reply", translated.message)
+            if (platformTarget) report({ status: 502, message: zeroDataRetention ? null : scrubbed(translated.message) })
+            return error(c, 502, "bad_upstream_reply", platformTarget ? plainUpstreamMessage(model, 502) : translated.message, { "x-seyali-request-id": requestId })
           }
           reply = translated.completion
         }
@@ -178,18 +203,15 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
 
       headers.set("cache-control", "no-cache")
       const collector = sseCollector(finish)
-      if (request.api === "responses") {
-        headers.set("content-type", "text/event-stream")
-        const chunks = upstream.body?.pipeThrough(chatStreamFromResponses({ model: target.upstream, includeUsage: true })).pipeThrough(collector)
-        return new Response(chunks ?? null, { status: 200, headers })
-      }
-      headers.set("content-type", upstream.headers.get("content-type") ?? "text/event-stream")
-      return new Response(upstream.body?.pipeThrough(collector) ?? null, { status: 200, headers })
+      const translated = request.api === "responses" ? upstream.body?.pipeThrough(chatStreamFromResponses({ model: target.upstream, includeUsage: true })) : upstream.body
+      const events = translated && platformTarget ? plainStream(translated, model, report, zeroDataRetention) : translated
+      headers.set("content-type", request.api === "responses" ? "text/event-stream" : (upstream.headers.get("content-type") ?? "text/event-stream"))
+      return new Response(events?.pipeThrough(collector) ?? null, { status: 200, headers })
     }
     const headers = new Headers({ "x-seyali-request-id": requestId })
     const pending = (async () => {
-      const providerAuth = await providerHeaders(target.provider, fetcher)
-      return fetcher(request.url, { method: "POST", headers: { ...providerAuth, "content-type": "application/json" }, body: JSON.stringify(request.body) })
+      const providerAuth = await providerHeaders(target.provider, send)
+      return send(request.url, { method: "POST", headers: { ...providerAuth, "content-type": "application/json" }, body: JSON.stringify(request.body) })
     })().then(handle, unreachable)
     if (!c.env?.keepalive) return pending
     return keepResponseAlive(pending, stream, headers, { everyMs: options.keepaliveMs ?? KEEPALIVE_EVERY_MS, commitAfterMs: options.commitAfterMs ?? COMMIT_AFTER_MS })
@@ -237,14 +259,18 @@ function recordRefusal(db: Db, auth: Authenticated, model: string, c: Context, s
   recordUsage(db, { member: auth.member, model: model || "(none)", client: client(c), inputTokens: 0, outputTokens: 0, status, verdict })
 }
 
-function error(c: Context, status: 400 | 401 | 403 | 404 | 413 | 429 | 502 | 503, code: string, message: string) {
-  return c.json({ error: { message, type: "seyali_guard", code } }, status)
+function error(c: Context, status: 400 | 401 | 403 | 404 | 413 | 429 | 502 | 503, code: string, message: string, headers: Record<string, string> = {}) {
+  return c.json({ error: { message, type: "seyali_guard", code } }, status, headers)
 }
 
-async function passError(upstream: Response, api: UpstreamRequest["api"]) {
+async function passError(upstream: Response, api: UpstreamRequest["api"], headers: Headers) {
   const text = await upstream.text()
-  if (api === "responses") return new Response(chatErrorBody(upstream.status, text), { status: upstream.status, headers: { "content-type": "application/json" } })
-  return new Response(text, { status: upstream.status, headers: { "content-type": upstream.headers.get("content-type") ?? "application/json" } })
+  if (api === "responses") {
+    headers.set("content-type", "application/json")
+    return new Response(chatErrorBody(upstream.status, text), { status: upstream.status, headers })
+  }
+  headers.set("content-type", upstream.headers.get("content-type") ?? "application/json")
+  return new Response(text, { status: upstream.status, headers })
 }
 
 function usageOf(reply: Json) {

@@ -596,7 +596,7 @@ async function security(main) {
       const sandboxOn = el("input", { type: "checkbox", checked: sb.setting ?? sb.landlock?.available ?? false })
       add(main,
         el("h2", {}, "Cloud sandbox"),
-        el("p", { class: "muted" }, "Cloud sessions and cloud Automations run on this console's host, as the console's own user. The sandbox uses Landlock and seccomp, parts of the Linux kernel, and a supervisor outside each run, so each run reads the system and the shared toolbox, writes only its own folder, private home and temporary folder, and cannot read other members' sessions, the console's database and keys, or the service user's home. Each run gets its own cgroup with memory, CPU, process and disk limits, cannot signal or change other runs or the console, and binds only its own ports. Its network stays open, and it can still see the names of other processes on the host. While the sandbox is on but this host cannot run it, cloud runs fail with the reason instead of running unsandboxed."),
+        el("p", { class: "muted" }, "Cloud sessions and cloud Automations run on this console's host, as the console's own user. The sandbox uses Landlock and seccomp, parts of the Linux kernel, and a supervisor outside each run, so each run reads the system and the shared toolbox, writes only its own folder, private home and temporary folder, and cannot read other members' sessions, the console's database and keys, or the service user's home. Each run gets its own cgroup with memory, CPU, process and disk limits, cannot signal or change other runs or the console, and binds only its own ports. It cannot connect to the protected ports listed below, so model servers on this host are reachable only through Seyali Guard. Its network stays open, and it can still see the names of other processes on the host. While the sandbox is on but this host cannot run it, cloud runs fail with the reason instead of running unsandboxed."),
         field("Sandbox cloud sessions", el("label", { class: "row" }, sandboxOn, "On")),
         field("Status", sandboxSummary(sb)),
         el("div", { class: "row" },
@@ -685,7 +685,18 @@ function sandboxSummary(sb) {
     state,
     sb.reason ? el("div", { class: "muted" }, sb.reason) : null,
     toolbox ? el("div", { class: "muted" }, toolbox) : null,
+    protectedPorts(sb.protectedPorts),
     sb.warnings.map((warning) => el("div", { class: "muted" }, warning)),
+  )
+}
+
+function protectedPorts(guard) {
+  if (!guard || guard.error) return null
+  if (!guard.ports.length) return el("div", { class: "muted" }, "Protected ports: none. Model providers on this host are protected for you; set SEYALI_SANDBOX_PROTECTED_PORTS for other local services.")
+  const span = (entry) => (entry.from === entry.to ? String(entry.from) : `${entry.from}-${entry.to}`)
+  return el("div", {},
+    el("div", { class: "muted" }, `Protected ports: runs cannot connect to these on any address${guard.enforced ? "" : " once this host has Landlock ABI 4"}, so they reach your models only through Seyali Guard.`),
+    el("ul", { class: "muted" }, guard.ports.map((entry) => el("li", {}, `${span(entry)}: ${entry.sources.join(", ")}`))),
   )
 }
 
@@ -793,7 +804,8 @@ async function data(main) {
 }
 
 async function providers(main) {
-  const [{ providers: list }, { models, failures }] = await Promise.all([api("GET", "/providers"), api("GET", "/providers/catalog")])
+  if (state.organization?.ownProviders === false) return usableModels(main)
+  const [{ providers: list }, { models, failures, notice }] = await Promise.all([api("GET", "/providers"), api("GET", "/providers/catalog")])
   const editable = can("owners.manage")
   add(main,
     el("p", { class: "muted" }, `Seyali clients use ${location.origin}/v1 with their own key. Each request goes to the first provider below that offers the model.`),
@@ -820,21 +832,23 @@ async function providers(main) {
       )),
     ),
     failures.length ? el("p", { class: "muted" }, failures.map((f) => `${f.provider}: ${f.message}`).join(" · ")) : null,
+    notice ? el("p", { class: "muted" }, notice) : null,
     el("h2", {}, "Models the providers offer"),
     el("p", { class: "muted" }, "Before access rules. Who may use each model is set in Agent & models. Accepts images decides whether Seyali Agent sends pictures people attach to that model; it starts on for OpenAI's gpt-4o, gpt-4.1, gpt-5 and gpt-6 models and off for the rest. Turn it on only for models that read images. Context and Max output are the model's limits in tokens, which Seyali Agent plans its requests around; Guard lowers any request for more output than Max output to it, and asks for Max output when a request names no limit. Leave them empty when unknown."),
     models.length
       ? el("table", {},
           el("tr", {}, ["Model", "Provider", "Accepts images", "Context", "Max output"].map((h) => el("th", {}, h))),
           models.map((m) => {
-            const limit = (value, min) => el("input", { type: "number", min, step: 1, value: value ?? "", placeholder: "unknown", disabled: !editable, onchange: () => setModelLimits(list, m, context.value, output.value) })
+            const own = editable && m.providerId !== null
+            const limit = (value, min) => el("input", { type: "number", min, step: 1, value: value ?? "", placeholder: "unknown", disabled: !own, onchange: () => setModelLimits(list, m, context.value, output.value) })
             const context = limit(m.context, 1024)
             const output = limit(m.output, 1)
             return el("tr", {},
               el("td", {}, m.id),
-              el("td", {}, m.provider),
+              el("td", {}, m.provider ?? el("span", { class: "muted" }, "Seyali")),
               el("td", {}, el("label", { class: "row" },
-                el("input", { type: "checkbox", checked: m.images, disabled: !editable, onchange: (event) => setImageInput(list, m, event.target.checked) }),
-                m.imagesSetByAdmin ? "set by an owner" : el("span", { class: "muted" }, "default"),
+                el("input", { type: "checkbox", checked: m.images, disabled: !own, onchange: (event) => setImageInput(list, m, event.target.checked) }),
+                m.providerId === null ? el("span", { class: "muted" }, "set by Seyali") : m.imagesSetByAdmin ? "set by an owner" : el("span", { class: "muted" }, "default"),
               )),
               el("td", {}, context),
               el("td", {}, output),
@@ -853,7 +867,10 @@ async function providers(main) {
   const serviceAccount = el("textarea", { placeholder: "Paste the service account's JSON key" })
   const prefix = el("input", { placeholder: "e.g. openai (optional)" })
   const modelList = el("textarea", { placeholder: "One model per line. Leave empty to use the provider's own list (not for Vertex AI)." })
-  const openaiFields = el("div", {}, field("Base URL", baseURL), field("API key", apiKey))
+  const customerHint = state.organization && state.organization.kind !== "internal"
+    ? el("p", { class: "muted" }, "Use the provider's public https:// address. Addresses on private networks, this console's host or Tailscale can't be used.")
+    : null
+  const openaiFields = el("div", {}, field("Base URL", baseURL), customerHint, field("API key", apiKey))
   const vertexFields = el("div", { hidden: true }, field("Google Cloud project ID", project), field("Location", vertexLocation), field("Service account key", serviceAccount))
   kind.addEventListener("change", () => {
     openaiFields.hidden = kind.value !== "openai"
@@ -875,14 +892,40 @@ async function providers(main) {
   )
 }
 
-function setOmitFields(provider) {
-  const answer = prompt(`Request fields ${provider.name} refuses, which Guard leaves out of every request to it (comma-separated). Leaving out stream_options stops token counts for streamed replies. Allowed: reasoning_effort, temperature, top_p, parallel_tool_calls, tool_choice, stream_options, max_tokens, max_completion_tokens, seed, stop, presence_penalty, frequency_penalty, logprobs, top_logprobs, response_format, user, verbosity`, provider.omitFields.join(", "))
-  if (answer === null) return
-  const omitFields = answer.split(",").map((item) => item.trim()).filter(Boolean)
-  return act(() => api("PATCH", `/providers/${provider.id}`, { omitFields }), omitFields.length ? `${provider.name} leaves out ${omitFields.join(", ")}` : `${provider.name} gets every field`)
+async function usableModels(main) {
+  const { models, notice } = await api("GET", "/providers/catalog")
+  const planLabel = PLAN_LABELS[state.organization.plan]
+  const tokens = (value) => (value === null ? el("span", { class: "muted" }, "unknown") : Number(value).toLocaleString())
+  const notes = (m) => [m.vetted ? "vetted access only" : null, m.premium ? "Premium seats only" : null].filter(Boolean).join(", ")
+  add(main,
+    el("p", { class: "muted" }, `Your organization uses the models Seyali offers on its plan. Seyali clients use ${location.origin}/v1 with their own key. Who may use each model is set in Agent & models. Connecting your own model endpoints is part of Enterprise.`),
+    notice ? el("p", { class: "muted" }, notice) : null,
+    el("h2", {}, planLabel ? `Models the ${planLabel} plan offers` : "Models your plan offers"),
+    models.length
+      ? el("table", {},
+          el("tr", {}, ["Model", "Accepts images", "Context", "Max output", ""].map((h) => el("th", {}, h))),
+          models.map((m) => el("tr", {},
+            el("td", {}, m.id),
+            el("td", {}, m.images ? "yes" : "no"),
+            el("td", {}, tokens(m.context)),
+            el("td", {}, tokens(m.output)),
+            el("td", { class: "muted" }, notes(m)),
+          )),
+        )
+      : el("p", { class: "muted" }, "No models are available to your organization right now."),
+  )
 }
 
-function setModelLimits(list, model, context, output) {
+const OMITTABLE = "reasoning_effort, temperature, top_p, parallel_tool_calls, tool_choice, stream_options, max_tokens, max_completion_tokens, seed, stop, presence_penalty, frequency_penalty, logprobs, top_logprobs, response_format, user, verbosity"
+
+function setOmitFields(provider, call = api) {
+  const answer = prompt(`Request fields ${provider.name} refuses, which Guard leaves out of every request to it (comma-separated). Leaving out stream_options stops token counts for streamed replies. Allowed: ${OMITTABLE}`, provider.omitFields.join(", "))
+  if (answer === null) return
+  const omitFields = answer.split(",").map((item) => item.trim()).filter(Boolean)
+  return act(() => call("PATCH", `/providers/${provider.id}`, { omitFields }), omitFields.length ? `${provider.name} leaves out ${omitFields.join(", ")}` : `${provider.name} gets every field`)
+}
+
+function setModelLimits(list, model, context, output, call = api) {
   const provider = list.find((p) => p.id === model.providerId)
   if (!provider) return
   const tokens = (value) => value.trim() === "" ? null : Number(value)
@@ -890,13 +933,13 @@ function setModelLimits(list, model, context, output) {
   const others = Object.fromEntries(Object.entries(provider.modelLimits).filter(([upstream]) => upstream !== model.upstream))
   const modelLimits = limits.context === null && limits.output === null ? others : { ...others, [model.upstream]: limits }
   const said = [limits.context === null ? null : `${limits.context} context`, limits.output === null ? null : `at most ${limits.output} output`].filter(Boolean).join(", ")
-  return act(() => api("PATCH", `/providers/${provider.id}`, { modelLimits }), said ? `${model.id}: ${said}` : `${model.id}: limits unknown`)
+  return act(() => call("PATCH", `/providers/${provider.id}`, { modelLimits }), said ? `${model.id}: ${said}` : `${model.id}: limits unknown`)
 }
 
-function setImageInput(list, model, images) {
+function setImageInput(list, model, images, call = api) {
   const provider = list.find((p) => p.id === model.providerId)
   if (!provider) return
-  return act(() => api("PATCH", `/providers/${provider.id}`, { imageInput: { ...provider.imageInput, [model.upstream]: images } }), images ? `${model.id} accepts images` : `${model.id} no longer gets images`)
+  return act(() => call("PATCH", `/providers/${provider.id}`, { imageInput: { ...provider.imageInput, [model.upstream]: images } }), images ? `${model.id} accepts images` : `${model.id} no longer gets images`)
 }
 
 async function libraryPage(main) {
@@ -1452,34 +1495,60 @@ async function customersPage(main) {
 }
 
 async function platformModelsPage(main) {
-  const { providers } = await staffApi("GET", "/providers")
+  const [{ providers }, { models, failures }] = await Promise.all([staffApi("GET", "/providers"), staffApi("GET", "/providers/catalog")])
   add(main,
-    el("p", { class: "muted" }, "Model providers offered to customer organizations through Seyali Guard. Customers see the models, never these addresses or keys. Each plan offers only the models its rules allow. ParaFrames' own providers are on the Model providers page."),
+    el("p", { class: "muted" }, "Model providers offered to customer organizations through Seyali Guard. Customers see the models, never these names, addresses, keys or failures. Each plan offers only the models its rules allow. ParaFrames' own providers are on the Model providers page."),
     el("table", {},
       el("tr", {}, ["Provider", "Endpoint", "Prefix", "Models", "State", ""].map((h) => el("th", {}, h))),
       providers.map((p) => el("tr", {},
         el("td", {}, p.name),
         el("td", { class: "muted" }, p.kind === "vertex" ? `${p.vertex.project} · ${p.vertex.location}` : p.baseURL),
         el("td", {}, p.prefix ? `${p.prefix}/` : ""),
-        el("td", {}, p.models.length ? p.models.join(", ") : el("span", { class: "muted" }, "listed by the provider")),
+        el("td", {}, p.models.length ? p.models.join(", ") : el("span", { class: "muted" }, "listed by the provider"),
+          p.omitFields.length ? el("div", { class: "muted" }, `Leaves out: ${p.omitFields.join(", ")}`) : null),
         el("td", {}, p.enabled ? el("span", { class: "chip ok" }, "on") : el("span", { class: "chip" }, "off")),
         el("td", { class: "row" },
           el("button", { onclick: () => act(async () => { const result = await staffApi("POST", `/providers/${p.id}/test`); toast(result.ok ? `${p.name}: ${result.models.length} models` : `${p.name}: ${result.message}`, !result.ok) }) }, "Test"),
           el("button", { onclick: () => act(() => staffApi("PATCH", `/providers/${p.id}`, { enabled: !p.enabled }), p.enabled ? "Provider turned off" : "Provider turned on") }, p.enabled ? "Turn off" : "Turn on"),
+          el("button", { onclick: () => setOmitFields(p, staffApi) }, "Refused fields"),
           el("button", { class: "danger", onclick: () => confirm(`Stop offering ${p.name} to customers?`) && act(() => staffApi("DELETE", `/providers/${p.id}`), "Provider removed") }, "Remove"),
         ),
       )),
     ),
+    failures.length ? el("p", { class: "muted" }, failures.map((f) => `${f.provider}: ${f.message}`).join(" · ")) : null,
+    el("h2", {}, "Models the providers offer"),
+    el("p", { class: "muted" }, "Before each plan's rules. Accepts images decides whether Seyali Agent sends pictures to that model. Context and Max output are the model's limits in tokens, which customers' apps plan their requests around; Guard lowers any request for more output than Max output to it. Leave them empty when unknown."),
+    models.length
+      ? el("table", {},
+          el("tr", {}, ["Model", "Provider", "Accepts images", "Context", "Max output"].map((h) => el("th", {}, h))),
+          models.map((m) => {
+            const limit = (value, min) => el("input", { type: "number", min, step: 1, value: value ?? "", placeholder: "unknown", onchange: () => setModelLimits(providers, m, context.value, output.value, staffApi) })
+            const context = limit(m.context, 1024)
+            const output = limit(m.output, 1)
+            return el("tr", {},
+              el("td", {}, m.id),
+              el("td", {}, m.provider),
+              el("td", {}, el("label", { class: "row" },
+                el("input", { type: "checkbox", checked: m.images, onchange: (event) => setImageInput(providers, m, event.target.checked, staffApi) }),
+                m.imagesSetByAdmin ? "set by staff" : el("span", { class: "muted" }, "default"),
+              )),
+              el("td", {}, context),
+              el("td", {}, output),
+            )
+          }),
+        )
+      : el("p", { class: "muted" }, "None yet. Add a provider below."),
   )
   const name = el("input", { placeholder: "e.g. ParaFrames models" })
-  const baseURL = el("input", { placeholder: "e.g. https://models.internal.example/v1" })
+  const baseURL = el("input", { placeholder: "e.g. http://127.0.0.1:8000/v1" })
   const apiKey = el("input", { type: "password" })
   const prefix = el("input", { placeholder: "optional" })
-  const models = el("textarea", { placeholder: "One model per line. Leave empty to use the provider's own list." })
+  const modelList = el("textarea", { placeholder: "One model per line. Leave empty to use the provider's own list." })
   add(main,
     el("h2", {}, "Offer a provider"),
-    field("Name", name), field("Base URL", baseURL), field("API key", apiKey), field("Prefix", prefix), field("Models", models),
-    el("div", { class: "row" }, el("button", { class: "primary", onclick: () => act(() => staffApi("POST", "/providers", { name: name.value, kind: "openai", baseURL: baseURL.value, apiKey: apiKey.value || null, prefix: prefix.value || null, models: lines(models.value) }), "Provider added") }, "Add")),
+    el("p", { class: "muted" }, "The base URL only has to be reachable from this console's own host, because Guard calls it and customers never do. For a model server on the same machine, use its local address, such as http://127.0.0.1:8000/v1. Never use this console's own address: Guard can't call itself."),
+    field("Name", name), field("Base URL", baseURL), field("API key", apiKey), field("Prefix", prefix), field("Models", modelList),
+    el("div", { class: "row" }, el("button", { class: "primary", onclick: () => act(() => staffApi("POST", "/providers", { name: name.value, kind: "openai", baseURL: baseURL.value, apiKey: apiKey.value || null, prefix: prefix.value || null, models: lines(modelList.value) }), "Provider added") }, "Add")),
   )
 }
 

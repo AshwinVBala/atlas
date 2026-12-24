@@ -10,6 +10,7 @@ import { audit } from "./events.ts"
 import { parseJson } from "./json.ts"
 import { allocatePorts, CgroupProbe, enforcement, killCgroup, placement, releasePorts, systemdRunArgs, type CgroupPlan, type PortPlan, type PortRange, type SandboxLimits, type SessionCgroup } from "./sandbox-cgroup.ts"
 import { LauncherDigest, launcherProblem, type LauncherRef } from "./sandbox-launcher.ts"
+import type { PortProtection, PortSpan } from "./sandbox-ports.ts"
 import { readSettings, updateSettings } from "./settings.ts"
 
 export const DEFAULT_FILE_SIZE_BYTES = 16 * 1024 ** 3
@@ -44,7 +45,7 @@ export type ToolboxManifest = z.infer<typeof ToolboxManifest>
 
 export type ToolboxState = { path: string; ready: boolean; manifest: ToolboxManifest | null; reason: string | null }
 
-export type SandboxHost = { launcher: LauncherRef; toolbox: string; probe: SandboxProbe; fileSizeBytes: number; maxAbi?: number; cgroup: CgroupPlan; limits: SandboxLimits; ports: PortPlan | null }
+export type SandboxHost = { launcher: LauncherRef; toolbox: string; probe: SandboxProbe; fileSizeBytes: number; maxAbi?: number; cgroup: CgroupPlan; limits: SandboxLimits; ports: PortPlan | null; protection?: PortProtection }
 
 export type SandboxPlan = { kind: "off" } | { kind: "on"; host: SandboxHost; toolbox: ToolboxState } | { kind: "blocked"; reason: string }
 
@@ -60,7 +61,7 @@ export type SandboxPolicy = {
   network?: "none"
   cgroup: { path: string; create: boolean }
   watch: string[]
-  ports?: { from: number; to: number; reserved: { from: number; to: number } }
+  ports?: { from: number; to: number; reserved: { from: number; to: number }; protected?: PortSpan[] }
 }
 
 export type SessionOptions = { network?: "open" | "none"; readable?: readonly string[]; limits?: Partial<SandboxLimits> }
@@ -143,6 +144,8 @@ export function effectiveAbi(host: SandboxHost) {
   return host.maxAbi ? Math.min(abi, host.maxAbi) : abi
 }
 
+const separatesPorts = (host: SandboxHost) => host.ports !== null && effectiveAbi(host) >= 4
+
 export function createSandbox(db: Db, host: SandboxHost | null) {
   const unusable = (): string | null => {
     if (!host) return null
@@ -153,6 +156,7 @@ export function createSandbox(db: Db, host: SandboxHost | null) {
   const plan = (): SandboxPlan => {
     const enabled = readSettings(db).sandbox.enabled
     if (enabled === false) return { kind: "off" }
+    if (host?.protection?.configError) return { kind: "blocked", reason: `The cloud sandbox cannot start runs: ${host.protection.configError}` }
     if (!host) return enabled ? { kind: "blocked", reason: "The cloud sandbox is on, but this console was started without it." } : { kind: "off" }
     const problem = unusable()
     if (problem) return enabled ? { kind: "blocked", reason: `The cloud sandbox is on, but this host cannot run it: ${problem}` } : { kind: "off" }
@@ -173,7 +177,9 @@ export function createSandbox(db: Db, host: SandboxHost | null) {
       const ways = enforcement(host.cgroup)
       for (const [limit, way] of Object.entries(ways)) if (way.startsWith("not ")) warnings.push(`${limit}: ${way}`)
     }
-    if (host && probe?.ok && effectiveAbi(host) < 4) warnings.push("Landlock ABI 4 is needed to keep each run to its own TCP ports; this host's runs may bind and reach any port.")
+    if (host && probe?.ok && effectiveAbi(host) < 4) warnings.push("Landlock ABI 4 is needed to keep each run to its own TCP ports; this host's runs may bind and reach any port, protected ports included.")
+    const guarded = host?.protection ? host.protection.now() : null
+    if (guarded) warnings.push(...guarded.warnings)
     return {
       setting: readSettings(db).sandbox.enabled,
       state: current.kind,
@@ -187,6 +193,7 @@ export function createSandbox(db: Db, host: SandboxHost | null) {
       cgroup: host ? { kind: host.cgroup.kind, root: host.cgroup.kind === "none" ? null : host.cgroup.root, controllers: host.cgroup.controllers, reason: host.cgroup.kind === "none" ? host.cgroup.reason : null } : null,
       limits: host ? { ...host.limits, fileSizeBytes: host.fileSizeBytes, enforcement: enforcement(host.cgroup) } : null,
       ports: host?.ports && effectiveAbi(host) >= 4 ? host.ports : null,
+      protectedPorts: host?.protection ? { ports: guarded?.ports ?? [], enforced: Boolean(probe?.ok) && separatesPorts(host), error: host.protection.configError } : null,
       warnings,
       toolbox: host ? toolboxState(host.toolbox) : null,
     }
@@ -288,7 +295,7 @@ export function sandboxEnv(layout: SessionLayout, toolbox: ToolboxState) {
   }
 }
 
-export type SessionPlacement = { cgroup: { path: string; create: boolean }; ports: PortRange | null; limits: SandboxLimits }
+export type SessionPlacement = { cgroup: { path: string; create: boolean }; ports: PortRange | null; limits: SandboxLimits; protectedPorts?: readonly PortSpan[] }
 
 export function sessionPolicy(host: SandboxHost, toolbox: ToolboxState, layout: SessionLayout, argv: readonly string[], env: Record<string, string>, options: SessionOptions, place: SessionPlacement): SandboxPolicy {
   const [bin, ...args] = argv
@@ -315,7 +322,7 @@ export function sessionPolicy(host: SandboxHost, toolbox: ToolboxState, layout: 
     ...(options.network === "none" ? { network: "none" as const } : {}),
     cgroup: place.cgroup,
     watch: layout.writable,
-    ...(place.ports ? { ports: { from: place.ports.from, to: place.ports.to, reserved: place.ports.reserved } } : {}),
+    ...(place.ports ? { ports: { from: place.ports.from, to: place.ports.to, reserved: place.ports.reserved, ...(place.protectedPorts?.length ? { protected: place.protectedPorts.map(({ from, to }) => ({ from, to })) } : {}) } } : {}),
   }
 }
 
@@ -330,12 +337,14 @@ export async function sessionCommand(plan: SandboxPlan, layout: SessionLayout, a
   const unit = `seyali-sbx-${randomBytes(8).toString("hex")}`
   const place = placement(host.cgroup, unit)
   if (!place) throw new SandboxUnavailable(host.cgroup.kind === "none" ? host.cgroup.reason : "The cloud sandbox has no cgroup for this run.")
-  const wantsPorts = options.network !== "none" && host.ports !== null && effectiveAbi(host) >= 4
-  const ports = wantsPorts && host.ports ? allocatePorts(host.ports) : null
+  if (host.protection?.configError) throw new SandboxUnavailable(host.protection.configError)
+  const wantsPorts = options.network !== "none" && separatesPorts(host)
+  const protectedPorts = wantsPorts && host.protection ? (await host.protection.current()).ports : []
+  const ports = wantsPorts && host.ports ? allocatePorts(host.ports, protectedPorts) : null
   if (wantsPorts && !ports) throw new SandboxUnavailable("Every port range for cloud runs is in use. Wait for a run to finish.")
   const limits = { ...host.limits, ...options.limits }
   try {
-    const policy = sessionPolicy(host, plan.toolbox, layout, argv, env, options, { cgroup: { path: place.path, create: place.create }, ports, limits })
+    const policy = sessionPolicy(host, plan.toolbox, layout, argv, env, options, { cgroup: { path: place.path, create: place.create }, ports, limits, protectedPorts })
     await writeFile(layout.policy, JSON.stringify(policy, null, 2), { mode: 0o600 })
   } catch (error) {
     releasePorts(ports)

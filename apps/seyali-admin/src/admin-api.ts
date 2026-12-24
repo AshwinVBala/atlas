@@ -39,14 +39,16 @@ import {
   type Authenticated,
   type Permission,
 } from "./identity.ts"
-import { deletePolicy, effectiveAgentPolicy, effectiveModelAccess, effectiveRetention, readPolicy, writePolicy } from "./policy.ts"
+import { deletePolicy, effectiveAgentPolicy, effectiveModelAccess, effectiveRetention, globMatch, ModelPolicySchema, readPolicy, writePolicy } from "./policy.ts"
+import { isRestricted } from "./cyber-grants.ts"
 import { ipAllowed, readSettings, redactSettings, updateSettings } from "./settings.ts"
 import { budgetStates, createBudget, deleteBudget, listBudgets } from "./spend.ts"
 import { adminConnectionJson, ConnectorError, createConnection, deleteConnection, listConnections, setEnabled, setSharedSecret } from "./connectors.ts"
 import { ArtifactError, deleteArtifact, isArtifactPlugin, listArtifacts, pluginOf, revisionCounts, savedRowCount } from "./artifacts.ts"
 import { accessJson, addGrant, createPlugin, currentFiles, LibraryError, objectJson, objectModels, objectsOf, pluginJson, removeGrant, setModels, setStatus, updateObject, visiblePlugins } from "./library.ts"
 import { builtinCatalog, BuiltinName, installBuiltinSkill } from "./builtin-skills.ts"
-import { catalog, createProvider, deleteProvider, getProvider, listProviders, ProviderError, providerCatalog, redactProvider, updateProvider, warmCatalog } from "./providers.ts"
+import { catalog, checkOwnProvider, createProvider, deleteProvider, getProvider, isPlatformProvider, listProviders, logEgressRefusal, mergeProviderPatch, ProviderError, providerCatalog, providerFetcher, ProviderSchema, redactProvider, updateProvider, visibleFailures, warmCatalog } from "./providers.ts"
+import { EgressError, REFUSED_ADDRESS } from "./egress.ts"
 import { adminAutomation, adminOverview, allRunners, AutomationRequestError, cancelRun, getAutomation, getRun, getRunner, setActive } from "./automations.ts"
 import { HandoffError } from "./handoff.ts"
 import { allDevices, removeDevice } from "./push.ts"
@@ -97,6 +99,10 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
     if (error instanceof SyntaxError) return c.json({ error: "The request body is not JSON" }, 400)
     if (error instanceof RequestError) return c.json({ error: error.message }, error.status)
     if (error instanceof ProviderError) return c.json({ error: error.message }, error.status)
+    if (error instanceof EgressError) {
+      logEgressRefusal(db, error, { during: "provider saved", path: c.req.path })
+      return c.json({ error: REFUSED_ADDRESS }, 400)
+    }
     if (error instanceof LibraryError) return c.json({ error: error.message }, error.status)
     if (error instanceof ArtifactError) return c.json({ error: error.message }, error.status)
     if (error instanceof ConnectorError) return c.json({ error: error.message }, error.status)
@@ -140,7 +146,7 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
     return c.json({
       member,
       permissions: [...permissionsOf(db, member)],
-      organization: { id: orgIdOf(db), kind: tenant?.kind ?? "internal", plan: tenant?.plan() ?? null, locked: tenant?.lockedSettings() ?? [] },
+      organization: { id: orgIdOf(db), kind: tenant?.kind ?? "internal", plan: tenant?.plan() ?? null, locked: tenant?.lockedSettings() ?? [], ownProviders: outboundAllowed(db) },
       capabilities: cyberCapabilities(db, member),
     })
   })
@@ -182,22 +188,46 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
     return c.json(redactSettings(next))
   })
 
-  app.get("/providers", can("models.manage"), (c) => c.json({ providers: listProviders(db).map(redactProvider) }))
+  app.get("/providers", can("models.manage"), ownProviders, (c) => c.json({ providers: listProviders(db).map(redactProvider) }))
   app.get("/providers/catalog", can("models.manage"), async (c) => {
     const { entries, failures } = await catalog(db, fetcher)
+    const { failures: shown, notice } = visibleFailures(failures)
+    if (!outboundAllowed(db)) {
+      const rules = readPolicy(db, "models", { type: "org" }) ?? ModelPolicySchema.parse({})
+      const allow = rules.allow.length ? rules.allow : ["*"]
+      const settings = readSettings(db)
+      const usable = entries.filter((entry) => allow.some((pattern) => globMatch(pattern, entry.id)) && !rules.deny.some((pattern) => globMatch(pattern, entry.id)))
+      return c.json({
+        ownProviders: false,
+        models: usable.map((entry) => ({ id: entry.id, images: entry.images, context: entry.limits.context, output: entry.limits.output, premium: rules.premium.some((pattern) => globMatch(pattern, entry.id)), vetted: isRestricted(settings, entry.id) })),
+        failures: [],
+        notice,
+      })
+    }
     return c.json({
-      models: entries.map((entry) => ({ id: entry.id, provider: entry.provider.name, providerId: entry.provider.id, upstream: entry.upstream, images: entry.images, imagesSetByAdmin: entry.imagesSetByAdmin, context: entry.limits.context, output: entry.limits.output })),
-      failures,
+      ownProviders: true,
+      models: entries.map((entry) => {
+        const platform = isPlatformProvider(db, entry.provider)
+        return { id: entry.id, provider: platform ? null : entry.provider.name, providerId: platform ? null : entry.provider.id, upstream: entry.upstream, images: entry.images, imagesSetByAdmin: entry.imagesSetByAdmin, context: entry.limits.context, output: entry.limits.output }
+      }),
+      failures: shown.map((failure) => ({ provider: failure.provider, message: failure.message })),
+      notice,
     })
   })
   app.post("/providers", can("owners.manage"), ownProviders, async (c) => {
-    const provider = createProvider(db, await c.req.json())
+    const config = ProviderSchema.parse(await c.req.json())
+    await checkOwnProvider(db, config)
+    const provider = createProvider(db, config)
     log(c, "provider.created", provider.name, { id: provider.id, kind: provider.kind, baseURL: provider.baseURL, prefix: provider.prefix })
     void warmCatalog(db, fetcher).catch(() => undefined)
     return c.json({ provider: redactProvider(provider) }, 201)
   })
   app.patch("/providers/:id", can("owners.manage"), ownProviders, async (c) => {
-    const provider = updateProvider(db, c.req.param("id"), await c.req.json())
+    const patch: unknown = await c.req.json()
+    const current = getProvider(db, c.req.param("id"))
+    if (!current) return c.json({ error: "No such provider" }, 404)
+    await checkOwnProvider(db, mergeProviderPatch(current, patch))
+    const provider = updateProvider(db, current.id, patch)
     log(c, "provider.updated", provider.name, { id: provider.id, enabled: provider.enabled, imageInput: provider.imageInput, modelLimits: provider.modelLimits, omitFields: provider.omitFields })
     void warmCatalog(db, fetcher).catch(() => undefined)
     return c.json({ provider: redactProvider(provider) })
@@ -208,13 +238,17 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
     log(c, "provider.deleted", provider.name, { id: provider.id })
     return c.body(null, 204)
   })
-  app.post("/providers/:id/test", can("models.manage"), async (c) => {
+  app.post("/providers/:id/test", can("models.manage"), ownProviders, async (c) => {
     const provider = getProvider(db, c.req.param("id"))
     if (!provider) return c.json({ error: "No such provider" }, 404)
     try {
-      const entries = await providerCatalog(provider, fetcher)
+      const entries = await providerCatalog(provider, providerFetcher(db, provider, fetcher))
       return c.json({ ok: true, models: entries.map((entry) => entry.id) })
     } catch (failure) {
+      if (failure instanceof EgressError) {
+        logEgressRefusal(db, failure, { providerId: provider.id, during: "test" })
+        return c.json({ ok: false, message: REFUSED_ADDRESS })
+      }
       return c.json({ ok: false, message: failure instanceof Error ? failure.message : String(failure) })
     }
   })
