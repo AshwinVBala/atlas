@@ -10,7 +10,6 @@ import { FirebaseTokenError, googleCerts, verifyFirebaseToken, type CertSource, 
 import type { NodeBindings } from "./http.ts"
 import {
   authenticate,
-  createMember,
   emailDomain,
   findMemberByEmail,
   getMember,
@@ -24,6 +23,7 @@ import {
   permissionsOf,
   type Authenticated,
 } from "./identity.ts"
+import { createMemberByRule } from "./domain-rules.ts"
 import { hashSecret } from "./ids.ts"
 import { many } from "./json.ts"
 import { PLAN_RULES, SIGN_UP_PLAN } from "./plans.ts"
@@ -367,7 +367,9 @@ export function accountRoutes(platform: Platform, runtimeFor: Runtimes, options:
     if (tooMany) return tooMany
     const input = z.object({ email: z.string().trim().toLowerCase().email().max(254), role: z.enum(["member", "admin"]).default("member") }).parse(await c.req.json())
     const settings = readSettings(runtime.db)
-    const member = findMemberByEmail(runtime.db, input.email) ?? createMember(runtime.db, { email: input.email, role: input.role }, settings.domains)
+    const member =
+      findMemberByEmail(runtime.db, input.email) ??
+      createMemberByRule(runtime.db, { email: input.email, role: input.role }, settings.domains, { via: "invite", actor: auth.member.email, ip: ipOf(c) })
     audit(runtime.db, { actor: auth.member.email, action: "member.invited", target: member.email, detail: { role: member.role } })
     const sent = options.firebase ? await sendSignInLink(options.firebase, input.email, `https://${platform.publicHost}/account/sign-in`, fetcher) : false
     return c.json({ member: { id: member.id, email: member.email, role: member.role }, emailed: sent }, 201)

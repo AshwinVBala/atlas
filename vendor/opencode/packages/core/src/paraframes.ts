@@ -277,15 +277,48 @@ export function providerDocument(
 }
 
 /** What an organization's Seyali Admin Console may decide for the agent. Providers and integrations stay compiled in. */
-const ORGANIZATION_ACTIONS = new Set(["tool.use", "experimental.tool.auto", "mcp.use"])
+const ORGANIZATION_ACTIONS = new Set(["tool.use", "experimental.tool.auto", "mcp.use", "command.use"])
+
+/** A slash command the console gives this member: a prompt, optionally run on one of the `paraframes` models. */
+export interface OrganizationCommand {
+  readonly template: string
+  readonly description?: string
+  readonly model?: string
+}
 
 export interface OrganizationPolicy {
   readonly policies: readonly { readonly action: string; readonly resource: string; readonly effect: "allow" | "deny" }[]
   readonly defaultModel: string | null
   readonly connectorDomains: readonly string[]
+  readonly commands: Readonly<Record<string, OrganizationCommand>>
 }
 
-/** The console's answer, keeping only statements an organization may set. Undefined when it is not a policy. */
+const COMMAND_NAME = /^[a-z][a-z0-9-]{0,63}$/
+const COMMAND_TEMPLATE_MAX = 50_000
+const COMMAND_DESCRIPTION_MAX = 500
+const COMMANDS_MAX = 20
+
+/**
+ * The commands in the console's answer. A command names only a template, a description and a `paraframes` model, and
+ * its template runs no shell command.
+ */
+function organizationCommands(value: unknown): Record<string, OrganizationCommand> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return {}
+  const entries = Object.entries(value).flatMap(([name, item]: [string, unknown]): [string, OrganizationCommand][] => {
+    if (!COMMAND_NAME.test(name) || typeof item !== "object" || item === null) return []
+    const { template, description, model } = item as Record<string, unknown>
+    if (typeof template !== "string" || !template.trim() || template.length > COMMAND_TEMPLATE_MAX) return []
+    // A template's !`command` would run on this machine when the command is used, before any permission prompt.
+    if (template.includes("!`")) return []
+    if (description !== undefined && (typeof description !== "string" || description.length > COMMAND_DESCRIPTION_MAX))
+      return []
+    if (model !== undefined && (typeof model !== "string" || !/^paraframes\/[^/#\s]+$/.test(model))) return []
+    return [[name, { template, ...(description ? { description } : {}), ...(model ? { model } : {}) }]]
+  })
+  return Object.fromEntries(entries.slice(0, COMMANDS_MAX))
+}
+
+/** The console's answer, keeping only statements and commands an organization may set. Undefined when it is not a policy. */
 export function parseOrganizationPolicy(body: unknown): OrganizationPolicy | undefined {
   if (typeof body !== "object" || body === null || !("policies" in body) || !Array.isArray(body.policies)) return undefined
   const policies = body.policies.flatMap((item: unknown): OrganizationPolicy["policies"] => {
@@ -302,7 +335,8 @@ export function parseOrganizationPolicy(body: unknown): OrganizationPolicy | und
           typeof domain === "string" && /^[a-z0-9.-]+$/i.test(domain.trim()) ? [domain.trim().toLowerCase()] : [],
         )
       : []
-  return { policies, defaultModel: model, connectorDomains: connectors }
+  const commands = organizationCommands("commands" in body ? body.commands : undefined)
+  return { policies, defaultModel: model, connectorDomains: connectors, commands }
 }
 
 export interface PolicyCache {

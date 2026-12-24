@@ -12,7 +12,6 @@ import {
   assignRole,
   authenticate,
   createGroup,
-  createMember,
   deleteGroup,
   deleteRole,
   getGroup,
@@ -57,6 +56,8 @@ import { SESSION_COOKIE } from "./sso.ts"
 import { systemResolver, type TxtResolver } from "./cyber-access.ts"
 import { cyberReviewRoutes, vettedAccessRoutes } from "./cyber-api.ts"
 import { planRules } from "./plans.ts"
+import { cyberCapabilities } from "./report-command.ts"
+import { createMemberByRule, describeDomainRules, removeDomainRule, saveDomainRule } from "./domain-rules.ts"
 import { isCustomerOrg, orgIdOf, outboundAllowed, tenantOf } from "./tenant.ts"
 
 type Env = { Bindings: NodeBindings; Variables: { auth: Authenticated; ip: string } }
@@ -84,6 +85,7 @@ const SETTINGS_PERMISSION: Record<string, Permission> = {
   remoteSessions: "security.manage",
   handoff: "security.manage",
   sandbox: "security.manage",
+  domainRules: "members.manage",
 }
 
 export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = fetch, resolver: TxtResolver = systemResolver) {
@@ -135,7 +137,12 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
   app.get("/me", (c) => {
     const { member } = c.get("auth")
     const tenant = tenantOf(db)
-    return c.json({ member, permissions: [...permissionsOf(db, member)], organization: { id: orgIdOf(db), kind: tenant?.kind ?? "internal", plan: tenant?.plan() ?? null, locked: tenant?.lockedSettings() ?? [] } })
+    return c.json({
+      member,
+      permissions: [...permissionsOf(db, member)],
+      organization: { id: orgIdOf(db), kind: tenant?.kind ?? "internal", plan: tenant?.plan() ?? null, locked: tenant?.lockedSettings() ?? [] },
+      capabilities: cyberCapabilities(db, member),
+    })
   })
 
   const customer = isCustomerOrg(db)
@@ -330,9 +337,21 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
       .object({ email: z.string(), name: z.string().optional(), role: z.enum(["owner", "admin", "member"]).optional(), seatTier: z.enum(["standard", "premium"]).optional() })
       .parse(await c.req.json())
     if (input.role === "owner" && c.get("auth").member.role !== "owner") return c.json({ error: "Only an owner can add an owner" }, 403)
-    const member = createMember(db, input, readSettings(db).domains)
+    const member = createMemberByRule(db, input, readSettings(db).domains, { via: "invite", actor: c.get("auth").member.email, ip: c.get("ip") })
     log(c, "member.created", member.email, { role: member.role, seatTier: member.seat_tier })
     return c.json({ member }, 201)
+  })
+  app.get("/domain-rules", can("members.read"), (c) => c.json({ rules: describeDomainRules(db) }))
+  app.put("/domain-rules/:domain", can("members.manage"), async (c) => {
+    const rule = saveDomainRule(db, c.req.param("domain"), await c.req.json())
+    log(c, "domain_rule.saved", rule.domain, { groupIds: rule.groupIds, seat: rule.seat })
+    return c.json({ rules: describeDomainRules(db) })
+  })
+  app.delete("/domain-rules/:domain", can("members.manage"), (c) => {
+    const domain = c.req.param("domain").trim().toLowerCase()
+    if (!removeDomainRule(db, domain)) return c.json({ error: `No rule for ${domain}` }, 404)
+    log(c, "domain_rule.removed", domain)
+    return c.json({ rules: describeDomainRules(db) })
   })
   app.patch("/members/:id", can("members.manage"), async (c) => {
     const patch = z

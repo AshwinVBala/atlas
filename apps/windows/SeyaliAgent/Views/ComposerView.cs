@@ -28,7 +28,7 @@ public sealed partial class ComposerView : UserControl
     private readonly Border card = new() { CornerRadius = new CornerRadius(18), BorderThickness = new Thickness(1), AllowDrop = true };
     private readonly TextBox editor = new()
     {
-        PlaceholderText = "Describe your task...", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, FontSize = 14,
+        PlaceholderText = ComposerSuggestions.Placeholder, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, FontSize = 14,
         BorderThickness = new Thickness(0), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), Padding = new Thickness(16, 14, 16, 8),
         MaxHeight = 12 * 20 + 24,
     };

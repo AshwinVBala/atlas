@@ -218,15 +218,15 @@ function usageTable(rows, label) {
 }
 
 async function members(main) {
-  const [{ members: list }, { groups: allGroups }] = await Promise.all([api("GET", "/members"), api("GET", "/groups")])
+  const [{ members: list }, { groups: allGroups }, { rules }] = await Promise.all([api("GET", "/members"), api("GET", "/groups"), api("GET", "/domain-rules")])
   const groupName = new Map(allGroups.map((group) => [group.id, group.name]))
   const manage = can("members.manage")
   const email = el("input", { type: "email", placeholder: "name@company.com" })
   const role = el("select", {}, ["member", "admin", ...(can("owners.manage") ? ["owner"] : [])].map((value) => el("option", { value }, value)))
-  const tier = el("select", {}, ["standard", "premium"].map((value) => el("option", { value }, value)))
+  const tier = el("select", { "aria-label": "Seat" }, el("option", { value: "" }, "seat by domain rule"), ["standard", "premium"].map((value) => el("option", { value }, value)))
   add(main, 
     lock("members.manage") ??
-      el("div", { class: "row" }, email, role, tier, el("button", { class: "primary", onclick: () => act(() => api("POST", "/members", { email: email.value, role: role.value, seatTier: tier.value }), "Member added") }, "Add member")),
+      el("div", { class: "row" }, email, role, tier, el("button", { class: "primary", onclick: () => act(() => api("POST", "/members", { email: email.value, role: role.value, ...(tier.value ? { seatTier: tier.value } : {}) }), "Member added") }, "Add member")),
     el(
       "table",
       {},
@@ -253,6 +253,45 @@ async function members(main) {
         ),
       ),
     ),
+    domainRules(rules, allGroups, manage),
+  )
+}
+
+function domainRules(rules, allGroups, manage) {
+  const domain = el("input", { placeholder: "guest.company.com", "aria-label": "Email domain" })
+  const boxes = allGroups.map((group) => ({ id: group.id, box: el("input", { type: "checkbox", value: group.id }), name: group.name }))
+  const seat = el("select", { "aria-label": "Seat" }, ["standard", "premium"].map((value) => el("option", { value }, value)))
+  const save = () => act(() => api("PUT", `/domain-rules/${encodeURIComponent(domain.value.trim())}`, { groups: boxes.filter((item) => item.box.checked).map((item) => item.id), seat: seat.value }), "Rule saved")
+  return el(
+    "section",
+    {},
+    el("h2", {}, "Domain rules"),
+    el("p", { class: "muted" }, "Someone who joins from one of these exact email domains, by single sign-on or an invitation, starts in these groups with this seat. People already here never move, and you can still change anyone afterwards."),
+    rules.length
+      ? el(
+          "table",
+          {},
+          el("tr", {}, ["Domain", "Groups", "Seat", ""].map((h) => el("th", {}, h))),
+          rules.map((rule) =>
+            el(
+              "tr",
+              {},
+              el("td", {}, rule.domain),
+              el("td", {}, rule.groups.length ? rule.groups.map((group) => el("span", { class: group.name ? "chip" : "chip bad" }, group.name ?? "deleted group")) : el("span", { class: "muted" }, "none")),
+              el("td", {}, rule.seat),
+              el("td", {}, manage ? el("button", { class: "danger", onclick: () => confirm(`Stop placing people from ${rule.domain}? People already here keep their groups and seat.`) && act(() => api("DELETE", `/domain-rules/${encodeURIComponent(rule.domain)}`), "Rule removed") }, "Remove") : null),
+            ),
+          ),
+        )
+      : el("p", { class: "muted" }, "No domain rules. New people start with no groups and a standard seat."),
+    manage
+      ? el(
+          "div",
+          {},
+          el("div", { class: "row" }, domain, seat, el("button", { class: "primary", onclick: save }, "Save rule")),
+          boxes.length ? el("div", { class: "row" }, boxes.map((item) => el("label", { class: "row" }, item.box, item.name))) : el("p", { class: "muted" }, "Create groups under Groups to place people in them."),
+        )
+      : null,
   )
 }
 

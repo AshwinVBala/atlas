@@ -1,8 +1,10 @@
 import assert from "node:assert/strict"
 import { createHash, generateKeyPairSync, sign } from "node:crypto"
 import { test } from "node:test"
-import { issueKey } from "../src/identity.ts"
-import { updateSettings } from "../src/settings.ts"
+import { domainsCommand } from "../src/domain-cli.ts"
+import { listAudit } from "../src/events.ts"
+import { createGroup, createMember, issueKey } from "../src/identity.ts"
+import { readSettings, updateSettings } from "../src/settings.ts"
 import { signInRefusal } from "../src/sso.ts"
 import { setup, type Setup } from "./helpers.ts"
 
@@ -197,4 +199,123 @@ test("SCIM provisions, deactivates, and removes people and groups the way Okta a
   assert.equal((await scim("GET", `/Users/${other.id}`)).status, 404)
   const actions = ((await (await t.admin("GET", "/audit")).json()) as { data: { action: string; actor: string }[] }).data
   assert.ok(actions.some((row) => row.action === "scim.user.deactivated" && row.actor === "scim:owner@paraframes.org"))
+})
+
+type MemberRow = { id: string; email: string; seat_tier: string; groups: string[] }
+
+async function membersOf(t: Setup) {
+  const body = (await (await t.admin("GET", "/members")).json()) as { members: MemberRow[] }
+  return new Map(body.members.map((member) => [member.email, member]))
+}
+
+function rulesSetup() {
+  const t = setup()
+  updateSettings(t.db, { domains: ["paraframes.org", "intern.paraframes.org", "guest.paraframes.org"] })
+  const guests = createGroup(t.db, { name: "Guests" })
+  const interns = createGroup(t.db, { name: "Interns" })
+  return { t, guests, interns }
+}
+
+test("domain rules place people who first join by single sign-on or invitation, and never move existing members", async () => {
+  const { t, guests, interns } = rulesSetup()
+  const earlier = createMember(t.db, { email: "earlier@guest.paraframes.org" }, [])
+  const plain = createMember(t.db, { email: "plain@paraframes.org" }, [])
+  const plainSession = issueKey(t.db, { memberId: plain.id, kind: "session", name: "console" }).secret
+  assert.equal((await t.admin("PUT", "/domain-rules/guest.paraframes.org", { groups: ["Guests"], seat: "standard" }, plainSession)).status, 403, "editing rules needs members.manage")
+  assert.equal((await t.admin("PUT", "/domain-rules/guest.paraframes.org", { groups: ["Guests"], seat: "standard" })).status, 200)
+  assert.equal((await t.admin("PUT", "/domain-rules/Intern.ParaFrames.org", { groups: [interns.id], seat: "premium" })).status, 200)
+  assert.equal((await t.admin("PUT", "/domain-rules/guest.paraframes.org", { groups: ["Nobody"], seat: "standard" })).status, 404, "a rule names groups that exist")
+  assert.equal((await t.admin("PUT", "/domain-rules/not a domain", { groups: [], seat: "standard" })).status, 400)
+  const listed = (await (await t.admin("GET", "/domain-rules")).json()) as { rules: { domain: string; seat: string; groups: { name: string | null }[] }[] }
+  assert.deepEqual(
+    listed.rules.map((rule) => [rule.domain, rule.groups.map((group) => group.name), rule.seat]),
+    [
+      ["guest.paraframes.org", ["Guests"], "standard"],
+      ["intern.paraframes.org", ["Interns"], "premium"],
+    ],
+  )
+
+  const idp = fakeIdp(t)
+  idp.state.email = "visitor@guest.paraframes.org"
+  assert.equal((await idp.signIn()).status, 302)
+  idp.state.email = "earlier@guest.paraframes.org"
+  assert.equal((await idp.signIn()).status, 302)
+  idp.state.email = "someone@paraframes.org"
+  assert.equal((await idp.signIn()).status, 302)
+  assert.equal((await t.admin("POST", "/members", { email: "new@intern.paraframes.org" })).status, 201)
+  assert.equal((await t.admin("POST", "/members", { email: "chosen@intern.paraframes.org", seatTier: "standard" })).status, 201)
+
+  let people = await membersOf(t)
+  const placed = (email: string) => [people.get(email)?.groups, people.get(email)?.seat_tier]
+  assert.deepEqual(placed("visitor@guest.paraframes.org"), [[guests.id], "standard"], "single sign-on applies the rule")
+  assert.deepEqual(placed("new@intern.paraframes.org"), [[interns.id], "premium"], "an invitation applies the rule")
+  assert.deepEqual(placed("chosen@intern.paraframes.org"), [[interns.id], "standard"], "a seat the admin chose wins over the rule's")
+  assert.deepEqual(placed(earlier.email), [[], "standard"], "an existing member is never moved")
+  assert.deepEqual(placed("someone@paraframes.org"), [[], "standard"], "the parent domain has no rule: the match is exact")
+
+  const intern = people.get("new@intern.paraframes.org")
+  assert.equal((await t.admin("PATCH", `/members/${intern?.id}`, { seatTier: "standard" })).status, 200)
+  assert.equal((await t.admin("PUT", `/groups/${interns.id}/members`, { members: [] })).status, 200)
+  people = await membersOf(t)
+  assert.deepEqual(placed("new@intern.paraframes.org"), [[], "standard"], "admins move people afterwards as before")
+
+  const entries = listAudit(t.db)
+  const placements = entries.filter((row) => row.action === "member.placed_by_domain_rule")
+  assert.deepEqual(
+    placements.map((row) => [row.target, row.detail]).sort(),
+    [
+      ["chosen@intern.paraframes.org", { domain: "intern.paraframes.org", groups: ["Interns"], seat: "standard", via: "invite" }],
+      ["new@intern.paraframes.org", { domain: "intern.paraframes.org", groups: ["Interns"], seat: "premium", via: "invite" }],
+      ["visitor@guest.paraframes.org", { domain: "guest.paraframes.org", groups: ["Guests"], seat: "standard", via: "sso" }],
+    ].sort(),
+  )
+  assert.ok(entries.some((row) => row.action === "domain_rule.saved" && row.target === "intern.paraframes.org"))
+
+  assert.equal((await t.admin("DELETE", "/domain-rules/guest.paraframes.org")).status, 200)
+  assert.equal((await t.admin("DELETE", "/domain-rules/guest.paraframes.org")).status, 404)
+  assert.ok(listAudit(t.db).some((row) => row.action === "domain_rule.removed" && row.target === "guest.paraframes.org"))
+})
+
+test("a group deleted after its rule was made is skipped with an audit note, and sign-in still works", async () => {
+  const { t, guests } = rulesSetup()
+  const helpers = createGroup(t.db, { name: "Helpers" })
+  assert.equal((await t.admin("PUT", "/domain-rules/guest.paraframes.org", { groups: ["Guests", "Helpers"], seat: "premium" })).status, 200)
+  assert.equal((await t.admin("DELETE", `/groups/${helpers.id}`)).status, 204)
+  const listed = (await (await t.admin("GET", "/domain-rules")).json()) as { rules: { groups: { id: string; name: string | null }[] }[] }
+  assert.deepEqual(listed.rules[0]?.groups, [{ id: guests.id, name: "Guests" }, { id: helpers.id, name: null }], "the console shows the deleted group")
+
+  const idp = fakeIdp(t)
+  idp.state.email = "visitor@guest.paraframes.org"
+  assert.equal((await idp.signIn()).status, 302, "sign-in does not fail")
+  const visitor = (await membersOf(t)).get("visitor@guest.paraframes.org")
+  assert.deepEqual([visitor?.groups, visitor?.seat_tier], [[guests.id], "premium"])
+  const missing = listAudit(t.db).filter((row) => row.action === "domain_rule.group_missing")
+  assert.deepEqual(missing.map((row) => [row.target, row.detail]), [["visitor@guest.paraframes.org", { domain: "guest.paraframes.org", groupId: helpers.id, via: "sso" }]])
+})
+
+test("the domains command adds, lists and removes rules, and the audit log records each", () => {
+  const { t, interns } = rulesSetup()
+  assert.equal(domainsCommand(t.db, ["rule", "add", "intern.paraframes.org", "--group", "Interns", "--seat", "standard"]), 0)
+  assert.equal(domainsCommand(t.db, ["rule", "add", "guest.paraframes.org", "--group", "Guests", "--group", "Interns", "--seat", "premium"]), 0)
+  assert.equal(domainsCommand(t.db, ["rule", "add", "guest.paraframes.org", "--group", "Nobody", "--seat", "standard"]), 1, "an unknown group")
+  assert.equal(domainsCommand(t.db, ["rule", "add", "guest.paraframes.org", "--group", "Guests", "--seat", "gold"]), 1, "an unknown seat")
+  assert.equal(domainsCommand(t.db, ["rule", "add", "not a domain", "--seat", "standard"]), 1)
+  assert.equal(domainsCommand(t.db, ["rule", "list"]), 0)
+  assert.deepEqual(
+    readSettings(t.db).domainRules.map((rule) => [rule.domain, rule.groupIds.length, rule.seat]),
+    [
+      ["guest.paraframes.org", 2, "premium"],
+      ["intern.paraframes.org", 1, "standard"],
+    ],
+  )
+  assert.equal(readSettings(t.db).domainRules.find((rule) => rule.domain === "intern.paraframes.org")?.groupIds[0], interns.id)
+  assert.equal(domainsCommand(t.db, ["rule", "remove", "guest.paraframes.org"]), 0)
+  assert.equal(domainsCommand(t.db, ["rule", "remove", "guest.paraframes.org"]), 1)
+  assert.equal(domainsCommand(t.db, ["rules"]), 1)
+  const actions = listAudit(t.db).filter((row) => row.action.startsWith("domain_rule.")).map((row) => [row.action, row.target, row.detail.via])
+  assert.deepEqual(actions.sort(), [
+    ["domain_rule.removed", "guest.paraframes.org", "cli"],
+    ["domain_rule.saved", "guest.paraframes.org", "cli"],
+    ["domain_rule.saved", "intern.paraframes.org", "cli"],
+  ])
 })

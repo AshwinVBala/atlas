@@ -67,6 +67,9 @@ public struct ComposerSuggestion: Identifiable, Hashable, Sendable {
 
 /// Builds and ranks the rows of the menus.
 public enum ComposerSuggestions {
+    /// The composer's empty-field prompt, the same in every app.
+    public static let placeholder = "Describe your task, / for commands, @ for files"
+
     /// At most this many rows, and files asked of the engine.
     public static let limit = 50
 
@@ -83,7 +86,7 @@ public enum ComposerSuggestions {
                                    detail: oneLine(command.description), source: catalog.source(ofCommand: command.name)))
         }
         let commandNames = catalog.commandNames
-        for skill in catalog.skills where skill.isOffered(to: model) && !commandNames.contains(skill.id) {
+        for skill in catalog.skills where skill.isInMenu && skill.isOffered(to: model) && !commandNames.contains(skill.id) {
             add(ComposerSuggestion(kind: .skill, name: skill.id, title: "/" + skill.id, detail: oneLine(skill.description),
                                    source: catalog.source(of: skill)))
         }

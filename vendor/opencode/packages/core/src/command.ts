@@ -27,6 +27,8 @@ export interface Definition {
 
 export type Editor = {
   add: (definition: Definition) => void
+  names: () => readonly string[]
+  remove: (name: string) => void
 }
 
 export class NotFoundError extends Schema.TaggedError<NotFoundError>()("Command.NotFoundError", {
@@ -64,6 +66,8 @@ export const layer = Layer.effect(
       initial: () => new Map(),
       editor: (editor) => ({
         add: (definition) => editor.set(definition.name, definition),
+        names: () => Array.from(editor.keys()),
+        remove: (name) => editor.delete(name),
       }),
       notify: State.changes(
         (commands) => Array.from(commands.values(), info),

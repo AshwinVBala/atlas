@@ -10,6 +10,7 @@ import { audit, flushSiem } from "./events.ts"
 import type { HandoffOptions } from "./handoff.ts"
 import { BUILTIN_SKILLS, BuiltinName, installBuiltinSkill } from "./builtin-skills.ts"
 import { CYBER_USAGE, cyberCommand } from "./cyber-cli.ts"
+import { DOMAINS_USAGE, domainsCommand } from "./domain-cli.ts"
 import { createMember, findMemberByEmail, issueKey, listMembers } from "./identity.ts"
 import { createServices } from "./remote-sessions-api.ts"
 import { createSandbox, DEFAULT_FILE_SIZE_BYTES, defaultPython, defaultToolbox, hostLauncherProblem, probeSandbox, toolboxScanners, toolboxState, type Sandbox, type SandboxHost } from "./sandbox.ts"
@@ -38,6 +39,7 @@ const USAGE = `seyali-admin: Seyali Admin Console and Seyali Guard
   seyali-admin library add-builtin <name> --models id[,id] [--everyone] [--owner email]
                                                        add or update a ready-made skill in the Library (${BUILTIN_SKILLS.join(", ")})
 ${CYBER_USAGE}
+${DOMAINS_USAGE}
 ${PLATFORM_USAGE}
 ${ORGS_USAGE}
 
@@ -65,6 +67,7 @@ export async function main(argv: string[]) {
   if (command === "sandbox") return sandboxCommand(rest, process.env.SEYALI_ADMIN_DB ?? "seyali-admin.db")
   if (command === "library") return libraryCommand(db(), rest)
   if (command === "cyber") return cyberCommand(db(), rest)
+  if (command === "domains") return domainsCommand(db(), rest)
   if (command === "platform") return platformCommand(db(), process.env.SEYALI_ADMIN_DB ?? "seyali-admin.db", rest)
   if (command === "orgs") return orgsCommand(db(), process.env.SEYALI_ADMIN_DB ?? "seyali-admin.db", rest)
   console.log(USAGE)

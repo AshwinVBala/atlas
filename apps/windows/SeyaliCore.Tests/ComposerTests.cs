@@ -221,7 +221,7 @@ public sealed class ComposerTests
         Assert.Equal(["init", "review", "goal", "automation", "tidy", "hello"], catalog.Commands.Select(command => command.Name));
         Assert.Equal(["new"], catalog.Actions.Select(action => action.Name));
         var all = ComposerSuggestions.Commands("", catalog, null);
-        Assert.Equal(["/init", "/review", "/goal", "/automation", "/tidy", "/hello", "/opencode", "/report", "/browser", "/brand-voice", "/new"], all.Select(row => row.Title));
+        Assert.Equal(["/init", "/review", "/goal", "/automation", "/tidy", "/hello", "/browser", "/brand-voice", "/new"], all.Select(row => row.Title));
         var review = all.Single(row => row.Name == "review");
         Assert.Equal("Review the changes for bugs", review.Detail);
         Assert.Equal("from Claude Code", review.Source);
@@ -232,6 +232,20 @@ public sealed class ComposerTests
         Assert.Equal("Command review, Review the changes for bugs, from Claude Code", review.AccessibilityLabel);
         Assert.Equal("review", ComposerSuggestions.Commands("rv", catalog, null)[0].Name);
     }
+
+    [Fact]
+    public void LeavesTheEngineOpencodeSkillOutOfTheMenuButInTheCatalog()
+    {
+        var recorded = RecordedCatalog();
+        Assert.Contains(recorded.Skills, skill => skill.Id == "opencode");
+        Assert.Empty(ComposerSuggestions.Commands("opencode", recorded, null));
+        var catalog = new ComposerCatalog(recorded.Commands, [.. recorded.Skills, new EngineSkillInfo("opencode", "opencode", Path: "/Users/dev/Projects/demo/.claude/skills/opencode/SKILL.md")]);
+        var own = Assert.Single(ComposerSuggestions.Commands("opencode", catalog, null));
+        Assert.Null(own.Source);
+    }
+
+    [Fact]
+    public void PlaceholderNamesTheMenus() => Assert.Equal("Describe your task, / for commands, @ for files", ComposerSuggestions.Placeholder);
 
     [Fact]
     public void OffersAModelLimitedSkillOnlyToItsModels()

@@ -19,6 +19,7 @@ export type Effect = typeof Effect.Type
  *   web search, MCP servers, or config an integration supplies come from no account (env keys, local config, the
  *   signed-out free tier).
  * - `mcp.use`, `skill.use`, `plugin.use`: resource is an MCP server name, skill ID, or plugin target.
+ * - `command.use`: resource is a command name, such as `report`; `deny` hides the command and refuses to run it.
  * - `websearch.use`: resource is a web search provider ID, such as `opencode` or `exa`.
  */
 export const Action = Schema.Literals([
@@ -31,6 +32,7 @@ export const Action = Schema.Literals([
   "integration.use",
   "mcp.use",
   "skill.use",
+  "command.use",
   "plugin.use",
   "websearch.use",
 ])

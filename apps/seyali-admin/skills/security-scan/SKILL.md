@@ -15,8 +15,12 @@ Defensive review of code the user owns. Scanners on the organization's console r
    `S triage <id> confirmed|false-positive|needs-review "<one-line reason>"`
    Open a file only when the snippet is not enough, and read at most 30 lines around the finding.
 4. For each confirmed finding, add one short fix: `S note <id> "<fix in one or two sentences>"`.
-5. After 3 batches, stop unless the user asked for everything. Run `S report`, then tell the user how many findings are confirmed, the worst ones in one line each, and the report path. Offer to continue.
-6. `S report` writes `.seyali/security/SECURITY-REPORT.md`. Give its path. Do not paste the report.
+5. After 3 batches, stop unless the user asked for everything. Tell the user how many findings are confirmed and the worst ones in one line each. Offer to continue, or to write the report.
+6. The report is `.seyali/security/SECURITY-REPORT.md`, written one section at a time. `/report` writes it on seyali-cyber. Asked to write it here, follow the same steps:
+   - `S report` gathers the findings, triage and fix notes into `.seyali/security/report-material.md` and lists the confirmed findings. Read what the report commands print, not that file or the raw output.
+   - `S report start` begins the report with its title.
+   - Append each section with `S report add`, the section on standard input (a `<<'SECTION'` here-document), under 6,000 bytes: an executive summary; one section per confirmed finding (what, where, impact, fix) after `S report finding <id>`; needs-review items from `S report review`; false positives as a short list from `S report false-positives`; the method (scanners, versions, date) from `S report method`.
+   - Give the report's path. Do not paste the report.
 
 Rules:
 

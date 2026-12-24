@@ -39,6 +39,7 @@ import { HandoffError } from "./handoff.ts"
 import { handoffErrorResponse } from "./handoff-api.ts"
 import { RemoteSessionError } from "./remote-sessions.ts"
 import { registerRemoteSessionRoutes, remoteSessionErrorResponse, type Services } from "./remote-sessions-api.ts"
+import { cyberCapabilities } from "./report-command.ts"
 import { readSettings, type Settings } from "./settings.ts"
 import { SESSION_COOKIE } from "./sso.ts"
 
@@ -170,7 +171,10 @@ export function denCompatibleRoutes(db: Db, services: Services, fetcher: typeof 
     await next()
   })
 
-  app.get("/v1/me", (c) => c.json({ user: user(c.get("auth").member), session: { activeOrganizationId: orgIdOf(db) } }))
+  app.get("/v1/me", (c) => {
+    const { member } = c.get("auth")
+    return c.json({ user: user(member), session: { activeOrganizationId: orgIdOf(db) }, capabilities: cyberCapabilities(db, member) })
+  })
   app.get("/v1/me/orgs", (c) => {
     const settings = readSettings(db)
     const org = organization(db, settings)

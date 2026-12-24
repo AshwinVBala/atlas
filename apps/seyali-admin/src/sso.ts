@@ -5,7 +5,8 @@ import { getCookie, setCookie } from "hono/cookie"
 import type { Db } from "./db.ts"
 import { audit } from "./events.ts"
 import { clientIp, type NodeBindings } from "./http.ts"
-import { createMember, emailDomain, findMemberByEmail, issueKey } from "./identity.ts"
+import { createMemberByRule } from "./domain-rules.ts"
+import { emailDomain, findMemberByEmail, issueKey } from "./identity.ts"
 import { now } from "./ids.ts"
 import { ipAllowed, readSettings, type Settings } from "./settings.ts"
 import { one, parseJson, record, text } from "./json.ts"
@@ -158,7 +159,7 @@ export function ssoRoutes(db: Db, fetcher: typeof fetch = fetch) {
         audit(db, { actor: email, action: "auth.sign_in_refused", detail: { reason: "not_a_member" }, ip })
         return c.text("You are not a member of this organization. Ask an admin to add you.", 403)
       }
-      member = createMember(db, { email, name: claims.name ?? "", source: "sso" }, settings.domains)
+      member = createMemberByRule(db, { email, name: claims.name ?? "", source: "sso" }, settings.domains, { via: "sso", actor: email, ip })
       audit(db, { actor: email, action: "member.joined_by_sso", target: email, ip })
     }
     if (member.status !== "active") return c.text("Your account is suspended", 403)

@@ -255,7 +255,7 @@ final class ComposerTests: XCTestCase {
 
         let all = ComposerSuggestions.commands(query: "", catalog: catalog, model: nil)
         XCTAssertEqual(all.map(\.title), ["/init", "/review", "/goal", "/automation", "/tidy", "/hello",
-                                          "/opencode", "/report", "/browser", "/brand-voice", "/new"])
+                                          "/browser", "/brand-voice", "/new"])
         let review = try XCTUnwrap(all.first { $0.name == "review" })
         XCTAssertEqual(review.detail, "Review the changes for bugs")
         XCTAssertEqual(review.source, "from Claude Code")
@@ -267,6 +267,19 @@ final class ComposerTests: XCTestCase {
 
         XCTAssertEqual(ComposerSuggestions.commands(query: "rv", catalog: catalog, model: nil).first?.name, "review")
         XCTAssertEqual(ComposerSuggestions.commands(query: "brand", catalog: catalog, model: nil).map(\.name), ["brand-voice"])
+    }
+
+    func testLeavesTheEngineOpencodeSkillOutOfTheMenuButInTheCatalog() throws {
+        var catalog = try recordedCatalog()
+        XCTAssertTrue(catalog.skills.contains { $0.id == "opencode" }, "the model can still load it")
+        XCTAssertEqual(ComposerSuggestions.commands(query: "opencode", catalog: catalog, model: nil).map(\.name), [])
+        catalog.skills.append(EngineSkillInfo(id: "opencode", name: "opencode", path: "/Users/dev/Projects/demo/.claude/skills/opencode/SKILL.md"))
+        XCTAssertEqual(ComposerSuggestions.commands(query: "opencode", catalog: catalog, model: nil).map(\.source), [nil],
+                       "a project's own skill of that name still shows")
+    }
+
+    func testPlaceholderNamesTheMenus() {
+        XCTAssertEqual(ComposerSuggestions.placeholder, "Describe your task, / for commands, @ for files")
     }
 
     func testOffersAModelLimitedSkillOnlyToItsModels() throws {

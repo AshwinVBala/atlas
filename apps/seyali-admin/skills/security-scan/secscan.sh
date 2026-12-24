@@ -8,7 +8,11 @@
 #   sh secscan.sh triage ID confirmed|false-positive|needs-review "reason"
 #   sh secscan.sh note ID "short fix suggestion"
 #   sh secscan.sh status
-#   sh secscan.sh report               write .seyali/security/SECURITY-REPORT.md
+#   sh secscan.sh report               gather findings, triage and notes into .seyali/security/report-material.md
+#   sh secscan.sh report finding ID    one confirmed finding's material, with code around it
+#   sh secscan.sh report review | false-positives | untriaged | method
+#   sh secscan.sh report start         begin .seyali/security/SECURITY-REPORT.md with its title
+#   sh secscan.sh report add           append the section on standard input (at most 6000 bytes)
 #
 # The console address and key are the ones this agent uses for models (PARAFRAMES_MODEL_BASE_URL with
 # PARAFRAMES_MODEL_API_KEY or PARAFRAMES_MODEL_API_KEY_FILE). The key is never printed.
@@ -166,7 +170,7 @@ next() {
   [ "$n" -le 10 ] || n=10
   left="$(untriaged_count)"
   if [ "$left" -eq 0 ]; then
-    printf 'Every finding is triaged. Write the report: sh %s report\n' "$script"
+    printf 'Every finding is triaged. Gather the report material: sh %s report\n' "$script"
     return
   fi
   awk -F'\t' -v n="$n" 'FILENAME == ARGV[1] { if ($2 != "note") done[$1] = 1; next }
@@ -240,65 +244,117 @@ status() {
     }' "$(triage_file)" "$findings"
 }
 
-report() {
-  need_findings
-  out="$dir/SECURITY-REPORT.md"
-  awk -F'\t' -v project="$(basename "$root")" -v summary="$dir/summary.txt" '
-    FILENAME == ARGV[1] { if ($2 == "note") note[$1] = $3; else { state[$1] = $2; reason[$1] = $3; triaged[$1] = 1 } ; next }
-    { n++; id[n] = $1; sev[n] = $2; scanner[n] = $3; rule[n] = $4; file[n] = $5; line[n] = $6; msg[n] = $7 }
-    function where(i) { return (line[i] + 0 > 0) ? "`" file[i] ":" line[i] "`" : "`" file[i] "`" }
+material="$dir/report-material.md"
+report_file="$dir/SECURITY-REPORT.md"
+section_max_bytes=6000
+
+scan_method() {
+  if [ ! -f "$dir/scan.json" ]; then
+    printf 'Scanners: unknown (no scan.json).\n'
+    return
+  fi
+  awk '
+    /^  "scanners": \{/ { inside = 1; next }
+    inside && /^  \}/ { inside = 0; next }
+    inside && /^    "[^"]+": \{/ { name = $0; sub(/^    "/, "", name); sub(/".*$/, "", name); order[++n] = name; next }
+    inside && /^      "(status|version)": "/ {
+      key = $1; gsub(/[":]/, "", key)
+      value = $0; sub(/^      "[a-z]+": "/, "", value); sub(/",?$/, "", value)
+      info[name, key] = value
+      next
+    }
+    /^  "finishedAt": "/ { finished = $0; sub(/^  "finishedAt": "/, "", finished); sub(/",?$/, "", finished) }
+    /^  "startedAt": "/ { started = $0; sub(/^  "startedAt": "/, "", started); sub(/",?$/, "", started) }
     END {
-      print "# Security report"
-      print ""
-      print "Project `" project "`, scanned offline in the organization'\''s cloud sandbox. The uploaded copy was deleted after the scan."
-      print ""
-      while ((getline row < summary) > 0) print row
-      print ""
-      print "## Confirmed"
-      print ""
-      shown = 0
-      for (i = 1; i <= n; i++) if (state[id[i]] == "confirmed") {
-        shown++
-        print "### " sev[i] ": " rule[i] " (" id[i] ")"
-        print ""
-        print where(i) ", found by " scanner[i] ". " msg[i]
-        if (reason[id[i]] != "") { print ""; print "Review: " reason[id[i]] }
-        if (note[id[i]] != "") { print ""; print "Suggested fix: " note[id[i]] }
-        print ""
+      for (i = 1; i <= n; i++) {
+        version = info[order[i], "version"]
+        printf "- %s: %s%s\n", order[i], info[order[i], "status"], version != "" ? ", version " version : ""
       }
-      if (!shown) { print "No finding is confirmed."; print "" }
-      split("needs-review|false-positive", kinds, "|")
-      split("Needs review|False positives", titles, "|")
-      for (k = 1; k <= 2; k++) {
-        print "## " titles[k]
+      printf "Scan date: %s\n", finished != "" ? finished : (started != "" ? started : "unknown")
+    }' "$dir/scan.json"
+}
+
+gather() {
+  need_findings
+  keep_out_of_git
+  awk -F'\t' -v project="$(basename "$root")" '
+    FILENAME == ARGV[1] { if ($2 == "note") note[$1] = $3; else { state[$1] = $2; reason[$1] = $3 }; next }
+    { n++; id[n] = $1; sev[n] = $2; scanner[n] = $3; rule[n] = $4; file[n] = $5; line[n] = $6; msg[n] = $7 }
+    function where(i) { return (line[i] + 0 > 0) ? file[i] ":" line[i] : file[i] }
+    function item(i,   text) {
+      text = "- " id[i] " | " sev[i] " | " rule[i] " | " where(i) " | " scanner[i] " | " msg[i]
+      if (reason[id[i]] != "") text = text " | Review: " reason[id[i]]
+      if (note[id[i]] != "") text = text " | Fix: " note[id[i]]
+      return text
+    }
+    END {
+      print "# Report material for " project
+      split("confirmed|needs-review|false-positive|untriaged", kinds, "|")
+      for (k = 1; k <= 4; k++) {
         print ""
-        shown = 0
-        for (i = 1; i <= n; i++) if (state[id[i]] == kinds[k]) {
-          shown++
-          text = "- " sev[i] " " where(i) " " rule[i] " (" id[i] ")"
-          if (reason[id[i]] != "") text = text ": " reason[id[i]]
-          if (note[id[i]] != "") text = text " Fix: " note[id[i]]
-          print text
+        print "## " kinds[k]
+        for (i = 1; i <= n; i++) {
+          s = (id[i] in state) ? state[id[i]] : "untriaged"
+          if (s == kinds[k]) print item(i)
         }
-        if (!shown) print "None."
-        print ""
       }
-      print "## Not triaged"
-      print ""
-      left = 0
-      for (i = 1; i <= n; i++) if (!(id[i] in triaged)) left++
-      if (!left) print "Every finding was triaged."
-      else {
-        print left " findings were not triaged. The first " (left < 20 ? left : 20) ":"
-        print ""
-        shown = 0
-        for (i = 1; i <= n && shown < 20; i++) if (!(id[i] in triaged)) { shown++; print "- " sev[i] " " where(i) " " scanner[i] " " rule[i] " (" id[i] ")" }
-      }
-      print ""
-      print "Secret values are never copied into this report. Raw scanner output is in `.seyali/security/raw/`."
-    }' "$(triage_file)" "$findings" > "$out"
-  printf 'Report written to %s.\n' "$out"
-  status
+    }' "$(triage_file)" "$findings" > "$material"
+  {
+    printf '\n## method\n'
+    scan_method
+  } >> "$material"
+}
+
+material_section() {
+  awk -v want="## $1" '/^## / { on = ($0 == want); next } on && NF' "$material"
+}
+
+report() {
+  sub="${1:-}"
+  [ $# -eq 0 ] || shift
+  case "$sub" in
+    '')
+      gather
+      printf 'Report material gathered in .seyali/security/report-material.md.\n'
+      status
+      printf 'Confirmed findings, one per report section:\n'
+      material_section confirmed | awk -F' [|] ' '{ printf "%s %s %s %s\n", $1, $2, $3, $4 }'
+      printf 'Next: sh %s report start, then one section at a time with sh %s report add.\n' "$script" "$script"
+      ;;
+    finding)
+      [ -f "$material" ] || gather
+      [ $# -eq 1 ] || fail "Usage: sh $script report finding ID"
+      found="$(material_section confirmed | awk -v id="- $1 |" 'index($0, id) == 1')"
+      [ -n "$found" ] || found="$(material_section needs-review | awk -v id="- $1 |" 'index($0, id) == 1')"
+      [ -n "$found" ] || fail "No confirmed or needs-review finding $1. Run: sh $script report"
+      printf '%s\n' "$found"
+      context_of "$1"
+      ;;
+    review) [ -f "$material" ] || gather; material_section needs-review | awk 'END { if (!NR) print "None." } { print }' ;;
+    false-positives) [ -f "$material" ] || gather; material_section false-positive | awk 'END { if (!NR) print "None." } { print }' ;;
+    untriaged) [ -f "$material" ] || gather; material_section untriaged | awk 'END { if (!NR) print "None." } { print }' ;;
+    method) [ -f "$material" ] || gather; material_section method ;;
+    start)
+      need_findings
+      keep_out_of_git
+      printf '# Security report: %s\n\n' "$(basename "$root")" > "$report_file"
+      printf 'Started .seyali/security/SECURITY-REPORT.md. Add each section with: sh %s report add\n' "$script"
+      ;;
+    add)
+      [ -f "$report_file" ] || fail "Start the report first: sh $script report start"
+      work="$(mktemp -d "${TMPDIR:-/tmp}/seyali-report.XXXXXX")"
+      trap 'rm -rf "$work"' EXIT INT TERM
+      cat > "$work/section"
+      bytes="$(wc -c < "$work/section" | tr -d ' ')"
+      [ "$bytes" -gt 0 ] || fail "The section is empty. Pass it on standard input."
+      [ "$bytes" -le "$section_max_bytes" ] || fail "The section is $bytes bytes, over $section_max_bytes. Write a shorter section, one finding at a time."
+      cat "$work/section" >> "$report_file"
+      [ "$(tail -c 1 "$work/section" | wc -l | tr -d ' ')" -eq 1 ] || printf '\n' >> "$report_file"
+      printf '\n' >> "$report_file"
+      printf 'Added %s bytes to .seyali/security/SECURITY-REPORT.md (%s bytes now).\n' "$bytes" "$(wc -c < "$report_file" | tr -d ' ')"
+      ;;
+    *) fail "Usage: sh $script report [finding ID | review | false-positives | untriaged | method | start | add]" ;;
+  esac
 }
 
 command="${1:-}"
@@ -309,6 +365,6 @@ case "$command" in
   triage) record_triage "$@" ;;
   note) record_note "$@" ;;
   status) status ;;
-  report) report ;;
-  *) fail "Usage: sh $script scan | next [N] | triage ID STATUS \"reason\" | note ID \"fix\" | status | report" ;;
+  report) report "$@" ;;
+  *) fail "Usage: sh $script scan | next [N] | triage ID STATUS \"reason\" | note ID \"fix\" | status | report [finding ID | review | false-positives | untriaged | method | start | add]" ;;
 esac

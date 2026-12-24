@@ -51,6 +51,13 @@ HTTPS and set Security › Proxies in front of the console to the number of prox
   as the provider and personal accounts blocked, the ID token must carry a Workspace `hd` claim that is one of the
   company domains, which refuses personal Google accounts registered with a company address. Writes made with a session cookie need the `x-seyali-csrf: 1` header,
   which other sites cannot send.
+- **Domain rules.** On the Members page, or with `seyali-admin domains rule add <domain> --group <name>
+  [--group <name>]... --seat standard|premium` (`list`, `remove <domain>`), an organization maps an exact email
+  domain to groups and a seat. Someone who joins from that domain by single sign-on or an invitation starts there; an
+  admin who picks a seat when adding someone keeps that seat. Rules never move existing members, and admins change
+  anyone afterwards as before. A group deleted after the rule was made is skipped, with a
+  `domain_rule.group_missing` audit entry, and the sign-in goes ahead. Saving and removing rules needs
+  `members.manage` and is audited.
 - **SCIM 2.0.** Users and groups, with `eq` filters and the PATCH forms Okta and Entra send. Groups pushed by the
   identity provider are ordinary groups: policies, roles, and budgets attach to them.
 
@@ -281,7 +288,10 @@ How a scan works:
 | `sh secscan.sh triage <id> confirmed\|false-positive\|needs-review "<reason>"` | Records a decision in `.seyali/security/triage.tsv`. |
 | `sh secscan.sh note <id> "<fix>"` | Records a short fix suggestion. |
 | `sh secscan.sh status` | Shows triage progress. |
-| `sh secscan.sh report` | Writes `.seyali/security/SECURITY-REPORT.md` from the findings, decisions and notes, so the model never writes a long report in one reply. |
+| `sh secscan.sh report` | Gathers the findings, decisions and notes into `.seyali/security/report-material.md` and lists the confirmed findings. It writes no report. |
+| `sh secscan.sh report finding <id>` \| `review` \| `false-positives` \| `method` | Prints one part of that material: a confirmed finding with code around it, the needs-review or false-positive lines, or the scanners, versions and scan date. |
+| `sh secscan.sh report start` | Begins `.seyali/security/SECURITY-REPORT.md` with its title. |
+| `sh secscan.sh report add` | Appends the section on standard input, at most 6,000 bytes, so each reply writes one small section. |
 
 The results are `findings.jsonl` and `findings.tsv` (one finding per line: id, scanner, rule, severity, file, line,
 a short message; duplicates on one line merged, sorted by severity), `context/<id>.txt`, `summary.txt`, `scan.json`
@@ -293,6 +303,24 @@ strings, eval, unsafe deserialization, turned-off TLS checks, hardcoded credenti
 installs and GitHub Actions script injection). It also uses the Semgrep Rules the toolbox hook downloads. semgrep runs
 as `osemgrep`, semgrep's own command line inside `semgrep-core`, which loads the rules in about a second instead
 of about 45 seconds through the Python wrapper.
+
+#### The `/report` command
+
+People with cyber access get a `/report` command in Seyali Agent. It writes `.seyali/security/SECURITY-REPORT.md`
+on `seyali-cyber`, whatever model the session was on, one section at a time, because the model writes at most
+1,024 tokens a reply and has 90 seconds a request: it runs `status` (and offers a scan when there is none), gathers
+the material with `report`, then appends an executive summary, one section per confirmed finding (what, where,
+impact, fix), the needs-review items, the false positives as a short list, and the method. The prompt is
+`commands/report.md`.
+
+- **Who gets it.** A member has cyber access when they may use one of the vetted-access models through an active
+  grant or one of its internal groups, or one of the security-scan skill's models under the normal model rules.
+  `GET /api/den/v1/me` and `GET /api/v1/me` return it as `capabilities.cyber`.
+- **How it reaches the engine.** The member's policy (`GET /seyali/v1/policy`) carries the command under `commands`,
+  with `model: "paraframes/<model>"` (`seyali-cyber` first). Running it switches the session to that model; the
+  app switches back to the model the person picked with their next message. Everyone else's policy carries a
+  `command.use` deny for `report` instead, and the engine hides the command and refuses to run it, whatever
+  defines it.
 
 **Access and limits.** Only members the skill is shared with, who may use at least one of its models under the
 model policy, can start a scan (`403` otherwise); they get one scan at a time (`429`). Uploads are at most
@@ -1115,13 +1143,19 @@ the launcher with `gcc` into the temporary folder, need a cgroup v2 folder they 
 where the agent runs `pytest`, is refused a file outside its folder, and installs local wheels with `pip` and `uv`;
 it also needs `SEYALI_SANDBOX_TOOLBOX` naming a toolbox made with `seyali-admin sandbox prepare`.
 `test/security-scan.test.ts` runs the console's scan runner against fake scanners, drives the `sh` client's
-`next`, `triage`, `note` and `report`, adds the skill through the Library and reads every file back over MCP, and
+`next`, `triage`, `note` and `report` subcommands, adds the skill through the Library and reads every file back over MCP, and
 installs it with the desktop's own skill-folder code when `apps/server` is built, then lists it in a `seyali` engine
 when `SEYALI_ENGINE` (or `dist/seyali/cli/linux-x64/seyali`) exists. `test/security-scan-e2e.test.ts` uploads a
 project with the client to a running console, scans it in the sandbox with the toolbox's scanners, and checks
 that nothing is left on the console's disk, in memory or in the database, that results expire, the access, size and
 one-at-a-time limits, and that a no-network sandbox refuses sockets. It needs `SEYALI_SANDBOX_TOOLBOX` naming a
 toolbox prepared with the security scanners hook, and is skipped otherwise.
+`test/report-command-engine.test.ts` runs `/report` in a real engine against a stand-in for `seyali-cyber` that refuses
+any request for more than 1,024 output tokens, and checks that the report is written in separate small appends,
+that every step ran on `seyali-cyber`, and that a member without cyber access neither sees nor runs the command. It
+needs `SEYALI_REPORT_ENGINE` naming a `seyali` binary and `SEYALI_REPORT_CONSOLE_HOST` naming a host that binary
+allows as a model host and that resolves to `127.0.0.1` (for the default build, add a
+`*.internal.paraframes.org` name to `/etc/hosts`), and is skipped otherwise.
 `test/tenancy.test.ts`, `test/tenancy-matrix.test.ts`, `test/account.test.ts`, `test/apple.test.ts` and
 `test/cloudflare.test.ts` cover organizations and the two hosts: the migration of a database with a row in every
 table, the route matrix across two organizations, Firebase and Apple tokens signed with keys made in the test,

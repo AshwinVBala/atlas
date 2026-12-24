@@ -127,5 +127,12 @@ export const Plugin = define({
         if (ManagedPolicy.decision(statements, "skill.use", skill.id) === "deny") skills.remove(skill.id)
       }
     })
+    // A denied command is left out of the list and cannot run: running it answers that no such command exists.
+    yield* ctx.command.transform((commands) => {
+      const statements = policies()
+      for (const name of commands.names()) {
+        if (ManagedPolicy.decision(statements, "command.use", name) === "deny") commands.remove(name)
+      }
+    })
   }),
 })

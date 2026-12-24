@@ -2895,6 +2895,7 @@ export type ConfigEntry =
             | "integration.use"
             | "mcp.use"
             | "skill.use"
+            | "command.use"
             | "plugin.use"
             | "websearch.use"
           resource: string
@@ -3098,6 +3099,7 @@ export type ConfigEntry =
               | "integration.use"
               | "mcp.use"
               | "skill.use"
+              | "command.use"
               | "plugin.use"
               | "websearch.use"
             resource: string

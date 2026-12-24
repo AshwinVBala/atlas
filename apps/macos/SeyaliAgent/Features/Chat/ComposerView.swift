@@ -26,7 +26,7 @@ struct ComposerCard: View {
                     .padding(.horizontal, Theme.Space.lg)
                     .padding(.top, Theme.Space.md)
             }
-            TextField("", text: $chat.draft, prompt: Text("Describe your task..."), axis: .vertical)
+            TextField("", text: $chat.draft, prompt: Text(ComposerSuggestions.placeholder), axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(Typography.reading)
                 .foregroundStyle(Theme.foreground)

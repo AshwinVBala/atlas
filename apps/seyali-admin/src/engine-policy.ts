@@ -2,9 +2,10 @@ import type { Db } from "./db.ts"
 import type { Member } from "./identity.ts"
 import { effectiveAgentPolicy, effectiveModelAccess, type AgentPolicy, type Effect } from "./policy.ts"
 import { readSettings } from "./settings.ts"
+import { cyberModel, REPORT_COMMAND, reportCommand } from "./report-command.ts"
 
 export interface Statement {
-  action: "tool.use" | "experimental.tool.auto" | "mcp.use"
+  action: "tool.use" | "experimental.tool.auto" | "mcp.use" | "command.use"
   resource: string
   effect: "allow" | "deny"
 }
@@ -47,12 +48,17 @@ export function memberEnginePolicy(db: Db, member: Member) {
   const settings = readSettings(db)
   const agent = effectiveAgentPolicy(db, member)
   const models = effectiveModelAccess(db, member)
+  const cyber = cyberModel(db, member)
+  const policies = engineStatements(agent)
+  if (!cyber) policies.push({ action: "command.use", resource: REPORT_COMMAND, effect: "deny" })
   return {
     version: 1,
     member: { id: member.id, email: member.email, seatTier: member.seat_tier },
-    policies: engineStatements(agent),
+    policies,
     defaultModel: models.defaultModel,
     agent,
     connectorDomains: settings.collaboration.connectorDomains,
+    commands: cyber ? { [REPORT_COMMAND]: reportCommand(cyber) } : {},
+    capabilities: { cyber: cyber !== null },
   }
 }

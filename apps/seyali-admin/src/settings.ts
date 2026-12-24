@@ -32,6 +32,13 @@ function isApnsKey(value: string) {
 
 const appleId = z.string().trim().regex(/^[A-Z0-9]{10}$/, "Ten capital letters or digits, as Apple shows it")
 
+export const DomainRuleSchema = z.object({
+  domain,
+  groupIds: z.array(z.string().trim().min(1).max(100)).max(50).default([]),
+  seat: z.enum(["standard", "premium"]).default("standard"),
+})
+export type DomainRule = z.infer<typeof DomainRuleSchema>
+
 export const SettingsSchema = z.object({
   orgName: z.string().trim().min(1).max(120).default("ParaFrames"),
   domains: z.array(domain).default([]),
@@ -131,6 +138,11 @@ export const SettingsSchema = z.object({
         .default([]),
     })
     .default({ restrictedModels: [], grantDays: 365, renewWithinDays: 30, spikeFactor: 5, spikeMinRequests: 50, maxDistinctIps: 5, internalGroups: [] }),
+  domainRules: z
+    .array(DomainRuleSchema)
+    .max(200)
+    .refine((rules) => new Set(rules.map((rule) => rule.domain)).size === rules.length, "Each domain has one rule")
+    .default([]),
 })
 
 export type Settings = z.infer<typeof SettingsSchema>

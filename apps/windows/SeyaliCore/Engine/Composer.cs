@@ -16,6 +16,12 @@ public sealed record EngineCommandInfo(string Name, string? Description = null);
 /// <summary>A skill the engine can load into a message (<c>GET /api/skill</c>).</summary>
 public sealed record EngineSkillInfo(string Id, string Name, string? Description = null, IReadOnlyList<string>? Models = null, string Path = "")
 {
+    /// <summary>Skills built into the engine that the model may load but the <c>/</c> menu leaves out: <c>opencode</c> answers questions about the engine itself, which people using Seyali Agent never ask for by name.</summary>
+    public static readonly IReadOnlySet<string> MenuHidden = new HashSet<string>(StringComparer.Ordinal) { "opencode" };
+
+    /// <summary>Shown in the <c>/</c> menu: every skill except the engine's own ones in <see cref="MenuHidden"/>.</summary>
+    public bool IsInMenu => !(Path.StartsWith("skill://", StringComparison.Ordinal) && MenuHidden.Contains(Id));
+
     /// <summary>The engine's own rule: offered to every model without <c>models</c>, otherwise only to a model an entry names as <c>provider/model</c> or by its bare ID, and never while no model is chosen.</summary>
     public bool IsOfferedTo(EngineModelRef? model)
     {
@@ -460,6 +466,9 @@ public static class ComposerSuggestions
     /// <summary>At most this many rows, and files asked of the engine.</summary>
     public const int Limit = 50;
 
+    /// <summary>The composer's empty-field prompt, the same in every app.</summary>
+    public const string Placeholder = "Describe your task, / for commands, @ for files";
+
     /// <summary>The <c>/</c> menu: commands, then skills the chosen model is offered, then the app's own actions, best match first.</summary>
     public static List<ComposerSuggestion> Commands(string query, ComposerCatalog catalog, EngineModelRef? model)
     {
@@ -472,7 +481,7 @@ public static class ComposerSuggestions
         }
         foreach (var command in catalog.Commands)
             Add(new ComposerSuggestion(ComposerSuggestionKind.Command, command.Name, "/" + command.Name, OneLine(command.Description), catalog.SourceOfCommand(command.Name)));
-        foreach (var skill in catalog.Skills.Where(skill => skill.IsOfferedTo(model) && !catalog.CommandNames.Contains(skill.Id)))
+        foreach (var skill in catalog.Skills.Where(skill => skill.IsInMenu && skill.IsOfferedTo(model) && !catalog.CommandNames.Contains(skill.Id)))
             Add(new ComposerSuggestion(ComposerSuggestionKind.Skill, skill.Id, "/" + skill.Id, OneLine(skill.Description), catalog.SourceOf(skill)));
         foreach (var action in catalog.Actions)
             Add(new ComposerSuggestion(ComposerSuggestionKind.Action, action.Name, "/" + action.Name, action.Description));

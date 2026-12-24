@@ -32,6 +32,15 @@ public struct EngineSkillInfo: Decodable, Hashable, Sendable {
         self.path = path
     }
 
+    /// Skills built into the engine that the model may load but the `/` menu leaves out: `opencode` answers questions
+    /// about the engine itself, which people using Seyali Agent never ask for by name.
+    public static let menuHidden: Set<String> = ["opencode"]
+
+    /// Shown in the `/` menu: every skill except the engine's own ones in `menuHidden`.
+    public var isInMenu: Bool {
+        !(path.hasPrefix("skill://") && EngineSkillInfo.menuHidden.contains(id))
+    }
+
     /// The engine's own rule (`SkillModelGate.allows`): offered to every model without `models`, otherwise only to a
     /// model an entry names, and never while no model is chosen.
     public func isOffered(to model: EngineModelRef?) -> Bool {

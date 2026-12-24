@@ -248,6 +248,9 @@ GET /api/v1/members/:id/keys
 POST /api/v1/members/:id/keys
 DELETE /api/v1/keys/:id
 GET /api/v1/members/:id/effective
+GET /api/v1/domain-rules
+PUT /api/v1/domain-rules/:domain
+DELETE /api/v1/domain-rules/:domain
 GET /api/v1/admin-keys
 POST /api/v1/admin-keys
 GET /api/v1/scim-tokens

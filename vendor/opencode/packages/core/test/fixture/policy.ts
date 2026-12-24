@@ -1,6 +1,7 @@
 import { Config } from "@opencode/core/config"
 import { ConfigIntegration } from "@opencode/core/config/integration"
 import { ConfigPolicyPlugin } from "@opencode/core/config/plugin/policy"
+import { Command } from "@opencode/core/command"
 import { Integration } from "@opencode/core/integration"
 import { Mcp } from "@opencode/core/mcp/index"
 import { Skill } from "@opencode/core/skill"
@@ -33,6 +34,7 @@ export const setOrganizationPolicy = Effect.fn(function* (policies: ConfigPolicy
 export const registerIntegrationPolicy = Effect.fn(function* (input: {
   mcp?: Mcp.Interface
   skill?: Skill.Interface
+  command?: Command.Interface
   events?: Stream.Stream<{ readonly type: string }, unknown>
 }) {
   yield* ConfigPolicyPlugin.Plugin.effect(
@@ -66,6 +68,11 @@ export const registerIntegrationPolicy = Effect.fn(function* (input: {
         list: () => Effect.die("unused skill.list"),
         transform: (callback) => input.skill?.transform(callback) ?? Effect.succeed({ dispose: Effect.void }),
         reload: () => input.skill?.reload() ?? Effect.void,
+      },
+      command: {
+        list: () => Effect.die("unused command.list"),
+        transform: (callback) => input.command?.transform(callback) ?? Effect.succeed({ dispose: Effect.void }),
+        reload: () => input.command?.reload() ?? Effect.void,
       },
       permission: {
         hook: () => Effect.succeed({ dispose: Effect.void }),

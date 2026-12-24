@@ -130,6 +130,11 @@ export function builtinCatalog(db: Db) {
   })
 }
 
+export function activeBuiltinModels(db: Db, name: BuiltinName) {
+  const plugin = builtinPlugin(db, name)
+  return plugin && plugin.status === "active" ? builtinModels(db, plugin.id, name) : []
+}
+
 function builtinModels(db: Db, pluginId: string, name: BuiltinName) {
   const object = skillOf(db, pluginId, name)
   return object ? objectModels(object) : []

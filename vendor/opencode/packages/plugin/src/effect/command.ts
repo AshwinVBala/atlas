@@ -19,6 +19,9 @@ export interface CommandDefinition {
 
 export interface CommandEditor {
   add(definition: CommandDefinition): void
+  /** The names of the commands added so far. */
+  names(): readonly string[]
+  remove(name: string): void
 }
 
 export interface CommandDomain extends Pick<CommandApi<unknown>, "list"> {

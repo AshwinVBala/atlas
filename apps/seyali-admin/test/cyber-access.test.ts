@@ -6,6 +6,7 @@ import { AUP, isEmbargoed, type TxtResolver } from "../src/cyber-access.ts"
 import { cyberCommand } from "../src/cyber-cli.ts"
 import { listAudit } from "../src/events.ts"
 import { addGroupMember, createGroup, createMember, issueKey, permissionsOf, removeGroupMember } from "../src/identity.ts"
+import { writePolicy } from "../src/policy.ts"
 import { scanAccess } from "../src/security-scans.ts"
 import { updateSettings } from "../src/settings.ts"
 import { chat, PUBLIC_URL, setup, UPSTREAM } from "./helpers.ts"
@@ -478,4 +479,58 @@ test("members of an owner's internal groups use a restricted model without apply
   const admin = t.person("admin@paraframes.org", "admin")
   const refused = await t.web(admin.web)("PATCH", "/settings", { vettedAccess: { internalGroups: [{ model: "seyali-cyber", groupIds: [staff.id] }] } })
   assert.equal(refused.status, 403, "only owners choose internal groups")
+})
+
+test("the engine policy gives /report on seyali-cyber to people with cyber access and denies it to everyone else", async () => {
+  const t = cyberSetup()
+  installBuiltinSkill(t.db, t.owner, "security-scan", { orgWide: true, models: ["seyali-cyber"], offered: new Set(["seyali-cyber", "qwen-coder"]) })
+  const policyOf = async (key: string) => (await t.call("/seyali", "GET", "/v1/policy", key)).body
+  const denied = (policy: Json) => (policy.policies as Json[]).some((item) => item.action === "command.use" && item.resource === "report" && item.effect === "deny")
+  const cyberOf = async (key: string) => (await t.call("/api/den", "GET", "/v1/me", key)).body.capabilities?.cyber
+
+  const before = await policyOf(t.analyst.key)
+  assert.equal(denied(before), true, "no grant yet: /report is denied")
+  assert.deepEqual(before.commands, {})
+  assert.equal(before.capabilities.cyber, false)
+  assert.equal(await cyberOf(t.analyst.key), false)
+
+  await approved(t)
+  const granted = await policyOf(t.analyst.key)
+  assert.equal(denied(granted), false, "an active grant lifts the deny")
+  assert.equal(granted.commands.report.model, "paraframes/seyali-cyber")
+  assert.match(granted.commands.report.description, /SECURITY-REPORT\.md/)
+  assert.match(granted.commands.report.template, /S report start/)
+  assert.doesNotMatch(granted.commands.report.template, /^---/)
+  assert.doesNotMatch(granted.commands.report.template, /!`|\$ARGUMENTS|\$\d/, "the engine drops a template that runs shell, and no part of this one is replaced by arguments")
+  assert.equal(await cyberOf(t.analyst.key), true)
+  assert.equal((await t.web(t.analyst.web)("GET", "/me")).body.capabilities.cyber, true)
+
+  const staff = createGroup(t.db, { name: "Security team" })
+  const insider = t.person("insider@paraframes.org")
+  addGroupMember(t.db, staff.id, insider.record.id)
+  assert.equal(denied(await policyOf(insider.key)), true, "a group that is not an internal group gives nothing")
+  assert.equal(cyberCommand(t.db, ["internal", "add", "seyali-cyber", "Security team"]), 0)
+  const internal = await policyOf(insider.key)
+  assert.equal(denied(internal), false, "an internal group's members get /report")
+  assert.equal(internal.commands.report.model, "paraframes/seyali-cyber")
+  assert.equal(await cyberOf(insider.key), true)
+
+  assert.equal(denied(await policyOf(t.reviewer.key)), true, "a member with neither keeps the deny")
+  assert.equal(await cyberOf(t.reviewer.key), false)
+})
+
+test("the security-scan skill's open models give /report by normal model rules", async () => {
+  const t = cyberSetup()
+  updateSettings(t.db, { vettedAccess: { restrictedModels: [] } })
+  const member = t.person("dev@paraframes.org")
+  const policyOf = async () => (await t.call("/seyali", "GET", "/v1/policy", member.key)).body
+  assert.deepEqual((await policyOf()).commands, {}, "without the skill there is no /report")
+  installBuiltinSkill(t.db, t.owner, "security-scan", { orgWide: true, models: ["qwen-coder"], offered: new Set(["seyali-cyber", "qwen-coder"]) })
+  const open = await policyOf()
+  assert.equal(open.commands.report.model, "paraframes/qwen-coder")
+  assert.equal(open.capabilities.cyber, true)
+  writePolicy(t.db, "models", { type: "org" }, { deny: ["qwen-coder"] })
+  const blocked = await policyOf()
+  assert.deepEqual(blocked.commands, {}, "a model the organization blocks gives nothing")
+  assert.equal(blocked.capabilities.cyber, false)
 })

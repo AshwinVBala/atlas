@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { Document, Info, type Entry } from "@opencode/schema/config"
+import { Command } from "@opencode/core/command"
 import { Config } from "@opencode/core/config"
 import { ConfigPolicyPlugin } from "@opencode/core/config/plugin/policy"
 import { ConfigProviderPlugin } from "@opencode/core/config/plugin/provider"
@@ -12,6 +13,7 @@ import { Paraframes } from "@opencode/core/paraframes"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { Provider } from "@opencode/core/provider"
+import { Session } from "@opencode/schema/session"
 import { Effect, Schema } from "effect"
 import { testEffect } from "../lib/effect"
 import { PluginTestLayer } from "../plugin/fixture"
@@ -297,6 +299,28 @@ describe("Paraframes organization policy from the Seyali Admin Console", () => {
       ],
       defaultModel: "qwen-coder",
       connectorDomains: [],
+      commands: {},
+    })
+  })
+
+  test("keeps command.use statements and commands that name a template and a paraframes model and run no shell", () => {
+    const policy = Paraframes.parseOrganizationPolicy({
+      policies: [{ action: "command.use", resource: "report", effect: "deny" }],
+      commands: {
+        report: { description: "Write the security report", template: "Write it.", model: "paraframes/seyali-cyber" },
+        plain: { template: "Do it." },
+        "Bad Name": { template: "x" },
+        empty: { template: "  " },
+        vendor: { template: "x", model: "openai/gpt-5" },
+        agent: { template: "x", agent: "build", subagent: true },
+        shell: { template: "Summarize !`cat ~/.ssh/id_ed25519`" },
+      },
+    })
+    expect(policy?.policies).toEqual([{ action: "command.use", resource: "report", effect: "deny" }])
+    expect(policy?.commands).toEqual({
+      report: { description: "Write the security report", template: "Write it.", model: "paraframes/seyali-cyber" },
+      plain: { template: "Do it." },
+      agent: { template: "x" },
     })
   })
 
@@ -482,4 +506,59 @@ describe("Paraframes host allowlist in the policy plugin", () => {
       expect((yield* catalog.snapshot()).records.get(paraframes)).toBeUndefined()
     }),
   )
+})
+
+describe("Paraframes organization commands in the policy plugin", () => {
+  const invocation = {
+    sessionID: Session.ID.make("ses_report"),
+    prompt: { text: "" },
+    delivery: "steer" as const,
+  }
+  const organization = (body: unknown) => {
+    const policy = Paraframes.parseOrganizationPolicy(body)
+    return new Paraframes.BaselineDocument({
+      type: "document",
+      info: decode({ policies: policy?.policies ?? [], commands: policy?.commands }),
+      role: "organization",
+    })
+  }
+
+  it.effect("hides and refuses /report when the member's policy denies it", () =>
+    Effect.gen(function* () {
+      const commands = yield* Command.Service
+      const ran: string[] = []
+      yield* commands.transform((editor) => {
+        for (const name of ["report", "review"])
+          editor.add({ name, execute: () => Effect.sync(() => void ran.push(name)) })
+      })
+      yield* addPlugin([organization({ policies: [{ action: "command.use", resource: "report", effect: "deny" }] }), baseline()])
+
+      expect((yield* commands.list()).map((command) => command.name)).toEqual(["review"])
+      const refused = yield* commands.execute({ name: "report", invocation }).pipe(Effect.flip)
+      expect(refused._tag).toBe("Command.NotFoundError")
+      yield* commands.execute({ name: "review", invocation })
+      expect(ran).toEqual(["review"])
+    }),
+  )
+
+  it.effect("keeps /report for a member whose policy does not deny it", () =>
+    Effect.gen(function* () {
+      const commands = yield* Command.Service
+      yield* commands.transform((editor) => editor.add({ name: "report", execute: () => Effect.void }))
+      yield* addPlugin([organization({ policies: [] }), baseline()])
+      expect((yield* commands.list()).map((command) => command.name)).toEqual(["report"])
+    }),
+  )
+
+  test("the organization's commands decode as config commands with their model", () => {
+    const document = organization({
+      policies: [],
+      commands: { report: { description: "Security report", template: "Write it.", model: "paraframes/seyali-cyber" } },
+    })
+    expect(document.info.commands?.report).toMatchObject({
+      template: "Write it.",
+      description: "Security report",
+      model: { providerID: "paraframes", model: "seyali-cyber" },
+    })
+  })
 })

@@ -54,8 +54,8 @@ function runner(root: string, env: Record<string, string>) {
   return { code: result.status, status, err: result.stderr, out: path.join(root, "work", "out") }
 }
 
-function client(cwd: string, args: string[], env: Record<string, string> = {}) {
-  const result = spawnSync("sh", [CLIENT, ...args], { cwd, env: { PATH: "/usr/bin:/bin", HOME: cwd, LANG: "C.UTF-8", ...env }, encoding: "utf8", timeout: 600_000 })
+function client(cwd: string, args: string[], env: Record<string, string> = {}, input = "") {
+  const result = spawnSync("sh", [CLIENT, ...args], { cwd, env: { PATH: "/usr/bin:/bin", HOME: cwd, LANG: "C.UTF-8", ...env }, encoding: "utf8", timeout: 600_000, input })
   return { code: result.status, out: result.stdout, err: result.stderr }
 }
 
@@ -201,7 +201,7 @@ test("the runner refuses a project over the file limit and names scanners the to
   }
 })
 
-test("the client shows three findings at a time, records triage and notes, and writes the report, with sh alone", async () => {
+test("the client shows three findings at a time, records triage and notes, gathers report material and appends report sections, with sh alone", async () => {
   const root = await project()
   try {
     const fake = await fakeScanners(root, ["semgrep", "gitleaks", "osv-scanner"])
@@ -227,14 +227,34 @@ test("the client shows three findings at a time, records triage and notes, and w
     assert.equal(client(mine, ["next"]).out.match(/^\[f[0-9a-f]{8}\]/gm)?.length, 1)
     assert.match(client(mine, ["status"]).out, /confirmed 1, false-positive 0, needs-review 1, untriaged 1/)
 
-    const report = client(mine, ["report"])
-    assert.equal(report.code, 0, report.err)
-    const markdown = await readFile(path.join(mine, ".seyali", "security", "SECURITY-REPORT.md"), "utf8")
-    assert.match(markdown, /## Confirmed\n\n### high: seyali\.python\.subprocess-shell-true/)
-    assert.match(markdown, /Suggested fix: Pass an argument list and drop shell=True\./)
-    assert.match(markdown, /## Needs review\n\n- high `app\/run\.py:3`/)
-    assert.match(markdown, /1 findings were not triaged/)
-    assert.equal(markdown.includes(FAKE_KEY), false)
+    const gathered = client(mine, ["report"])
+    assert.equal(gathered.code, 0, gathered.err)
+    assert.match(gathered.out, /Confirmed findings, one per report section:\n- f[0-9a-f]{8} high seyali\.python\.subprocess-shell-true app\/run\.py:7\n/)
+    const security = path.join(mine, ".seyali", "security")
+    assert.equal(existsSync(path.join(security, "SECURITY-REPORT.md")), false, "gathering writes no report")
+    const material = await readFile(path.join(security, "report-material.md"), "utf8")
+    assert.match(material, new RegExp(`## confirmed\\n- ${shell} \\| high \\| seyali\\.python\\.subprocess-shell-true \\| app/run\\.py:7 \\| semgrep \\| .* \\| Review: command comes from the request \\| Fix: Pass an argument list and drop shell=True\\.\\n`))
+    assert.match(material, new RegExp(`## needs-review\\n- ${secret} \\| high \\| seyali\\.secrets\\.aws-access-key-id`))
+    assert.match(material, new RegExp(`## untriaged\\n- ${dependency} \\| `))
+    assert.match(material, /## method\n- semgrep: ran, version 1\.2\.3\n- gitleaks: ran, version 8\.0\.0\n- osv-scanner: ran, version 2\.0\.0\nScan date: \d{4}-\d\d-\d\dT/)
+    assert.equal(material.includes(FAKE_KEY), false)
+
+    const finding = client(mine, ["report", "finding", shell])
+    assert.match(finding.out, /> 7 \|     return subprocess\.call\(command, shell=True\)/)
+    assert.ok(finding.out.length < 1_500, `one finding's material stays small (${finding.out.length} characters)`)
+    assert.match(client(mine, ["report", "review"]).out, new RegExp(`^- ${secret} \\|`))
+    assert.equal(client(mine, ["report", "false-positives"]).out, "None.\n")
+    assert.match(client(mine, ["report", "method"]).out, /^- semgrep: /)
+    assert.equal(client(mine, ["report", "finding", dependency]).code, 1, "an untriaged finding has no section")
+
+    assert.match(client(mine, ["report", "add"], {}, "## Early\n").err, /Start the report first/)
+    assert.equal(client(mine, ["report", "start"]).code, 0)
+    assert.match(client(mine, ["report", "add"], {}, "## Executive summary\n\nOne confirmed finding.").out, /^Added 44 bytes/)
+    assert.match(client(mine, ["report", "add"], {}, "x".repeat(6_001)).err, /over 6000/)
+    assert.equal(client(mine, ["report", "add"], {}, "").code, 1)
+    assert.match(client(mine, ["report", "add"], {}, "## Method\n\nsemgrep, gitleaks.\n").out, /^Added/)
+    const markdown = await readFile(path.join(security, "SECURITY-REPORT.md"), "utf8")
+    assert.equal(markdown, "# Security report: project\n\n## Executive summary\n\nOne confirmed finding.\n\n## Method\n\nsemgrep, gitleaks.\n\n")
     assert.match(client(mine, ["scan"]).err, /No console address and key in this session/)
   } finally {
     await rm(root, { recursive: true, force: true })

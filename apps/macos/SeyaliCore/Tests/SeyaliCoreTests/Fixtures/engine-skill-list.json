@@ -11,13 +11,6 @@
    "content": "# OpenCode\n\nThis is an index of core OpenCode concepts. Before answering a question or\nediting config, fetch the linked page at <https://opencode.ai/docs/> and "
   },
   {
-   "id": "report",
-   "name": "Report",
-   "description": "Use when the user wants to report an opencode issue or bug. Collect standard diagnostics, add user-specific reproduction context, and publish the issue with GitHub CLI.",
-   "path": "skill://report/SKILL.md",
-   "content": "<!--\n  Built-in skill. Name and description are registered in code at\n  packages/core/src/plugin/skill.ts. The body below becomes the skill's\n  content.\n-->\n\n# "
-  },
-  {
    "id": "browser",
    "name": "Browser",
    "description": "Use the in-app browser: open and read pages, click and fill forms, take screenshots, check console and network logs, and profile performance and memory. Load it before your first browser tool call.",

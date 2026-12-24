@@ -20344,6 +20344,7 @@
                     "integration.use",
                     "mcp.use",
                     "skill.use",
+                    "command.use",
                     "plugin.use",
                     "websearch.use"
                   ]
@@ -20811,6 +20812,7 @@
                         "integration.use",
                         "mcp.use",
                         "skill.use",
+                        "command.use",
                         "plugin.use",
                         "websearch.use"
                       ]

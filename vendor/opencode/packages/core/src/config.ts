@@ -310,9 +310,14 @@ export const layer = (options?: Options) =>
         const organization = yield* Effect.promise(() =>
           Paraframes.fetchOrganizationPolicy(Paraframes.fileCache(path.join(globalService.state, "paraframes-policy.json"))),
         )
+        const organizationCommands = Object.keys(organization?.commands ?? {}).length ? organization?.commands : undefined
         const organizationInfo =
-          organization && (organization.policies.length || organization.connectorDomains.length)
-            ? yield* parseInfo(JSON.stringify({ policies: organization.policies }), "seyali:organization-policy")
+          organization &&
+          (organization.policies.length || organization.connectorDomains.length || organizationCommands)
+            ? yield* parseInfo(
+                JSON.stringify({ policies: organization.policies, commands: organizationCommands }),
+                "seyali:organization-policy",
+              )
             : undefined
         const providerText = Paraframes.providerDocument(
           process.env,

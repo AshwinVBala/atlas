@@ -172,6 +172,31 @@ test("customers sign up with Firebase, get a personal or team organization, and 
   t.platform.close()
 })
 
+test("a customer organization's domain rules place the people it invites, who then sign in with Firebase", async () => {
+  const t = accountSetup()
+  const owner = await t.signIn({ uid: "uid-owner", email: "owner@team.example" })
+  const team = await t.call("POST", "/account/api/organizations", { account: owner.account, body: { kind: "team", name: "Team" } })
+  const teamId = String(get(team.body, "created"))
+  const session = (await t.enter(owner.account ?? "", teamId)).session ?? ""
+  assert.equal((await t.publicCall("PATCH", "/api/v1/settings", { cookie: session, body: { domains: ["team.example", "guest.team.example"] } })).status, 200)
+  const group = await t.publicCall("POST", "/api/v1/groups", { cookie: session, body: { name: "Guests" } })
+  assert.equal(group.status, 201, group.text)
+  const groupId = String(get(group.body, "group", "id"))
+  const rule = await t.publicCall("PUT", "/api/v1/domain-rules/guest.team.example", { cookie: session, body: { groups: [groupId], seat: "premium" } })
+  assert.equal(rule.status, 200, rule.text)
+
+  assert.equal((await t.call("POST", "/account/api/org/invites", { session, body: { email: "visitor@guest.team.example" } })).status, 201)
+  assert.equal((await t.call("POST", "/account/api/org/invites", { session, body: { email: "colleague@team.example" } })).status, 201)
+  const listed = await t.publicCall("GET", "/api/v1/members", { cookie: session })
+  const placed = items(listed.body, "members").map((member) => [get(member, "email"), get(member, "seat_tier"), get(member, "groups")])
+  assert.deepEqual(placed.filter((row) => row[0] !== "owner@team.example").sort(), [
+    ["colleague@team.example", "standard", []],
+    ["visitor@guest.team.example", "premium", [groupId]],
+  ])
+  const visitor = await t.signIn({ uid: "uid-visitor", email: "visitor@guest.team.example" })
+  assert.deepEqual(items(visitor.body, "organizations").map((org) => [get(org, "id"), get(org, "role")]), [[teamId, "member"]])
+})
+
 test("team owners invite people, allowed domains hold, and one organization's account calls never reach another's", async () => {
   const t = accountSetup()
   const owner = await t.signIn({ uid: "uid-owner", email: "owner@team.example" })
