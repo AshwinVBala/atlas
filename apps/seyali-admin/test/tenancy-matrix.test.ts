@@ -215,6 +215,7 @@ GET /api/v1/me/keys
 POST /api/v1/me/keys
 DELETE /api/v1/me/keys/:id
 GET /api/v1/settings
+GET /api/v1/usage
 PATCH /api/v1/settings
 GET /api/v1/providers
 GET /api/v1/providers/catalog

@@ -35,6 +35,8 @@ import { many, one } from "./json.ts"
 import { memberUsage, usageLimitStatus } from "./member-usage.ts"
 import { effectiveModelAccess } from "./policy.ts"
 import { catalog, engineLimit, inputModalities } from "./providers.ts"
+import { usableEntries as gatedEntries } from "./model-gate.ts"
+import { publishedRetention } from "./provider-retention.ts"
 import { HandoffError } from "./handoff.ts"
 import { handoffErrorResponse } from "./handoff-api.ts"
 import { RemoteSessionError } from "./remote-sessions.ts"
@@ -465,9 +467,8 @@ function updatedAt(db: Db) {
 }
 
 async function usableEntries(db: Db, member: Member, fetcher: typeof fetch) {
-  const access = effectiveModelAccess(db, member)
   const { entries } = await catalog(db, fetcher)
-  return entries.filter((entry) => access.allowed(entry.id).ok)
+  return gatedEntries(db, member, entries)
 }
 
 async function usableModels(db: Db, member: Member, fetcher: typeof fetch) {
@@ -481,6 +482,7 @@ async function llmProvider(db: Db, c: Context<DenEnv>, fetcher: typeof fetch) {
   const models = (await usableEntries(db, member, fetcher)).map((entry) => ({
     id: entry.id,
     name: entry.id,
+    retention: publishedRetention(entry.provider.retention),
     config: { id: entry.id, name: entry.id, tool_call: true, attachment: entry.images, modalities: { input: inputModalities(entry), output: ["text"] }, ...engineLimit(entry) },
   }))
   const origin = publicUrl(settings) ?? new URL(c.req.url).origin

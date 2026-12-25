@@ -36,7 +36,7 @@ const host = (): SandboxHost => testHost({ toolbox: TOOLBOX })
 async function consoleHost(root: string) {
   const db = openDb(":memory:")
   updateSettings(db, { domains: ["paraframes.org"], zeroDataRetention: true, sandbox: { enabled: true } })
-  createProvider(db, { name: "Local models", kind: "openai", baseURL: "http://models.invalid/v1", apiKey: "unused", models: ["seyali-cyber", "qwen-coder"] })
+  createProvider(db, { name: "Local models", kind: "openai", baseURL: "http://models.invalid/v1", apiKey: "unused", models: ["seyali-cyber", "qwen-coder"], retention: { kind: "none" } })
   const owner = createMember(db, { email: "owner@paraframes.org", role: "owner" }, [])
   installBuiltinSkill(db, owner, "security-scan", { orgWide: true, models: ["paraframes/seyali-cyber"], offered: new Set(["seyali-cyber", "qwen-coder"]) })
   const dev = createMember(db, { email: "dev@paraframes.org" }, ["paraframes.org"])

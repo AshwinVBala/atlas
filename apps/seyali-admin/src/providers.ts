@@ -9,6 +9,7 @@ import { toResponsesRequest } from "./openai-responses.ts"
 import { MODELS_UNAVAILABLE } from "./upstream-errors.ts"
 import { planOffers, planRules } from "./plans.ts"
 import { tenantOf } from "./tenant.ts"
+import { isLoopbackURL, ProviderRetentionSchema, UNKNOWN_RETENTION } from "./provider-retention.ts"
 
 const now = () => Date.now()
 const DISCOVERY_TTL_MS = 60_000
@@ -54,6 +55,12 @@ export const ModelLimitsSchema = z.object({
 
 export type ModelLimits = z.infer<typeof ModelLimitsSchema>
 
+export const CreditPriceSchema = z.object({
+  input: z.number().min(0).max(1_000_000),
+  output: z.number().min(0).max(1_000_000),
+})
+export type CreditPrice = z.infer<typeof CreditPriceSchema>
+
 export const ProviderSchema = z
   .object({
     name: z.string().trim().min(1).max(80),
@@ -66,6 +73,8 @@ export const ProviderSchema = z
     imageInput: z.record(z.string().trim().min(1).max(200), z.boolean()).default({}),
     modelLimits: z.record(z.string().trim().min(1).max(200), ModelLimitsSchema).default({}),
     omitFields: z.array(z.enum(OMITTABLE_FIELDS)).max(OMITTABLE_FIELDS.length).default([]),
+    retention: ProviderRetentionSchema.default(UNKNOWN_RETENTION),
+    credits: z.record(z.string().trim().min(1).max(200), CreditPriceSchema).default({}),
     enabled: z.boolean().default(true),
   })
   .superRefine((provider, context) => {
@@ -122,6 +131,12 @@ function entryOf(provider: Provider, upstream: string): CatalogEntry {
     imagesSetByAdmin: provider.imageInput[upstream] !== undefined,
     limits: provider.modelLimits[upstream] ?? { context: null, output: null },
   }
+}
+
+export function creditPrice(entry: Pick<CatalogEntry, "provider" | "upstream">): CreditPrice | null {
+  const set = entry.provider.credits[entry.upstream]
+  if (set) return set
+  return isLoopbackURL(entry.provider.kind === "openai" ? entry.provider.baseURL : null) ? { input: 0, output: 0 } : null
 }
 
 export function engineLimit(entry: CatalogEntry) {
@@ -263,6 +278,8 @@ function configOf(provider: Provider): ProviderConfig {
     imageInput: provider.imageInput,
     modelLimits: provider.modelLimits,
     omitFields: provider.omitFields,
+    retention: provider.retention,
+    credits: provider.credits,
     enabled: provider.enabled,
   }
 }

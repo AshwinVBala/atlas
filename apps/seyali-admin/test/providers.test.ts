@@ -203,7 +203,7 @@ test("an owner sets a model's context window and output limit, and Guard and the
   const patched = await t.admin("PATCH", `/providers/${id}`, { modelLimits: LIMITS })
   assert.equal(patched.status, 200)
   const audit = (await (await t.admin("GET", "/audit")).json()) as { data: { action: string; detail: unknown }[] }
-  assert.deepEqual(audit.data.findLast((row) => row.action === "provider.updated")?.detail, { id, enabled: true, imageInput: {}, modelLimits: LIMITS, omitFields: [] })
+  assert.deepEqual(audit.data.findLast((row) => row.action === "provider.updated")?.detail, { id, enabled: true, imageInput: {}, modelLimits: LIMITS, omitFields: [], retention: { kind: "provider", days: null } })
   const dev = t.member("dev@paraframes.org")
 
   type Listed = { data: { id: string; context_window?: number; max_output_tokens?: number }[] }

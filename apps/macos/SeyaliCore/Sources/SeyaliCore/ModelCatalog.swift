@@ -10,6 +10,8 @@ public struct ModelOption: Hashable, Sendable, Identifiable {
     public var isDefault: Bool
     /// True when the console marks the model as reading images, so the composer may send it attachments.
     public var acceptsImages: Bool = false
+    /// Whether the model's provider keeps requests, shown under the model; nil when the console does not say.
+    public var retention: ModelRetention? = nil
 
     public var id: String { engineRef.string }
 }
@@ -38,7 +40,7 @@ public enum ModelCatalog {
         if let provider = provider, !provider.models.isEmpty {
             for model in provider.models {
                 options.append(option(id: model.id, name: model.name, consoleProvider: provider.id, isDefault: model.id == pinned,
-                                      acceptsImages: model.acceptsImages ?? false))
+                                      acceptsImages: model.acceptsImages ?? false, retention: model.retention))
             }
         } else {
             for model in models where model.providerID == engineProviderID && model.enabled != false {
@@ -48,6 +50,14 @@ public enum ModelCatalog {
         }
         var seen = Set<String>()
         return options.filter { seen.insert($0.id).inserted }
+    }
+
+    /// Each console model's retention, to label models other screens list by engine provider and model id, such as
+    /// a computer's folder models on the iPhone. Only the console's own models are known.
+    public static func retention(console providers: [ConsoleProvider], providerID: String, modelID: String) -> ModelRetention? {
+        guard providerID == engineProviderID || providerID == consoleProviderID else { return nil }
+        let provider = providers.first(where: { $0.id == consoleProviderID }) ?? providers.first
+        return provider?.models.first(where: { $0.id == modelID })?.retention
     }
 
     /// The option to preselect: the session's model, else the organization's default, else the first.
@@ -101,10 +111,10 @@ public enum ModelCatalog {
         return first.uppercased() + key.dropFirst()
     }
 
-    static func option(id: String, name: String, consoleProvider: String, isDefault: Bool, acceptsImages: Bool) -> ModelOption {
+    static func option(id: String, name: String, consoleProvider: String, isDefault: Bool, acceptsImages: Bool, retention: ModelRetention? = nil) -> ModelOption {
         ModelOption(engineRef: EngineModelRef(providerID: engineProviderID, id: id),
                     automationRef: AutomationModelRef(providerId: consoleProvider, modelId: id),
-                    name: name.isEmpty ? id : name, isDefault: isDefault, acceptsImages: acceptsImages)
+                    name: name.isEmpty ? id : name, isDefault: isDefault, acceptsImages: acceptsImages, retention: retention)
     }
 }
 

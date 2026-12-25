@@ -78,6 +78,8 @@ export const SettingsSchema = z.object({
     })
     .default({ url: null, secret: null, include: { audit: true, usage: true, transcripts: false } }),
   zeroDataRetention: z.boolean().default(false),
+  zdrAllowRetainingModels: z.boolean().default(false),
+  onlyZeroRetentionModels: z.boolean().default(false),
   retentionDays: z
     .object({
       transcripts: z.number().int().min(MIN_RETENTION_DAYS).max(3650).default(365),

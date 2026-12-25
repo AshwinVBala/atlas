@@ -1,15 +1,17 @@
+import { createHmac, randomBytes } from "node:crypto"
 import { mkdirSync, rmSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import path from "node:path"
 import { z } from "zod"
-import { openDb, runMigrations, transaction, type Db } from "./db.ts"
+import { openDb, runMigrations, transaction, type Db, type Migration } from "./db.ts"
+import { labelProviderRetention } from "./retention-migrations.ts"
 import { ORG_ID } from "./den.ts"
 import { defaultEgress, type EgressOptions } from "./egress.ts"
 import { audit } from "./events.ts"
 import { createMember, getMember, listMembers, removeMember, revokeEveryKey, signOutEverywhere, type Member } from "./identity.ts"
 import { newId } from "./ids.ts"
 import { many, one, parseJson } from "./json.ts"
-import { PlanName, planRules, SIGN_UP_PLAN } from "./plans.ts"
+import { AllowanceOverrideSchema, effectiveAllowance, PlanName, planRules, SIGN_UP_PLAN, type AllowanceOverride } from "./plans.ts"
 import { listProviders } from "./providers.ts"
 import { readSettings, updateSettings, type Settings } from "./settings.ts"
 import { bindTenant, CLOUDFLARE_BODY_BYTES, ORG_KINDS, type OrgKind, type Tenant } from "./tenant.ts"
@@ -59,8 +61,12 @@ const CountRow = z.object({ n: z.number() })
 const NameRow = z.object({ name: z.string() })
 const ColumnRow = z.object({ name: z.string(), dflt_value: z.string().nullable() })
 const StampRow = z.object({ value: z.string() })
+const OverrideRow = z.object({ body: z.string(), updated_by: z.string(), updated_at: z.number() })
+export const CreditGrantRow = z.object({ id: z.string(), org_id: z.string(), month: z.string(), credits: z.number(), reason: z.string(), granted_by: z.string(), created_at: z.number() })
+export type CreditGrant = z.infer<typeof CreditGrantRow>
+const SAFETY_SECRET_KEY = "safety_identifier_secret"
 
-const PLATFORM_MIGRATIONS: readonly string[] = [
+const PLATFORM_MIGRATIONS: readonly Migration[] = [
   `
   CREATE TABLE organizations (
     id TEXT PRIMARY KEY,
@@ -162,6 +168,26 @@ const PLATFORM_MIGRATIONS: readonly string[] = [
     received_at INTEGER NOT NULL
   );
   `,
+  `
+  CREATE TABLE org_allowances (
+    org_id TEXT PRIMARY KEY REFERENCES organizations(id) ON DELETE CASCADE,
+    body TEXT NOT NULL,
+    updated_by TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE credit_grants (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    month TEXT NOT NULL,
+    credits REAL NOT NULL CHECK (credits > 0),
+    reason TEXT NOT NULL,
+    granted_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX credit_grants_org_month ON credit_grants (org_id, month);
+  `,
+  labelProviderRetention,
 ]
 
 export class PlatformError extends Error {
@@ -338,6 +364,42 @@ export function openPlatform(config: PlatformConfig) {
   const membershipOf = (orgId: string, memberId: string) =>
     one(MembershipRow, platformDb.prepare("SELECT * FROM memberships WHERE org_id = ? AND member_id = ?").get(orgId, memberId))
 
+  const allowanceOverride = (orgId: string): AllowanceOverride | null => {
+    const found = one(OverrideRow, platformDb.prepare("SELECT body, updated_by, updated_at FROM org_allowances WHERE org_id = ?").get(orgId))
+    return found ? AllowanceOverrideSchema.parse(parseJson(found.body)) : null
+  }
+  const setAllowanceOverride = (orgId: string, override: AllowanceOverride | null, actor: string) => {
+    const org = mustCustomer(orgId)
+    const before = allowanceOverride(orgId)
+    if (override && Object.keys(override).length)
+      platformDb
+        .prepare("INSERT INTO org_allowances (org_id, body, updated_by, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(org_id) DO UPDATE SET body = excluded.body, updated_by = excluded.updated_by, updated_at = excluded.updated_at")
+        .run(orgId, JSON.stringify(AllowanceOverrideSchema.parse(override)), actor, clock())
+    else platformDb.prepare("DELETE FROM org_allowances WHERE org_id = ?").run(orgId)
+    audit(platformDb, { actor, action: "organization.allowance_set", target: orgId, detail: { from: before, to: allowanceOverride(orgId), plan: org.plan } })
+    return allowanceOverride(orgId)
+  }
+  const creditGrants = (orgId: string, month?: string) =>
+    many(
+      CreditGrantRow,
+      month === undefined
+        ? platformDb.prepare("SELECT * FROM credit_grants WHERE org_id = ? ORDER BY created_at DESC").all(orgId)
+        : platformDb.prepare("SELECT * FROM credit_grants WHERE org_id = ? AND month = ? ORDER BY created_at DESC").all(orgId, month),
+    )
+  const grantCredits = (orgId: string, input: { credits: number; reason: string; month: string }, actor: string) => {
+    mustCustomer(orgId)
+    const grant: CreditGrant = { id: newId("crg"), org_id: orgId, month: input.month, credits: input.credits, reason: input.reason, granted_by: actor, created_at: clock() }
+    platformDb.prepare("INSERT INTO credit_grants (id, org_id, month, credits, reason, granted_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(grant.id, grant.org_id, grant.month, grant.credits, grant.reason, grant.granted_by, grant.created_at)
+    audit(platformDb, { actor, action: "organization.credits_granted", target: orgId, detail: { grantId: grant.id, credits: grant.credits, month: grant.month, reason: grant.reason } })
+    return grant
+  }
+  const safetySecret = () => {
+    const existing = one(StampRow, platformDb.prepare("SELECT value FROM settings WHERE key = ?").get(SAFETY_SECRET_KEY))?.value
+    if (existing) return existing
+    platformDb.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)").run(SAFETY_SECRET_KEY, randomBytes(32).toString("hex"))
+    return one(StampRow, platformDb.prepare("SELECT value FROM settings WHERE key = ?").get(SAFETY_SECRET_KEY))?.value ?? ""
+  }
+
   const tenantFor = (org: Organization): Tenant => {
     if (org.kind === "internal")
       return {
@@ -349,6 +411,9 @@ export function openPlatform(config: PlatformConfig) {
         platformProviders: () => [],
         egress: () => undefined,
         staffLog: () => undefined,
+        allowance: () => null,
+        extraCredits: () => 0,
+        safetyIdentifier: () => undefined,
         credentialIssued: () => undefined,
         memberAdded: (member) => linkMembership(org.id, member),
         memberRemoved: (member) => unlinkMembership(org.id, member),
@@ -363,6 +428,9 @@ export function openPlatform(config: PlatformConfig) {
       platformProviders: () => listProviders(platformDb),
       egress: () => egress,
       staffLog: (action, detail) => audit(platformDb, { actor: "guard", action, target: org.id, detail }),
+      allowance: () => effectiveAllowance(planOf(org.id), allowanceOverride(org.id)),
+      extraCredits: (month) => creditGrants(org.id, month).reduce((total, grant) => total + grant.credits, 0),
+      safetyIdentifier: (memberId) => createHmac("sha256", safetySecret()).update(`${org.id}\u0000${memberId}`).digest("hex"),
       credentialIssued: (hash, expiresAt) =>
         void platformDb.prepare("INSERT OR REPLACE INTO credential_routes (hash, org_id, expires_at, created_at) VALUES (?, ?, ?, ?)").run(hash, org.id, expiresAt, clock()),
       memberAdded: (member) => linkMembership(org.id, member),
@@ -608,6 +676,10 @@ export function openPlatform(config: PlatformConfig) {
     softDelete,
     restore,
     purgeDue,
+    allowanceOverride,
+    setAllowanceOverride,
+    creditGrants,
+    grantCredits,
     onPurge: (hook: (orgId: string) => void) => void purgeHooks.push(hook),
     routeOf,
     users: { findByEmail: findUserByEmail, get: getUser, ensure: ensureUser, memberships, membershipOf, byFirebase, linkFirebase, byApple, linkApple, setAppleMail, markDeleted: markUserDeleted },

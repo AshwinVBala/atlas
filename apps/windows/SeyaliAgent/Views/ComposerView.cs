@@ -507,7 +507,7 @@ public sealed partial class ComposerView : UserControl
 
     private Button ModelRow(ModelOption option, string badge, bool selected)
     {
-        var row = new Grid { ColumnSpacing = 10, Height = 32 };
+        var row = new Grid { ColumnSpacing = 10, Height = option.Retention is null ? 32 : 42 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -515,8 +515,12 @@ public sealed partial class ComposerView : UserControl
         var name = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         name.Children.Add(new TextBlock { Text = option.ShortName, FontSize = 13, Foreground = Ui.Brush("Foreground"), TextTrimming = TextTrimming.CharacterEllipsis });
         if (option.IsDefault) name.Children.Add(new TextBlock { Text = "Default", FontSize = 11, Foreground = Ui.Brush("Faint"), VerticalAlignment = VerticalAlignment.Center });
-        Grid.SetColumn(name, 1);
-        row.Children.Add(name);
+        var label = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+        label.Children.Add(name);
+        if (option.Retention is { } retention)
+            label.Children.Add(new TextBlock { Text = retention.Label, FontSize = 11, Foreground = Ui.Brush("MutedForeground"), TextTrimming = TextTrimming.CharacterEllipsis });
+        Grid.SetColumn(label, 1);
+        row.Children.Add(label);
         var trailing = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         if (option.AcceptsImages)
         {
@@ -529,6 +533,7 @@ public sealed partial class ComposerView : UserControl
         row.Children.Add(trailing);
         var button = new Button { Content = row, Style = Ui.Style("SeyaliGhostButton"), HorizontalContentAlignment = HorizontalAlignment.Stretch };
         ToolTipService.SetToolTip(button, option.EngineRef.Id);
+        if (option.Retention is { } kept) Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, $"{option.ShortName}, {kept.Label}");
         button.Click += (_, _) => Choose(option.Id);
         return button;
     }

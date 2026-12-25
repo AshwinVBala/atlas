@@ -2,7 +2,7 @@ import type { Db } from "./db.ts"
 import type { EgressOptions } from "./egress.ts"
 import { ORG_ID } from "./den.ts"
 import type { Member } from "./identity.ts"
-import { planRules, type PlanName } from "./plans.ts"
+import { planRules, type Allowance, type PlanName } from "./plans.ts"
 import type { Provider } from "./providers.ts"
 import type { Settings } from "./settings.ts"
 
@@ -18,6 +18,9 @@ export interface Tenant {
   platformProviders(): Provider[]
   egress(): EgressOptions | undefined
   staffLog(action: string, detail: Record<string, unknown>): void
+  allowance(): Allowance | null
+  extraCredits(month: string): number
+  safetyIdentifier(memberId: string): string | undefined
   credentialIssued(hash: string, expiresAt: number | null): void
   memberAdded(member: Member): void
   memberRemoved(member: Member): void

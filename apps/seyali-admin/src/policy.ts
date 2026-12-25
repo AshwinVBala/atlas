@@ -62,6 +62,7 @@ export type ModelPolicy = z.infer<typeof ModelPolicySchema>
 
 export const RetentionPolicySchema = z.object({
   zeroDataRetention: z.boolean().default(false),
+  allowRetainingModels: z.boolean().default(false),
   transcriptDays: z.number().int().min(MIN_RETENTION_DAYS).max(3650).nullable().default(null),
 })
 export type RetentionPolicy = z.infer<typeof RetentionPolicySchema>
@@ -167,7 +168,9 @@ export function effectiveRetention(db: Db, member: Member) {
   const groups = groupPolicies(db, "retention", member)
   const zero = settings.zeroDataRetention || groups.some((group) => group.zeroDataRetention)
   const days = Math.min(settings.retentionDays.transcripts, ...groups.map((group) => group.transcriptDays ?? Number.MAX_SAFE_INTEGER))
-  return { zeroDataRetention: zero, transcriptDays: days }
+  const strictZdr = (settings.zeroDataRetention && !settings.zdrAllowRetainingModels) || groups.some((group) => group.zeroDataRetention && !group.allowRetainingModels)
+  const modelsKeepNothing: "zero_data_retention" | "organization" | null = strictZdr ? "zero_data_retention" : settings.onlyZeroRetentionModels ? "organization" : null
+  return { zeroDataRetention: zero, transcriptDays: days, modelsKeepNothing }
 }
 
 function union(...lists: readonly (readonly string[])[]) {

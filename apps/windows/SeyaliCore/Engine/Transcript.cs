@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using SeyaliCore.Console;
 using SeyaliCore.Http;
 
 namespace SeyaliCore.Engine;
@@ -193,7 +194,7 @@ public sealed class Transcript
                     }
                     Messages.Add(new TranscriptMessage
                     {
-                        Id = assistant.Id, Role = MessageRole.Assistant, Parts = parts, Error = assistant.Error?.Message,
+                        Id = assistant.Id, Role = MessageRole.Assistant, Parts = parts, Error = assistant.Error is { } failure ? GuardRefusal.PlainMessage(failure.Message) : null,
                         Streaming = !assistant.Completed && Running, Created = assistant.CreatedAt, Completed = assistant.CompletedAt, Model = assistant.Model,
                     });
                     break;
@@ -205,7 +206,7 @@ public sealed class Transcript
                     Messages.Add(new TranscriptMessage { Id = shell.Id, Role = MessageRole.Notice, Parts = [new TranscriptPart($"tool-{shell.Id}", new PartKind.Tool(activity))] });
                     break;
                 case EngineMessage.Idle idle:
-                    Failure = idle.Outcome == "failed" ? idle.Error?.Message ?? "The agent stopped with an error." : null;
+                    Failure = idle.Outcome == "failed" ? (idle.Error is { } failed ? GuardRefusal.PlainMessage(failed.Message) : "The agent stopped with an error.") : null;
                     break;
             }
         }

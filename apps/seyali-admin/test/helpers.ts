@@ -69,7 +69,7 @@ export type SetupOptions = { handoff?: HandoffOptions }
 export function setup(options: SetupOptions = {}) {
   const db = openDb(":memory:")
   updateSettings(db, { domains: ["paraframes.org"] })
-  createProvider(db, { name: "Upstream", kind: "openai", baseURL: UPSTREAM, apiKey: "upstream-secret" })
+  createProvider(db, { name: "Upstream", kind: "openai", baseURL: UPSTREAM, apiKey: "upstream-secret", retention: { kind: "none" } })
   const owner = createMember(db, { email: "owner@paraframes.org", role: "owner" }, [])
   const ownerKey = issueKey(db, { memberId: owner.id, kind: "admin", name: "test" }).secret
   const network = fakeNetwork()

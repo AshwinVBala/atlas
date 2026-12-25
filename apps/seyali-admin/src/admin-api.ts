@@ -39,7 +39,9 @@ import {
   type Authenticated,
   type Permission,
 } from "./identity.ts"
-import { deletePolicy, effectiveAgentPolicy, effectiveModelAccess, effectiveRetention, globMatch, ModelPolicySchema, readPolicy, writePolicy } from "./policy.ts"
+import { deletePolicy, effectiveAgentPolicy, effectiveModelAccess, effectiveRetention, globMatch, ModelPolicySchema, readPolicy, RetentionPolicySchema, writePolicy } from "./policy.ts"
+import { publishedRetention } from "./provider-retention.ts"
+import { usageSummary } from "./credits.ts"
 import { isRestricted } from "./cyber-grants.ts"
 import { ipAllowed, readSettings, redactSettings, updateSettings } from "./settings.ts"
 import { budgetStates, createBudget, deleteBudget, listBudgets } from "./spend.ts"
@@ -81,6 +83,8 @@ const SETTINGS_PERMISSION: Record<string, Permission> = {
   slack: "security.manage",
   modelPrices: "spend.manage",
   zeroDataRetention: "retention.manage",
+  zdrAllowRetainingModels: "owners.manage",
+  onlyZeroRetentionModels: "retention.manage",
   retentionDays: "retention.manage",
   collaboration: "settings.manage",
   mobileApp: "security.manage",
@@ -183,8 +187,12 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
     if (locked.length) return c.json({ error: `ParaFrames sets these for every customer organization: ${locked.join(", ")}` }, 403)
     const missing = Object.keys(patch).filter((key) => !held.has(SETTINGS_PERMISSION[key] ?? "owners.manage"))
     if (missing.length) return c.json({ error: `You cannot change: ${missing.join(", ")}` }, 403)
+    const before = readSettings(db)
     const next = updateSettings(db, patch)
     log(c, "settings.updated", "", { keys: Object.keys(patch) })
+    if (before.zdrAllowRetainingModels !== next.zdrAllowRetainingModels)
+      log(c, next.zdrAllowRetainingModels ? "zdr.exception_granted" : "zdr.exception_removed", "org", { via: "console", scope: "organization" })
+    if (before.onlyZeroRetentionModels !== next.onlyZeroRetentionModels) log(c, "zdr.zero_retention_models_only", "org", { on: next.onlyZeroRetentionModels })
     return c.json(redactSettings(next))
   })
 
@@ -199,7 +207,7 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
       const usable = entries.filter((entry) => allow.some((pattern) => globMatch(pattern, entry.id)) && !rules.deny.some((pattern) => globMatch(pattern, entry.id)))
       return c.json({
         ownProviders: false,
-        models: usable.map((entry) => ({ id: entry.id, images: entry.images, context: entry.limits.context, output: entry.limits.output, premium: rules.premium.some((pattern) => globMatch(pattern, entry.id)), vetted: isRestricted(settings, entry.id) })),
+        models: usable.map((entry) => ({ id: entry.id, images: entry.images, context: entry.limits.context, output: entry.limits.output, premium: rules.premium.some((pattern) => globMatch(pattern, entry.id)), vetted: isRestricted(settings, entry.id), retention: publishedRetention(entry.provider.retention) })),
         failures: [],
         notice,
       })
@@ -208,7 +216,7 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
       ownProviders: true,
       models: entries.map((entry) => {
         const platform = isPlatformProvider(db, entry.provider)
-        return { id: entry.id, provider: platform ? null : entry.provider.name, providerId: platform ? null : entry.provider.id, upstream: entry.upstream, images: entry.images, imagesSetByAdmin: entry.imagesSetByAdmin, context: entry.limits.context, output: entry.limits.output }
+        return { id: entry.id, provider: platform ? null : entry.provider.name, providerId: platform ? null : entry.provider.id, upstream: entry.upstream, images: entry.images, imagesSetByAdmin: entry.imagesSetByAdmin, context: entry.limits.context, output: entry.limits.output, retention: publishedRetention(entry.provider.retention) }
       }),
       failures: shown.map((failure) => ({ provider: failure.provider, message: failure.message })),
       notice,
@@ -228,7 +236,7 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
     if (!current) return c.json({ error: "No such provider" }, 404)
     await checkOwnProvider(db, mergeProviderPatch(current, patch))
     const provider = updateProvider(db, current.id, patch)
-    log(c, "provider.updated", provider.name, { id: provider.id, enabled: provider.enabled, imageInput: provider.imageInput, modelLimits: provider.modelLimits, omitFields: provider.omitFields })
+    log(c, "provider.updated", provider.name, { id: provider.id, enabled: provider.enabled, imageInput: provider.imageInput, modelLimits: provider.modelLimits, omitFields: provider.omitFields, retention: provider.retention })
     void warmCatalog(db, fetcher).catch(() => undefined)
     return c.json({ provider: redactProvider(provider) })
   })
@@ -533,23 +541,31 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
   app.put("/groups/:id/policies/:kind", async (c) => {
     const kind = Kind.parse(c.req.param("kind"))
     requirePermission(db, c, policyPermission(kind))
-    if (!getGroup(db, c.req.param("id"))) return c.json({ error: "No such group" }, 404)
+    const groupId = c.req.param("id")
+    if (!getGroup(db, groupId)) return c.json({ error: "No such group" }, 404)
+    const input: unknown = await c.req.json()
+    const exceptionBefore = readPolicy(db, "retention", { type: "group", id: groupId })?.allowRetainingModels ?? false
+    const exceptionAfter = kind === "retention" ? RetentionPolicySchema.parse(input).allowRetainingModels : exceptionBefore
+    if (exceptionBefore !== exceptionAfter) requirePermission(db, c, "owners.manage")
     let body: unknown
     try {
-      body = writePolicy(db, kind, { type: "group", id: c.req.param("id") }, await c.req.json())
+      body = writePolicy(db, kind, { type: "group", id: groupId }, input)
     } catch (error) {
       if (error instanceof Error && !(error instanceof ZodError)) return c.json({ error: error.message }, 400)
       throw error
     }
-    log(c, `policy.${kind}.updated`, c.req.param("id"))
+    log(c, `policy.${kind}.updated`, groupId)
+    if (exceptionBefore !== exceptionAfter) log(c, exceptionAfter ? "zdr.exception_granted" : "zdr.exception_removed", groupId, { via: "console", scope: "group", groupIds: [groupId] })
     return c.json({ group: body })
   })
   app.delete("/groups/:id/policies/:kind", async (c) => {
     const kind = Kind.parse(c.req.param("kind"))
     requirePermission(db, c, policyPermission(kind))
     if (!getGroup(db, c.req.param("id"))) return c.json({ error: "No such group" }, 404)
+    const hadException = kind === "retention" && (readPolicy(db, "retention", { type: "group", id: c.req.param("id") })?.allowRetainingModels ?? false)
     deletePolicy(db, kind, c.req.param("id"))
     log(c, `policy.${kind}.removed`, c.req.param("id"))
+    if (hadException) log(c, "zdr.exception_removed", c.req.param("id"), { via: "console", scope: "group", groupIds: [c.req.param("id")] })
     return c.body(null, 204)
   })
 
@@ -565,6 +581,8 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
     log(c, "budget.deleted", c.req.param("id"))
     return c.body(null, 204)
   })
+
+  app.get("/usage", can("analytics.read"), (c) => c.json(usageSummary(db)))
 
   const range = (c: Context<Env>) => {
     const until = Number(c.req.query("until") ?? Date.now() + 1)

@@ -82,6 +82,7 @@ import { isRecord, parseJson, text } from "./json.ts"
 import type { RemoteSessionHub } from "./remote-sessions.ts"
 import { readSettings } from "./settings.ts"
 import { requestBodyCeiling } from "./tenant.ts"
+import { HANDOFF_REASONS, handoffRefusal, recordHandoffTime } from "./credits.ts"
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -135,6 +136,7 @@ const REASONS: Record<string, string> = {
   member_inactive: "This account is suspended.",
   no_checkpoint: "This session has no saved checkpoint yet, so it stays on this Mac.",
   session_idle: "This session isn't working, so it stays on this Mac.",
+  ...HANDOFF_REASONS,
 }
 
 export const relativePath = z.string().max(4_096).refine(isSafeRelativePath, "Not a safe relative path inside the folder")
@@ -260,7 +262,7 @@ export function createHandoffService(db: Db, hub: RemoteSessionHub, options: Han
     if (!store || !options.bin) return "cloud_unavailable"
     if (!consoleUrl()) return "no_console_url"
     if (sandboxPlan().kind === "blocked") return "sandbox_unavailable"
-    return null
+    return handoffRefusal(db, clock())?.code ?? null
   }
   const requireStore = () => {
     if (!store) throw new HandoffError(503, "cloud_unavailable", REASONS.cloud_unavailable ?? "")
@@ -504,6 +506,8 @@ export function createHandoffService(db: Db, hub: RemoteSessionHub, options: Han
     hub.hide(row.runner_id, row.workspace_id, row.session_id, false)
     const at = clock()
     const keep = row.moved_at !== null
+    const current = getHandoff(db, row.id) ?? row
+    if ((current.state === "moving" || current.state === "cloud") && current.moved_at !== null) recordHandoffTime(db, current.member_id, current.moved_at, at, current.id)
     transaction(db, () => {
       clearContent(db, row.id)
       if (keep)
@@ -703,6 +707,7 @@ export function createHandoffService(db: Db, hub: RemoteSessionHub, options: Han
   const bringBack = async (row: HandoffRow) => {
     const blobs = requireStore()
     const at = clock()
+    if ((row.state === "moving" || row.state === "cloud") && row.moved_at !== null) recordHandoffTime(db, row.member_id, row.moved_at, at, row.id)
     let current = updateHandoff(db, row.id, { state: "returning", returning_at: at, updated_at: at })
     let live = lives.get(row.id)
     if (!live) {

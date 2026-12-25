@@ -8,10 +8,12 @@ import type { Db } from "./db.ts"
 import { listAudit } from "./events.ts"
 import { clientIp, type NodeBindings } from "./http.ts"
 import { authenticate, permissionsOf, type Authenticated, type Permission } from "./identity.ts"
-import { PlanName, PLAN_RULES } from "./plans.ts"
+import { AllowanceOverrideSchema, PlanName, PLAN_RULES } from "./plans.ts"
+import { monthKey, usageSummary } from "./credits.ts"
+import { isLoopbackURL, publishedRetention } from "./provider-retention.ts"
 import { PlatformError, type Organization, type Platform } from "./platform.ts"
 import { pointsAtConsole } from "./egress.ts"
-import { createProvider, deleteProvider, failureMessage, getProvider, listProviders, mergeProviderPatch, ProviderError, providerCatalog, ProviderSchema, redactProvider, updateProvider, type ProviderConfig } from "./providers.ts"
+import { createProvider, creditPrice, deleteProvider, failureMessage, getProvider, listProviders, mergeProviderPatch, ProviderError, providerCatalog, ProviderSchema, redactProvider, updateProvider, type ProviderConfig } from "./providers.ts"
 import { ipAllowed, readSettings } from "./settings.ts"
 import { SESSION_COOKIE } from "./sso.ts"
 
@@ -116,6 +118,28 @@ export function staffRoutes(platform: Platform, options: { fetcher?: typeof fetc
     const input = z.object({ plan: PlanName }).parse(await c.req.json())
     return c.json({ organization: orgJson(platform, platform.setPlan(c.req.param("id"), input.plan, c.get("auth").member.email)) })
   })
+  const usageOf = (org: Organization) => {
+    const db = org.purged_at === null && org.status !== "deleted" ? platform.orgDb(org.id) : undefined
+    return {
+      ...(db ? usageSummary(db) : null),
+      override: platform.allowanceOverride(org.id),
+      grants: platform.creditGrants(org.id, monthKey()),
+    }
+  }
+  app.get("/usage", can("platform.manage"), (c) =>
+    c.json({ organizations: platform.list().filter((org) => org.kind !== "internal" && org.purged_at === null).map((org) => ({ id: org.id, name: org.name, plan: org.plan, usage: usageOf(org) })) }),
+  )
+  app.get("/orgs/:id/usage", can("platform.manage"), (c) => c.json({ usage: usageOf(mustOrg(c.req.param("id"))) }))
+  app.put("/orgs/:id/allowance", can("platform.manage"), async (c) => {
+    const input = z.object({ override: AllowanceOverrideSchema.nullable() }).parse(await c.req.json())
+    platform.setAllowanceOverride(c.req.param("id"), input.override, c.get("auth").member.email)
+    return c.json({ usage: usageOf(mustOrg(c.req.param("id"))) })
+  })
+  app.post("/orgs/:id/credits", can("platform.manage"), async (c) => {
+    const input = z.object({ credits: z.number().positive().max(100_000_000), reason: z.string().trim().min(1).max(500) }).parse(await c.req.json())
+    const grant = platform.grantCredits(c.req.param("id"), { ...input, month: monthKey() }, c.get("auth").member.email)
+    return c.json({ grant, usage: usageOf(mustOrg(c.req.param("id"))) }, 201)
+  })
   app.delete("/orgs/:id", can("platform.manage"), (c) => c.json({ organization: orgJson(platform, platform.softDelete(c.req.param("id"), c.get("auth").member.email)) }))
   app.post("/orgs/:id/restore", can("platform.manage"), (c) => c.json({ organization: orgJson(platform, platform.restore(c.req.param("id"), c.get("auth").member.email)) }))
 
@@ -135,7 +159,21 @@ export function staffRoutes(platform: Platform, options: { fetcher?: typeof fetc
       if (result.status === "rejected") failures.push({ provider: provider.name, providerId: provider.id, message: failureMessage(internal, provider, result.reason) })
       else
         for (const entry of result.value)
-          models.push({ id: entry.id, provider: provider.name, providerId: provider.id, upstream: entry.upstream, images: entry.images, imagesSetByAdmin: entry.imagesSetByAdmin, context: entry.limits.context, output: entry.limits.output })
+          models.push({
+            id: entry.id,
+            provider: provider.name,
+            providerId: provider.id,
+            upstream: entry.upstream,
+            images: entry.images,
+            imagesSetByAdmin: entry.imagesSetByAdmin,
+            context: entry.limits.context,
+            output: entry.limits.output,
+            price: creditPrice(entry),
+            priceSet: provider.credits[entry.upstream] !== undefined,
+            selfHosted: isLoopbackURL(provider.kind === "openai" ? provider.baseURL : null),
+            retention: provider.retention,
+            retentionLabel: publishedRetention(provider.retention).label,
+          })
     })
     return c.json({ models, failures })
   })
@@ -152,7 +190,7 @@ export function staffRoutes(platform: Platform, options: { fetcher?: typeof fetc
     if (!current) return c.json({ error: "No such provider" }, 404)
     notConsole(mergeProviderPatch(current, patch))
     const provider = updateProvider(platform.platformDb, current.id, patch)
-    log(c, "platform.provider_updated", provider.name, { id: provider.id, enabled: provider.enabled, baseURL: provider.baseURL, imageInput: provider.imageInput, modelLimits: provider.modelLimits, omitFields: provider.omitFields })
+    log(c, "platform.provider_updated", provider.name, { id: provider.id, enabled: provider.enabled, baseURL: provider.baseURL, imageInput: provider.imageInput, modelLimits: provider.modelLimits, omitFields: provider.omitFields, retention: provider.retention, credits: provider.credits })
     return c.json({ provider: redactProvider(provider) })
   })
   app.delete("/providers/:id", can("platform.manage"), (c) => {

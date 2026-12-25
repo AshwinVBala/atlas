@@ -1,5 +1,6 @@
 import type { Context } from "hono"
 import { Hono } from "hono"
+import { z } from "zod"
 import type { Db } from "./db.ts"
 import { audit } from "./events.ts"
 import { consultDlp, inspectionOf } from "./dlp.ts"
@@ -9,7 +10,10 @@ import { effectiveModelAccess, effectiveRetention, resolveEffort } from "./polic
 import { budgetStates, describeBudget, recordUsage, type UsageRecord } from "./spend.ts"
 import { storeTranscript } from "./compliance.ts"
 import { ipAllowed, readSettings, type Settings } from "./settings.ts"
-import { catalog, guardProviders, inputModalities, isPlatformProvider, logEgressRefusal, ProviderError, providerFetcher, providerHeaders, publishedLimits, route, shownProviderName, upstreamRequest, visibleFailures, type UpstreamRequest } from "./providers.ts"
+import { catalog, creditPrice, guardProviders, inputModalities, isPlatformProvider, logEgressRefusal, ProviderError, providerFetcher, providerHeaders, publishedLimits, route, shownProviderName, upstreamRequest, visibleFailures, type CatalogEntry, type UpstreamRequest } from "./providers.ts"
+import { isOpenAIURL, publishedRetention } from "./provider-retention.ts"
+import { entryVerdict, usableEntries } from "./model-gate.ts"
+import { admit, creditsFor, creditsLeft, rateLimit, release, resetAt, settle, type Refusal } from "./credits.ts"
 import { EgressError, REFUSED_ADDRESS } from "./egress.ts"
 import { failureDetail, plainErrorBody, plainStream, plainUpstreamMessage, scrubbed, upstreamDetail } from "./upstream-errors.ts"
 import { tenantOf } from "./tenant.ts"
@@ -58,10 +62,14 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
       const visible = visibleFailures(failures)
       return error(c, 502, "providers_unavailable", [...visible.failures.map((failure) => failure.message), ...(visible.notice ? [visible.notice] : [])].join("; "))
     }
-    const access = effectiveModelAccess(db, auth.member)
-    const data = entries
-      .filter((entry) => access.allowed(entry.id).ok)
-      .map((entry) => ({ id: entry.id, object: "model", owned_by: shownProviderName(db, entry.provider), input_modalities: inputModalities(entry), ...publishedLimits(entry) }))
+    const data = usableEntries(db, auth.member, entries).map((entry) => ({
+      id: entry.id,
+      object: "model",
+      owned_by: shownProviderName(db, entry.provider),
+      input_modalities: inputModalities(entry),
+      ...publishedLimits(entry),
+      retention: publishedRetention(entry.provider.retention),
+    }))
     return c.json({ object: "list", data })
   })
 
@@ -104,6 +112,10 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
       return error(c, 429, "budget_exceeded", `The ${describeBudget(db, hard.budget)} ${PERIOD[hard.budget.period]} budget of $${hard.budget.limit_usd} is used up`)
     }
     const soft = budgets.filter((state) => state.exceeded && state.budget.mode === "soft")
+    const metered = rateLimit(db, auth.member)
+    if (!metered.ok) return refuse(c, db, auth, model, metered)
+    const left = creditsLeft(db)
+    if (!left.ok) return refuse(c, db, auth, model, left)
 
     const requestId = newId("req")
     const dlp = await consultDlp(
@@ -131,22 +143,35 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
       recordRefusal(db, auth, model, c, failure.status, "upstream_error")
       return error(c, failure.status, failure.status === 404 ? "model_not_found" : "provider_unavailable", failure.message)
     }
+    const standing = effectiveRetention(db, auth.member).modelsKeepNothing
+    const gate = entryVerdict(db, target, standing)
+    if (!gate.ok) {
+      recordRefusal(db, auth, model, c, 403, "blocked_policy")
+      return error(c, 403, gate.code, gate.reason)
+    }
+    const platformTarget = isPlatformProvider(db, target.provider)
+    if (platformTarget) attributeRequest(db, auth, target, body)
+    const price = creditPrice(target) ?? { input: 0, output: 0 }
+    const admission = admit(db, auth.member, model, creditsFor(price, estimateInput(raw, target), estimateOutput(body, target)))
+    if (!admission.ok) return refuse(c, db, auth, model, admission)
+    const holdId = admission.holdId
     const stream = body.stream === true
     if (stream) body.stream_options = { ...record(body.stream_options), include_usage: true }
     let request: UpstreamRequest
     try {
       request = upstreamRequest(target.provider, body, target.upstream)
     } catch (failure) {
+      release(db, holdId)
       if (!(failure instanceof ResponsesTranslationError)) throw failure
       recordRefusal(db, auth, model, c, 400, "upstream_error")
       return error(c, 400, "unsupported_request", failure.message)
     }
-    const platformTarget = isPlatformProvider(db, target.provider)
     const send = providerFetcher(db, target.provider, fetcher)
     const zeroDataRetention = effectiveRetention(db, auth.member).zeroDataRetention
     const report = (detail: Record<string, unknown>) =>
       tenantOf(db)?.staffLog("guard.upstream_failed", { requestId, model, providerId: target.provider.id, ...detail })
     const unreachable = (failure: unknown) => {
+      release(db, holdId)
       recordRefusal(db, auth, model, c, 502, "upstream_error")
       const headers = { "x-seyali-request-id": requestId }
       if (failure instanceof EgressError) {
@@ -162,7 +187,12 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
     const handle = async (upstream: Response): Promise<Response> => {
       const headers = new Headers({ "x-seyali-request-id": requestId })
       if (soft.length) headers.set("x-seyali-budget-warning", soft.map((state) => `${state.budget.scope_type}:${state.budget.period}`).join(","))
+      if (admission.percent !== null) {
+        headers.set("x-seyali-credits-warning", String(admission.percent))
+        headers.set("x-seyali-credits-reset", new Date(resetAt()).toISOString())
+      }
       if (!upstream.ok) {
+        release(db, holdId)
         recordRefusal(db, auth, model, c, upstream.status, "upstream_error")
         if (!platformTarget) return passError(upstream, request.api, headers)
         report(upstreamDetail(upstream.status, await upstream.text(), zeroDataRetention))
@@ -172,6 +202,7 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
 
       const finish = (usage: { input: number; output: number }, text: string) => {
         const { id } = recordUsage(db, { member: auth.member, model, client: client(c), inputTokens: usage.input, outputTokens: usage.output, status: 200, verdict })
+        settle(db, holdId, { member: auth.member, model, price, inputTokens: usage.input, outputTokens: usage.output, usageId: id })
         storeTranscript(db, { usageId: id, member: auth.member, model, request: body, response: text })
       }
 
@@ -183,6 +214,7 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
           if (!isRecord(parsed)) throw new TypeError("not an object")
           reply = parsed
         } catch {
+          release(db, holdId)
           recordRefusal(db, auth, model, c, 502, "upstream_error")
           if (platformTarget) report({ status: 502, message: "The reply was not JSON" })
           return error(c, 502, "bad_upstream_reply", platformTarget ? plainUpstreamMessage(model, 502) : "The model endpoint sent a reply that is not JSON", { "x-seyali-request-id": requestId })
@@ -190,6 +222,7 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
         if (request.api === "responses") {
           const translated = fromResponsesResponse(reply, target.upstream)
           if (!translated.ok) {
+            release(db, holdId)
             recordRefusal(db, auth, model, c, 502, "upstream_error")
             if (platformTarget) report({ status: 502, message: zeroDataRetention ? null : scrubbed(translated.message) })
             return error(c, 502, "bad_upstream_reply", platformTarget ? plainUpstreamMessage(model, 502) : translated.message, { "x-seyali-request-id": requestId })
@@ -259,7 +292,34 @@ function recordRefusal(db: Db, auth: Authenticated, model: string, c: Context, s
   recordUsage(db, { member: auth.member, model: model || "(none)", client: client(c), inputTokens: 0, outputTokens: 0, status, verdict })
 }
 
-function error(c: Context, status: 400 | 401 | 403 | 404 | 413 | 429 | 502 | 503, code: string, message: string, headers: Record<string, string> = {}) {
+function refuse(c: Context, db: Db, auth: Authenticated, model: string, refusal: Refusal) {
+  recordRefusal(db, auth, model, c, refusal.status, "blocked_budget")
+  return error(c, refusal.status, refusal.code, refusal.message, refusal.retryAfter === undefined ? {} : { "retry-after": String(refusal.retryAfter) })
+}
+
+export const SAFETY_ID_FIELD = z.enum(["safety_identifier", "user"]).catch("safety_identifier").parse(process.env.SEYALI_SAFETY_ID_FIELD?.trim() || "safety_identifier")
+const CLIENT_IDENTIFIERS = ["user", "safety_identifier"] as const
+
+function attributeRequest(db: Db, auth: Authenticated, target: CatalogEntry, body: Json) {
+  for (const field of CLIENT_IDENTIFIERS) delete body[field]
+  if (target.provider.kind !== "openai" || !isOpenAIURL(target.provider.baseURL)) return
+  const id = tenantOf(db)?.safetyIdentifier(auth.member.id)
+  if (id) body[SAFETY_ID_FIELD] = id
+}
+
+const DEFAULT_OUTPUT_ESTIMATE = 4_096
+
+function estimateInput(raw: string, target: CatalogEntry) {
+  const tokens = Math.ceil(Buffer.byteLength(raw) / 4)
+  return target.limits.context === null ? tokens : Math.min(tokens, target.limits.context)
+}
+
+function estimateOutput(body: Json, target: CatalogEntry) {
+  const asked = [body.max_tokens, body.max_completion_tokens].flatMap((value) => (typeof value === "number" && value > 0 ? [value] : []))
+  return Math.min(target.limits.output ?? DEFAULT_OUTPUT_ESTIMATE, ...asked)
+}
+
+function error(c: Context, status: 400 | 401 | 402 | 403 | 404 | 413 | 429 | 502 | 503, code: string, message: string, headers: Record<string, string> = {}) {
   return c.json({ error: { message, type: "seyali_guard", code } }, status, headers)
 }
 

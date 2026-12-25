@@ -40,7 +40,10 @@ struct UsageLimitsSection: View {
                 .foregroundStyle(Theme.foreground)
             SeyaliCard {
                 if let limits = limits {
-                    if limits.buckets.isEmpty {
+                    if let credits = limits.credits {
+                        CreditsRow(credits: credits)
+                        if !limits.buckets.isEmpty { Hairline(color: Theme.hairline) }
+                    } else if limits.buckets.isEmpty {
                         SettingsRow(title: "No limit") { EmptyView() }
                     }
                     ForEach(Array(limits.buckets.enumerated()), id: \.element.id) { index, bucket in
@@ -59,6 +62,36 @@ struct UsageLimitsSection: View {
                 }
             }
         }
+    }
+}
+
+/// The organization's credits this month, and a warning from 80%.
+struct CreditsRow: View {
+    let credits: ConsoleUsageLimits.Credits
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Organization credits this month")
+                    .font(Typography.body)
+                    .foregroundStyle(Theme.foreground)
+                Spacer()
+                Text("\(UsageFormat.credits(credits.organizationUsed)) of \(UsageFormat.credits(credits.allowance))")
+                    .font(Typography.body)
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.foreground)
+            }
+            MeterBar(fraction: Double(min(100, max(0, credits.percent))) / 100)
+            Text("You used \(UsageFormat.credits(credits.usedByYou)). Resets \(UsageFormat.date(credits.resetAt)).")
+                .font(Typography.small)
+                .foregroundStyle(Theme.mutedForeground)
+            if let warning = credits.warning {
+                Text(warning)
+                    .font(Typography.small)
+                    .foregroundStyle(Theme.warning)
+            }
+        }
+        .padding(Theme.Space.lg)
     }
 }
 
@@ -205,5 +238,9 @@ enum UsageFormat {
         parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         guard let date = parser.date(from: iso) ?? ISO8601DateFormatter().date(from: iso) else { return iso }
         return date.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    static func credits(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(0...2)))
     }
 }

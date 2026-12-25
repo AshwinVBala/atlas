@@ -37,6 +37,8 @@ final class AppModel {
     private(set) var refreshError: String?
     /// The organization's default model, for the new task screen.
     private(set) var defaultModel: ControllerModelRef?
+    /// The console's models, to show under each model whether its provider keeps requests.
+    private(set) var consoleModels: [ConsoleProvider] = []
 
     var path: [Route] = []
     var showingNewTask = false
@@ -239,10 +241,12 @@ final class AppModel {
 
     private func loadDefaultModel() async {
         guard let console = console, let token = client?.token else { return }
-        let config = try? await ConsoleClient(console: console, token: token, userAgent: ControllerClient.userAgent).desktopConfig()
+        let consoleClient = ConsoleClient(console: console, token: token, userAgent: ControllerClient.userAgent)
+        let config = try? await consoleClient.desktopConfig()
         if let model = config?.defaultModel {
             defaultModel = ControllerModelRef(providerId: model.providerID, modelId: model.modelID)
         }
+        if let providers = try? await consoleClient.providers() { consoleModels = providers }
     }
 
     private func startFeed() {

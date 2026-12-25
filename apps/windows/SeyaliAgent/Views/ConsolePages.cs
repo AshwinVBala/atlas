@@ -416,6 +416,15 @@ public sealed partial class SettingsView : PanelPage
                 {
                     var totals = new StackPanel();
                     totals.Children.Add(Row("Last 30 days", $"{usage.Requests} requests, {usage.TotalTokens} tokens", Ui.Text(usage.TotalCost, "SeyaliSectionText")));
+                    if (usage.Limits?.Credits is { } credits)
+                    {
+                        var meter = new ProgressBar { Value = Math.Clamp(credits.Percent, 0, 100), Width = 160 };
+                        var used = credits.OrganizationUsed.ToString("N0", CultureInfo.CurrentCulture);
+                        var allowance = credits.Allowance.ToString("N0", CultureInfo.CurrentCulture);
+                        var mine = credits.UsedByYou.ToString("N2", CultureInfo.CurrentCulture);
+                        totals.Children.Add(Row("Organization credits this month", $"{used} of {allowance}. You used {mine}. Resets {ConsoleUsageLimits.CreditsInfo.ResetDay(credits.ResetAt)}.", meter));
+                        if (credits.Warning is { } warning) totals.Children.Add(Ui.Text(warning, "SeyaliMutedText"));
+                    }
                     foreach (var bucket in usage.Limits?.Buckets ?? [])
                     {
                         var bar = new ProgressBar { Value = bucket.FractionUsed * 100, Width = 160 };

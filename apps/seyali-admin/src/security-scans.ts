@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process"
+import { admitScan, refundScan } from "./credits.ts"
 import { randomBytes } from "node:crypto"
 import { lstat, mkdir, readdir, rm, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
@@ -34,8 +35,8 @@ export type ScanOptions = {
 }
 
 export class ScanError extends Error {
-  readonly status: 403 | 404 | 409 | 413 | 429 | 503
-  constructor(status: 403 | 404 | 409 | 413 | 429 | 503, message: string) {
+  readonly status: 402 | 403 | 404 | 409 | 413 | 429 | 503
+  constructor(status: 402 | 403 | 404 | 409 | 413 | 429 | 503, message: string) {
     super(message)
     this.status = status
   }
@@ -170,6 +171,7 @@ export function createSecurityScans(db: Db, options: ScanOptions) {
 
   const finish = (job: Job, status: "done" | "failed", message: string | null, result: Buffer | null) => {
     job.status = status
+    if (status === "failed") refundScan(db, job.id)
     job.message = message
     job.result = result
     job.upload = null
@@ -254,6 +256,8 @@ export function createSecurityScans(db: Db, options: ScanOptions) {
       if ([...jobs.values()].some((job) => job.memberId === member.id && (job.status === "queued" || job.status === "running")))
         throw new ScanError(429, "You already have a scan running. Wait for it to finish.")
       const job: Job = { id: `scn_${randomBytes(12).toString("hex")}`, memberId: member.id, actor: member.email, status: "queued", message: null, bytes: upload.byteLength, upload, result: null, expiresAt: Number.POSITIVE_INFINITY }
+      const counted = admitScan(db, member, job.id)
+      if (!counted.ok) throw new ScanError(402, counted.message)
       jobs.set(job.id, job)
       queue.push(job)
       pump()

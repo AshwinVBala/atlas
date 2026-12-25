@@ -110,11 +110,27 @@ struct NewTaskView: View {
             Section {
                 Picker("Model", selection: $modelId) {
                     ForEach(folder.models) { option in
-                        Text(option.name).tag(Optional(option.id))
+                        if let retention = retention(of: option) {
+                            VStack(alignment: .leading) {
+                                Text(option.name)
+                                Text(retention.label).font(Typography.small).foregroundStyle(Theme.mutedForeground)
+                            }
+                            .tag(Optional(option.id))
+                        } else {
+                            Text(option.name).tag(Optional(option.id))
+                        }
                     }
+                }
+            } footer: {
+                if let chosen = folder.models.first(where: { $0.id == modelId }), let retention = retention(of: chosen) {
+                    Text(retention.label)
                 }
             }
         }
+    }
+
+    private func retention(of option: ControllerInventoryModel) -> ModelRetention? {
+        ModelCatalog.retention(console: model.consoleModels, providerID: option.providerId, modelID: option.modelId)
     }
 
     private var promptSection: some View {

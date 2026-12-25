@@ -129,7 +129,7 @@ public struct Transcript: Hashable, Sendable {
                         break
                     }
                 }
-                messages.append(TranscriptMessage(id: assistant.id, role: .assistant, parts: parts, error: assistant.error?.message,
+                messages.append(TranscriptMessage(id: assistant.id, role: .assistant, parts: parts, error: assistant.error.map { GuardRefusal.plainMessage($0.message) },
                                                   streaming: !assistant.completed && running,
                                                   created: assistant.createdAt, completed: assistant.completedAt, model: assistant.model))
             case .notice(let id, _, let text):
@@ -139,7 +139,7 @@ public struct Transcript: Hashable, Sendable {
                                             rawInput: command, output: output ?? "", error: nil)
                 messages.append(TranscriptMessage(id: id, role: .notice, parts: [TranscriptPart(id: "tool-\(id)", kind: .tool(activity))], error: nil, streaming: false))
             case .idle(_, _, let outcome, let error):
-                if outcome == "failed" { failure = error?.message ?? "The agent stopped with an error." }
+                if outcome == "failed" { failure = error.map { GuardRefusal.plainMessage($0.message) } ?? "The agent stopped with an error." }
                 else { failure = nil }
             case .other:
                 break

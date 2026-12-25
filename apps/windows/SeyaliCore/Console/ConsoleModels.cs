@@ -28,7 +28,7 @@ public sealed record ConsoleOrgs(IReadOnlyList<ConsoleOrgs.Entry> Orgs, string? 
 
 /// <summary>One model the console offers this member, from <c>GET /api/den/v1/llm-providers</c>.</summary>
 [JsonConverter(typeof(ConsoleProviderModelConverter))]
-public sealed record ConsoleProviderModel(string Id, string Name, ConsoleProviderModel.ModelConfig? Config = null)
+public sealed record ConsoleProviderModel(string Id, string Name, ConsoleProviderModel.ModelConfig? Config = null, ModelRetention? Retention = null)
 {
     /// <summary>The model's settings in the desktop's provider config: whether it takes attachments and what it reads.</summary>
     public sealed record ModelConfig(bool? Attachment = null, ModelModalities? Modalities = null);
@@ -69,7 +69,7 @@ public sealed class ConsoleProviderModelConverter : JsonConverter<ConsoleProvide
             }
             config = new ConsoleProviderModel.ModelConfig(attachment, modalities);
         }
-        return new ConsoleProviderModel(id, name, config);
+        return new ConsoleProviderModel(id, name, config, root.TryGetProperty("retention", out var retention) ? ModelRetention.From(retention) : null);
     }
 
     public override void Write(Utf8JsonWriter writer, ConsoleProviderModel value, JsonSerializerOptions options)
@@ -78,6 +78,34 @@ public sealed class ConsoleProviderModelConverter : JsonConverter<ConsoleProvide
         writer.WriteString("id", value.Id);
         writer.WriteString("name", value.Name);
         writer.WriteEndObject();
+    }
+}
+
+/// <summary>
+/// Whether a model's provider keeps the requests sent to it, as the console publishes it on each model. Customers see
+/// only the kind and the days, never which company runs the model.
+/// </summary>
+public sealed record ModelRetention(string Kind, int? Days)
+{
+    public bool KeepsNothing => Kind == "none";
+
+    /// <summary>The line under the model in the picker.</summary>
+    public string Label
+    {
+        get
+        {
+            if (KeepsNothing) return "Not kept";
+            if (Days is not { } days || days <= 0) return "Kept by the provider for an unknown time";
+            return $"Kept by the provider for up to {days} {(days == 1 ? "day" : "days")}";
+        }
+    }
+
+    /// <summary>A retention this app cannot read is left out.</summary>
+    public static ModelRetention? From(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty("kind", out var kind) || kind.ValueKind != JsonValueKind.String) return null;
+        int? days = element.TryGetProperty("days", out var d) && d.ValueKind == JsonValueKind.Number && d.TryGetInt32(out var value) ? value : null;
+        return new ModelRetention(kind.GetString() ?? "", days);
     }
 }
 
@@ -126,14 +154,81 @@ public sealed record ConsoleUsage(ConsoleUsage.Summary Usage, IReadOnlyList<Cons
 }
 
 /// <summary><c>GET /api/den/v1/gateway/usage-limits/me</c>.</summary>
-public sealed record ConsoleUsageLimits(string State, ConsoleUsageLimits.CoverageInfo Coverage, IReadOnlyList<ConsoleUsageLimits.Bucket> Buckets)
+public sealed record ConsoleUsageLimits(
+    string State,
+    ConsoleUsageLimits.CoverageInfo Coverage,
+    IReadOnlyList<ConsoleUsageLimits.Bucket> Buckets,
+    [property: JsonConverter(typeof(TolerantCreditsConverter))] ConsoleUsageLimits.CreditsInfo? Credits = null)
 {
+    /// <summary>The organization's credits this month, on plans that have them.</summary>
+    public sealed record CreditsInfo(string Month, string ResetAt, double UsedByYou, double OrganizationUsed, double Allowance, double Left, int Percent)
+    {
+        /// <summary>From 80% of the month's credits the apps warn, as Guard does.</summary>
+        public string? Warning => Percent >= 100
+            ? $"Your organization has used this month's credits. They reset on {ResetDay(ResetAt)}."
+            : Percent >= 80 ? $"Your organization has used {Percent}% of this month's credits." : null;
+
+        public static string ResetDay(string iso) =>
+            DateTimeOffset.TryParse(iso, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var at)
+                ? at.ToUniversalTime().ToString("MMMM d, yyyy", System.Globalization.CultureInfo.GetCultureInfo("en-US"))
+                : iso.Length >= 10 ? iso[..10] : iso;
+    }
+
     public sealed record Bucket(string Id, string Timeframe, string PolicyName, long AllowanceMicroUsd, long UsedMicroUsd, long RemainingMicroUsd, string ResetAt, bool HardLimit)
     {
         public double FractionUsed => AllowanceMicroUsd > 0 ? Math.Min(1, (double)UsedMicroUsd / AllowanceMicroUsd) : 0;
     }
 
     public sealed record CoverageInfo(bool? Complete, int UnpricedRequests);
+}
+
+/// <summary>Credits this app cannot read are left out rather than failing the whole usage view.</summary>
+public sealed class TolerantCreditsConverter : JsonConverter<ConsoleUsageLimits.CreditsInfo?>
+{
+    public override ConsoleUsageLimits.CreditsInfo? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        using var document = JsonDocument.ParseValue(ref reader);
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object) return null;
+        string? Text(string name) => root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        double? Number(string name) => root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetDouble() : null;
+        if (Text("month") is not { } month || Text("resetAt") is not { } resetAt) return null;
+        if (Number("usedByYou") is not { } mine || Number("organizationUsed") is not { } used || Number("allowance") is not { } allowance || Number("left") is not { } left || Number("percent") is not { } percent) return null;
+        return new ConsoleUsageLimits.CreditsInfo(month, resetAt, mine, used, allowance, left, (int)Math.Round(percent));
+    }
+
+    public override void Write(Utf8JsonWriter writer, ConsoleUsageLimits.CreditsInfo? value, JsonSerializerOptions options) =>
+        JsonSerializer.Serialize(writer, value, options);
+}
+
+/// <summary>
+/// Seyali Guard's refusals for zero data retention, credits and rate limits carry a plain sentence for the member.
+/// The engine sometimes reports them with the HTTP body around that sentence; this finds the sentence again.
+/// </summary>
+public static class GuardRefusal
+{
+    public static readonly IReadOnlySet<string> Codes = new HashSet<string>(StringComparer.Ordinal) { "zero_retention_required", "credits_exhausted", "rate_limited", "model_unavailable", "budget_exceeded", "model_not_allowed" };
+
+    /// <summary>The plain sentence Guard sent, or the text unchanged when it is not a Guard refusal.</summary>
+    public static string PlainMessage(string text)
+    {
+        var start = text.IndexOf('{');
+        var end = text.LastIndexOf('}');
+        if (start < 0 || end <= start) return text;
+        try
+        {
+            using var document = JsonDocument.Parse(text[start..(end + 1)]);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return text;
+            var error = root.TryGetProperty("error", out var inner) && inner.ValueKind == JsonValueKind.Object ? inner : root;
+            if (!error.TryGetProperty("code", out var code) || code.ValueKind != JsonValueKind.String || !Codes.Contains(code.GetString() ?? "")) return text;
+            return error.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.String && message.GetString() is { Length: > 0 } plain ? plain : text;
+        }
+        catch (JsonException)
+        {
+            return text;
+        }
+    }
 }
 
 /// <summary>One artifact from <c>GET /api/den/v1/mcp-apps</c>.</summary>

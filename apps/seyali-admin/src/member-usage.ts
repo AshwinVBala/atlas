@@ -7,6 +7,7 @@ import { now } from "./ids.ts"
 import { many } from "./json.ts"
 import { budgetStates, describeBudget, periodEnd, periodStart, priceOf, type BudgetState } from "./spend.ts"
 import { CountRow } from "./rows.ts"
+import { memberCredits } from "./credits.ts"
 
 const DAY = 86_400_000
 const PERIODS = ["day", "week", "month"] as const
@@ -90,6 +91,7 @@ export function usageLimitStatus(db: Db, member: Member, at = now()) {
     organizationId: orgIdOf(db),
     memberId: member.id,
     state,
+    credits: memberCredits(db, member, at),
     coverage: {
       complete: unpriced === 0,
       unpricedRequests: unpriced,

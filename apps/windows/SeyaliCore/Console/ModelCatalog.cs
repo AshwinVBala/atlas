@@ -3,7 +3,7 @@ using SeyaliCore.Engine;
 namespace SeyaliCore.Console;
 
 /// <summary>One choice in the composer's model picker.</summary>
-public sealed record ModelOption(EngineModelRef EngineRef, AutomationModelRef AutomationRef, string Name, bool IsDefault, bool AcceptsImages = false)
+public sealed record ModelOption(EngineModelRef EngineRef, AutomationModelRef AutomationRef, string Name, bool IsDefault, bool AcceptsImages = false, ModelRetention? Retention = null)
 {
     /// <summary><c>paraframes/&lt;console model id&gt;</c>.</summary>
     public string Id => EngineRef.Text;
@@ -51,7 +51,7 @@ public static class ModelCatalog
         if (provider is { Models.Count: > 0 })
         {
             foreach (var model in provider.Models)
-                options.Add(Option(model.Id, model.Name, provider.Id, model.Id == pinned, model.AcceptsImages ?? false));
+                options.Add(Option(model.Id, model.Name, provider.Id, model.Id == pinned, model.AcceptsImages ?? false, model.Retention));
         }
         else
         {
@@ -113,8 +113,8 @@ public static class ModelCatalog
     public static string VendorName(string key) =>
         KnownVendors.TryGetValue(key.ToLowerInvariant(), out var name) ? name : key.Length == 0 ? key : char.ToUpperInvariant(key[0]) + key[1..];
 
-    private static ModelOption Option(string id, string name, string consoleProvider, bool isDefault, bool acceptsImages) =>
-        new(new EngineModelRef(EngineProviderID, id), new AutomationModelRef(consoleProvider, id), name.Length == 0 ? id : name, isDefault, acceptsImages);
+    private static ModelOption Option(string id, string name, string consoleProvider, bool isDefault, bool acceptsImages, ModelRetention? retention = null) =>
+        new(new EngineModelRef(EngineProviderID, id), new AutomationModelRef(consoleProvider, id), name.Length == 0 ? id : name, isDefault, acceptsImages, retention);
 }
 
 /// <summary>

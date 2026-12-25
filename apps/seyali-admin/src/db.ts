@@ -1,10 +1,12 @@
 import { DatabaseSync } from "node:sqlite"
 import { one } from "./json.ts"
 import { VersionRow } from "./rows.ts"
+import { grantInternalZdrExceptions, labelProviderRetention } from "./retention-migrations.ts"
 
 export type Db = DatabaseSync
+export type Migration = string | ((db: Db) => void)
 
-const migrations: readonly string[] = [
+const migrations: readonly Migration[] = [
   `
   CREATE TABLE settings (
     key TEXT PRIMARY KEY,
@@ -618,6 +620,43 @@ const migrations: readonly string[] = [
   INSERT OR IGNORE INTO roles (id, name, permissions, created_at)
   VALUES ('role_cyber_reviewer', 'Cyber reviewer', '["cyber.review"]', CAST(strftime('%s', 'now') AS INTEGER) * 1000);
   `,
+  `
+  CREATE TABLE credit_ledger (
+    id TEXT PRIMARY KEY,
+    ts INTEGER NOT NULL,
+    month TEXT NOT NULL,
+    member_id TEXT NOT NULL,
+    model TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('hold', 'charge')),
+    credits REAL NOT NULL CHECK (credits >= 0),
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    usage_id TEXT,
+    expires_at INTEGER
+  );
+  CREATE INDEX credit_ledger_month ON credit_ledger (month, kind);
+  CREATE INDEX credit_ledger_member ON credit_ledger (member_id, month);
+
+  CREATE TABLE metered_use (
+    id TEXT PRIMARY KEY,
+    ts INTEGER NOT NULL,
+    month TEXT NOT NULL,
+    member_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('handoff_ms', 'scan')),
+    amount REAL NOT NULL CHECK (amount >= 0),
+    ref TEXT
+  );
+  CREATE INDEX metered_use_month ON metered_use (month, kind);
+
+  CREATE TABLE request_rate (
+    member_id TEXT NOT NULL,
+    minute INTEGER NOT NULL,
+    count INTEGER NOT NULL,
+    PRIMARY KEY (member_id, minute)
+  );
+  `,
+  labelProviderRetention,
+  grantInternalZdrExceptions,
 ]
 
 export function openDb(path: string): Db {
@@ -631,7 +670,7 @@ export function migrate(db: Db, through = migrations.length): Db {
   return runMigrations(db, migrations, "schema_version", through)
 }
 
-export function runMigrations(db: Db, list: readonly string[], table: "schema_version" | "platform_schema_version", through = list.length): Db {
+export function runMigrations(db: Db, list: readonly Migration[], table: "schema_version" | "platform_schema_version", through = list.length): Db {
   db.exec(`CREATE TABLE IF NOT EXISTS ${table} (version INTEGER NOT NULL)`)
   const row = one(VersionRow, db.prepare(`SELECT version FROM ${table}`).get())
   if (!row) db.prepare(`INSERT INTO ${table} (version) VALUES (0)`).run()
@@ -639,7 +678,8 @@ export function runMigrations(db: Db, list: readonly string[], table: "schema_ve
   for (const [index, sql] of list.entries()) {
     if (index < applied || index >= through) continue
     transaction(db, () => {
-      db.exec(sql)
+      if (typeof sql === "string") db.exec(sql)
+      else sql(db)
       db.prepare(`UPDATE ${table} SET version = ?`).run(index + 1)
     })
   }

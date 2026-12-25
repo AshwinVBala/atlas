@@ -647,11 +647,19 @@ struct ModelRow: View {
                     .foregroundStyle(Theme.mutedForeground)
                     .frame(width: 20, height: 18)
                     .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Theme.muted))
-                Text(option.shortName)
-                    .font(Typography.body)
-                    .foregroundStyle(Theme.foreground)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(option.shortName)
+                        .font(Typography.body)
+                        .foregroundStyle(Theme.foreground)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if let retention = option.retention {
+                        Text(retention.label)
+                            .font(Typography.tiny)
+                            .foregroundStyle(Theme.mutedForeground)
+                            .lineLimit(1)
+                    }
+                }
                 if option.isDefault {
                     Text("Default")
                         .font(Typography.tiny)
@@ -665,12 +673,13 @@ struct ModelRow: View {
                 }
             }
             .padding(.horizontal, 10)
-            .frame(height: 32)
+            .frame(height: option.retention == nil ? 32 : 42)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .modifier(RowHighlight(selected: false))
         .help(option.engineRef.id)
+        .accessibilityLabel(option.retention.map { "\(option.shortName), \($0.label)" } ?? option.shortName)
     }
 
     static func badge(_ title: String) -> String {

@@ -112,7 +112,14 @@ export function platformSetup(options: { internalDb?: Db; internalPath?: string;
     egress,
     ...(options.now ? { now: options.now } : {}),
   })
-  createProvider(platform.platformDb, { name: "ParaFrames models", kind: "openai", baseURL: PLATFORM_UPSTREAM, apiKey: "platform-upstream-secret" })
+  createProvider(platform.platformDb, {
+    name: "ParaFrames models",
+    kind: "openai",
+    baseURL: PLATFORM_UPSTREAM,
+    apiKey: "platform-upstream-secret",
+    retention: { kind: "none" },
+    credits: Object.fromEntries(PLATFORM_MODELS.map((id) => [id, { input: 1, output: 2 }])),
+  })
   const dns = new Map<string, string[][]>()
   const resolveTxt: TxtResolver = async (name) => {
     const found = dns.get(name)

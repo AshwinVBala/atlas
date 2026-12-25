@@ -152,7 +152,8 @@ and the reason. Platform providers and the internal organization's providers are
 
 `src/plans.ts` holds the plans and their rules in one place: Free, Plus and Pro for one person, Team and Enterprise
 for companies. Each rule says which platform models the plan offers, whether it may connect its own model
-endpoints, DLP and SIEM, whether it may apply for vetted access, and a monthly token allowance (none yet).
+endpoints, DLP and SIEM, whether it may apply for vetted access, and its allowance of credits, requests a minute,
+cloud handoff hours and security scans ([Data retention and credits](retention-and-credits.md)).
 `SIGN_UP_PLAN` says what sign-up gives: a personal workspace starts on Free, a team organization on Team. A
 personal workspace is always on Free, Plus or Pro and a team organization on Team or Enterprise; the console
 refuses any other pairing. Staff move an organization to another plan from the staff area or with `seyali-admin orgs

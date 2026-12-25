@@ -86,6 +86,8 @@ const usd = (value) => `$${Number(value ?? 0).toFixed(value && value < 1 ? 4 : 2
 const field = (label, control) => el("label", { class: "field" }, el("span", {}, label), el("div", {}, control))
 const can = (permission) => state.permissions.has(permission)
 const fixed = (key) => state.locked.has(key)
+const internalOrg = () => !state.organization || state.organization.kind === "internal"
+const keptExample = () => (internalOrg() ? "OpenAI keeps them for up to 30 days" : "some providers keep them for up to 30 days")
 const unlocked = (patch) => Object.fromEntries(Object.entries(patch).filter(([key]) => !fixed(key)))
 const lock = (permission) => (can(permission) ? null : el("div", { class: "locked" }, `Read only: changing this needs the ${permission} permission. An owner can grant it in Roles.`))
 
@@ -100,6 +102,7 @@ const PAGES = [
   { id: "roles", label: "Roles", permission: "members.read", render: roles },
   { id: "policies", label: "Agent & models", permission: "members.read", render: policies },
   { id: "spend", label: "Spend", permission: "spend.manage", render: spend },
+  { id: "usage", label: "Usage", permission: "analytics.read", customer: true, render: usagePage },
   { id: "computers", label: "Computers", permission: "members.read", render: computersPage },
   { id: "security", label: "Security", permission: "members.read", render: security },
   { id: "data", label: "Data & compliance", permission: "audit.read", render: data },
@@ -130,7 +133,7 @@ async function render() {
     throw error
   }
   state.staff = can("platform.manage") || can("cyber.review") ? await staffApi("GET", "/me").catch(() => null) : null
-  const visible = PAGES.filter((page) => (!page.permission || can(page.permission)) && (!page.staff || state.staff))
+  const visible = PAGES.filter((page) => (!page.permission || can(page.permission)) && (!page.staff || state.staff) && (!page.customer || (state.organization && state.organization.kind !== "internal")))
   const current = visible.find((page) => `#${page.id}` === location.hash) ?? visible[0]
   const pending = can("cyber.review") ? (await (state.staff ? staffApi : api)("GET", "/cyber-review/summary").catch(() => ({ pending: 0 }))).pending : 0
   const badge = (page) => (page.id === "cyber-review" && pending ? el("span", { class: "badge", title: `${pending} waiting for review` }, pending) : null)
@@ -204,6 +207,28 @@ async function overview(main) {
     usageTable(byModel.data, "Model"),
     el("h2", {}, "By member"),
     usageTable(byMember.data, "Member"),
+  )
+}
+
+async function usagePage(main) {
+  const u = await api("GET", "/usage")
+  if (!u.metered) return add(main, el("p", { class: "muted" }, "Your organization's use is not metered."))
+  const reset = new Date(u.resetAt).toLocaleDateString(undefined, { timeZone: "UTC", month: "long", day: "numeric", year: "numeric" })
+  add(main,
+    el("p", { class: "muted" }, `This month on the ${u.plan} plan. Credits, cloud handoff hours and security scans reset on ${reset}. Only counts are kept here, never prompts or replies.`),
+    el("div", { class: "stats" },
+      el("div", {}, el("b", {}, u.credits.used.toLocaleString()), el("span", {}, "credits used")),
+      el("div", {}, el("b", {}, u.credits.left.toLocaleString()), el("span", {}, `credits left of ${u.credits.allowance.toLocaleString()}`)),
+      el("div", {}, el("b", {}, `${u.handoff.hoursUsed} / ${u.handoff.hoursAllowed}`), el("span", {}, "cloud handoff hours")),
+      el("div", {}, el("b", {}, `${u.scans.used} / ${u.scans.allowed}`), el("span", {}, "security scans")),
+    ),
+    u.credits.percent >= 80 ? el("p", { class: "locked" }, u.credits.percent >= 100 ? `Your organization has used this month's credits. They reset on ${reset}.` : `Your organization has used ${u.credits.percent}% of this month's credits.`) : null,
+    el("p", { class: "muted" }, `Each member can send ${u.requestsPerMinute} requests a minute.`),
+    el("h2", {}, "Top models by credits"),
+    u.topModels.length
+      ? el("table", {}, el("tr", {}, el("th", {}, "Model"), el("th", { class: "num" }, "Credits"), el("th", { class: "num" }, "Requests")),
+          u.topModels.map((row) => el("tr", {}, el("td", {}, row.model), el("td", { class: "num" }, row.credits.toLocaleString()), el("td", { class: "num" }, row.requests.toLocaleString()))))
+      : el("p", { class: "muted" }, "No charged requests yet this month."),
   )
 }
 
@@ -320,7 +345,7 @@ async function groups(main) {
       agentForm(agent.group, (body) => api("PUT", `/groups/${selected.id}/policies/agent`, body), () => api("DELETE", `/groups/${selected.id}/policies/agent`)),
       el("h2", {}, "Models for this group"),
       modelForm(models.group, false, (body) => api("PUT", `/groups/${selected.id}/policies/models`, body), () => api("DELETE", `/groups/${selected.id}/policies/models`)),
-      el("h2", {}, "Transcript retention for this group"),
+      el("h2", {}, "Retention for this group"),
       retentionForm(retention.group, (body) => api("PUT", `/groups/${selected.id}/policies/retention`, body), () => api("DELETE", `/groups/${selected.id}/policies/retention`)),
     )
   }
@@ -463,14 +488,22 @@ function modelForm(policy, organization, save, remove) {
 
 function retentionForm(policy, save, remove) {
   const zero = el("input", { type: "checkbox", checked: policy?.zeroDataRetention ?? false })
+  const exception = el("input", { type: "checkbox", checked: policy?.allowRetainingModels ?? false, disabled: !can("owners.manage") })
   const days = el("input", { type: "number", min: 30, value: policy?.transcriptDays ?? "", placeholder: "organization default" })
   return el(
     "div",
     {},
-    field("Zero data retention", el("label", { class: "row" }, zero, "Never store this group's prompts and replies")),
+    field("Zero data retention", el("label", { class: "row" }, zero, "Never store this group's prompts and replies, and use only models whose provider keeps nothing")),
+    field("Models that keep data", el("div", {},
+      el("label", { class: "row" }, exception, "Allow models that keep data, even with zero data retention"),
+      el("p", { class: "muted" }, policy?.allowRetainingModels
+        ? `On. This group's members can use models whose provider keeps requests, and that provider still keeps their prompts: ${keptExample()}. Turn it off to limit them to models that keep nothing.`
+        : `Off by default. Turned on, this group's members can use models whose provider keeps requests, and that provider keeps their prompts: ${keptExample()}.`),
+      can("owners.manage") ? null : el("p", { class: "muted" }, "Only owners change this. The audit log records every change."),
+    )),
     field("Keep transcripts for (days, 30 or more)", days),
     el("div", { class: "row" },
-      el("button", { class: "primary", onclick: () => act(() => save({ zeroDataRetention: zero.checked, transcriptDays: days.value ? Number(days.value) : null }), "Retention saved") }, "Save retention"),
+      el("button", { class: "primary", onclick: () => act(() => save({ zeroDataRetention: zero.checked, allowRetainingModels: exception.checked, transcriptDays: days.value ? Number(days.value) : null }), "Retention saved") }, "Save retention"),
       remove && policy ? el("button", { onclick: () => act(remove, "Group retention removed") }, "Use the organization's") : null,
     ),
   )
@@ -759,6 +792,8 @@ async function data(main) {
   const s = await api("GET", "/settings")
   const editable = can("retention.manage")
   const zero = el("input", { type: "checkbox", checked: s.zeroDataRetention })
+  const only = el("input", { type: "checkbox", checked: s.onlyZeroRetentionModels, disabled: !editable })
+  const exception = el("input", { type: "checkbox", checked: s.zdrAllowRetainingModels, disabled: !can("owners.manage") })
   const transcripts = el("input", { type: "number", min: 30, value: s.retentionDays.transcripts })
   const usageDays = el("input", { type: "number", min: 30, value: s.retentionDays.usage })
   const auditDays = el("input", { type: "number", min: 180, value: s.retentionDays.audit })
@@ -766,7 +801,17 @@ async function data(main) {
   add(main, 
     el("h2", {}, "Retention"),
     lock("retention.manage"),
-    field("Zero data retention", el("label", { class: "row" }, zero, "Never store prompts and replies (usage metadata is kept)")),
+    field("Zero data retention", el("label", { class: "row" }, zero, "Never store prompts and replies (usage metadata is kept), and use only models whose provider keeps nothing")),
+    field("Models that keep data", el("div", {},
+      el("label", { class: "row" }, exception, "Allow models that keep data, even with zero data retention"),
+      el("p", { class: "muted" }, `Off by default. With it on, members under the organization's zero data retention can use models whose provider keeps requests, and that provider still keeps their prompts: ${keptExample()}. Only owners change this, and the audit log records it.`),
+      can("owners.manage") ? el("button", { onclick: () => act(() => api("PATCH", "/settings", { zdrAllowRetainingModels: exception.checked }), exception.checked ? "Models that keep data allowed" : "Only models that keep nothing") }, "Save exception") : null,
+    )),
+    field("Only models with zero data retention", el("div", {},
+      el("label", { class: "row" }, only, "Everyone in the organization uses only models whose provider keeps nothing"),
+      el("p", { class: "muted" }, "Applies to the whole organization, with or without zero data retention, and no exception lifts it."),
+      editable ? el("button", { onclick: () => act(() => api("PATCH", "/settings", { onlyZeroRetentionModels: only.checked }), only.checked ? "Only models that keep nothing" : "Every model your plan offers") }, "Save") : null,
+    )),
     field("Keep transcripts (days)", transcripts), field("Keep usage records (days)", usageDays), field("Keep audit log (days, 180 or more)", auditDays),
     editable ? el("div", { class: "row" }, el("button", { class: "primary", onclick: () => act(() => api("PATCH", "/settings", { zeroDataRetention: zero.checked, retentionDays: { transcripts: Number(transcripts.value), usage: Number(usageDays.value), audit: Number(auditDays.value) } }), "Retention saved") }, "Save retention"), el("button", { onclick: () => act(() => api("POST", "/compliance/retention/run"), "Retention applied") }, "Apply retention now")) : null,
     fixed("collaboration") ? null : [
@@ -811,7 +856,7 @@ async function providers(main) {
     el("p", { class: "muted" }, `Seyali clients use ${location.origin}/v1 with their own key. Each request goes to the first provider below that offers the model.`),
     lock("owners.manage"),
     el("table", {},
-      el("tr", {}, ["Provider", "Kind", "Endpoint", "Prefix", "Models", "State", ""].map((h) => el("th", {}, h))),
+      el("tr", {}, ["Provider", "Kind", "Endpoint", "Prefix", "Models", "Keeps requests", "State", ""].map((h) => el("th", {}, h))),
       list.map((p) => el("tr", {},
         el("td", {}, p.name),
         el("td", {}, p.kind === "vertex" ? "Vertex AI" : "OpenAI-compatible"),
@@ -819,6 +864,7 @@ async function providers(main) {
         el("td", {}, p.prefix ? `${p.prefix}/` : ""),
         el("td", {}, p.models.length ? p.models.join(", ") : el("span", { class: "muted" }, "listed by the provider"),
           p.omitFields.length ? el("div", { class: "muted" }, `Leaves out: ${p.omitFields.join(", ")}`) : null),
+        retentionCell(p.retention),
         el("td", {}, p.enabled ? el("span", { class: "chip ok" }, "on") : el("span", { class: "chip" }, "off")),
         el("td", { class: "row" },
           el("button", { onclick: () => act(async () => {
@@ -827,10 +873,12 @@ async function providers(main) {
           }) }, "Test"),
           editable ? el("button", { onclick: () => act(() => api("PATCH", `/providers/${p.id}`, { enabled: !p.enabled }), p.enabled ? "Provider turned off" : "Provider turned on") }, p.enabled ? "Turn off" : "Turn on") : null,
           editable ? el("button", { onclick: () => setOmitFields(p) }, "Refused fields") : null,
+          editable ? el("button", { onclick: () => setRetention(p) }, "Retention") : null,
           editable ? el("button", { class: "danger", onclick: () => confirm(`Remove ${p.name}?`) && act(() => api("DELETE", `/providers/${p.id}`), "Provider removed") }, "Remove") : null,
         ),
       )),
     ),
+    el("p", { class: "muted" }, RETENTION_HELP),
     failures.length ? el("p", { class: "muted" }, failures.map((f) => `${f.provider}: ${f.message}`).join(" · ")) : null,
     notice ? el("p", { class: "muted" }, notice) : null,
     el("h2", {}, "Models the providers offer"),
@@ -903,9 +951,10 @@ async function usableModels(main) {
     el("h2", {}, planLabel ? `Models the ${planLabel} plan offers` : "Models your plan offers"),
     models.length
       ? el("table", {},
-          el("tr", {}, ["Model", "Accepts images", "Context", "Max output", ""].map((h) => el("th", {}, h))),
+          el("tr", {}, ["Model", "Data retention", "Accepts images", "Context", "Max output", ""].map((h) => el("th", {}, h))),
           models.map((m) => el("tr", {},
             el("td", {}, m.id),
+            el("td", { class: "muted" }, m.retention?.label ?? ""),
             el("td", {}, m.images ? "yes" : "no"),
             el("td", {}, tokens(m.context)),
             el("td", {}, tokens(m.output)),
@@ -914,6 +963,42 @@ async function usableModels(main) {
         )
       : el("p", { class: "muted" }, "No models are available to your organization right now."),
   )
+}
+
+const RETENTION_HELP = "Data retention says whether the company that runs a model keeps the requests sent to it. A model server on this console's own host keeps nothing. OpenAI keeps API requests for up to 30 days for abuse monitoring, unless it has approved zero data retention for the account. Where zero data retention is on, members can use only models whose provider keeps nothing."
+
+function retentionText(r) {
+  if (!r || r.kind === "none") return "Not kept"
+  return r.days === null || r.days === undefined ? "Kept by the provider for an unknown time" : `Kept by the provider for up to ${r.days} days`
+}
+
+function retentionCell(r, showNote = true) {
+  return el("td", {}, r?.kind === "none" ? el("span", { class: "chip ok" }, "Not kept") : el("span", { class: "chip warn" }, retentionText(r)), showNote && r?.note ? el("div", { class: "muted" }, r.note) : null)
+}
+
+function setRetention(provider, call = api) {
+  const current = provider.retention.kind === "none" ? "none" : provider.retention.days ?? "unknown"
+  const answer = prompt(`How long does ${provider.name} keep the requests Guard sends it? Type none if it keeps nothing (a model server on this console's host), a number of days, or unknown.`, String(current))
+  if (answer === null) return
+  const value = answer.trim().toLowerCase()
+  if (value === "none") return act(() => call("PATCH", `/providers/${provider.id}`, { retention: { kind: "none" } }), `${provider.name} keeps nothing`)
+  const days = value === "unknown" || value === "" ? null : Number(value)
+  if (days !== null && (!Number.isInteger(days) || days < 1)) return toast("Type none, a whole number of days, or unknown", true)
+  const note = prompt("A note for admins, such as why the provider keeps requests (optional)", provider.retention.note ?? "")
+  return act(() => call("PATCH", `/providers/${provider.id}`, { retention: { kind: "provider", days, ...(note ? { note } : {}) } }), `${provider.name}: ${retentionText({ kind: "provider", days })}`)
+}
+
+function setCreditPrice(list, model, call = staffApi) {
+  const provider = list.find((p) => p.id === model.providerId)
+  if (!provider) return
+  const current = model.priceSet && model.price ? `${model.price.input} ${model.price.output}` : ""
+  const answer = prompt(`Credits for ${model.id} per million tokens: input, then output, such as 150 600. Leave empty to clear it${model.selfHosted ? " (a self-hosted model then costs nothing)" : " (customers then can't use it)"}.`, current)
+  if (answer === null) return
+  const [input, output] = answer.trim().split(/[\s,]+/).filter(Boolean).map(Number)
+  const others = Object.fromEntries(Object.entries(provider.credits).filter(([upstream]) => upstream !== model.upstream))
+  if (answer.trim() === "") return act(() => call("PATCH", `/providers/${provider.id}`, { credits: others }), `${model.id}: price cleared`)
+  if (!Number.isFinite(input) || !Number.isFinite(output) || input < 0 || output < 0) return toast("Type two numbers: input and output credits per million tokens", true)
+  return act(() => call("PATCH", `/providers/${provider.id}`, { credits: { ...others, [model.upstream]: { input, output } } }), `${model.id}: ${input} and ${output} credits per million tokens`)
 }
 
 const OMITTABLE = "reasoning_effort, temperature, top_p, parallel_tool_calls, tool_choice, stream_options, max_tokens, max_completion_tokens, seed, stop, presence_penalty, frequency_penalty, logprobs, top_logprobs, response_format, user, verbosity"
@@ -1450,21 +1535,53 @@ const PERSONAL_PLANS = ["free", "plus", "pro"]
 const TEAM_PLANS = ["team", "enterprise"]
 const ORG_STATUS = { active: ["Active", "ok"], suspended: ["Suspended", "bad"], deleted: ["Deleted", "bad"] }
 
+function usageLine(u) {
+  if (!u || !u.metered) return el("span", { class: "muted" }, "not metered")
+  return el("div", {},
+    el("div", {}, `${u.credits.used.toLocaleString()} of ${u.credits.allowance.toLocaleString()} credits${u.credits.extra ? ` (${u.credits.extra.toLocaleString()} extra)` : ""}`),
+    el("div", { class: "muted" }, `${u.handoff.hoursUsed} of ${u.handoff.hoursAllowed} handoff hours · ${u.scans.used} of ${u.scans.allowed} scans · ${u.requestsPerMinute} requests a minute per member`),
+    u.override ? el("div", { class: "muted" }, `Override: ${Object.entries(u.override).map(([key, value]) => `${key} ${value}`).join(", ")}`) : null,
+  )
+}
+
+function setAllowance(o) {
+  const answer = prompt(`Override ${o.name}'s plan allowance as JSON, such as {"monthlyCredits": 2000, "requestsPerMinute": 90, "handoffHours": 20, "securityScans": 10, "perMember": false}. Leave empty to use the plan's.`, o.usage?.override ? JSON.stringify(o.usage.override) : "")
+  if (answer === null) return
+  let override = null
+  try {
+    override = answer.trim() ? JSON.parse(answer) : null
+  } catch {
+    return toast("That isn't JSON", true)
+  }
+  return act(() => staffApi("PUT", `/orgs/${o.id}/allowance`, { override }), override ? "Allowance overridden" : "Plan allowance restored")
+}
+
+function grantCredits(o) {
+  const credits = Number(prompt(`Extra credits for ${o.name} this month`))
+  if (!Number.isFinite(credits) || credits <= 0) return
+  const reason = prompt("Why? The platform audit records it.")
+  if (!reason) return
+  return act(() => staffApi("POST", `/orgs/${o.id}/credits`, { credits, reason }), `${credits} credits granted`)
+}
+
 async function customersPage(main) {
-  const { organizations } = await staffApi("GET", "/orgs")
+  const [{ organizations }, { organizations: usage }] = await Promise.all([staffApi("GET", "/orgs"), staffApi("GET", "/usage")])
+  const usageOf = new Map(usage.map((item) => [item.id, item.usage]))
   add(main,
     el("p", { class: "muted" }, "Every organization on the platform. A suspended organization's people are refused with the reason you give. A deleted one is purged after 30 days."),
     el("div", { class: "scroll" }, el("table", {},
-      el("tr", {}, ["Organization", "Kind", "Plan", "Members", "Created", "State", ""].map((h) => el("th", {}, h))),
+      el("tr", {}, ["Organization", "Kind", "Plan", "Members", "This month", "Created", "State", ""].map((h) => el("th", {}, h))),
       organizations.map((o) => {
         const internal = o.kind === "internal"
         const gone = o.status === "deleted" || o.purgedAt
+        o.usage = usageOf.get(o.id)
         return el("tr", {},
           el("td", {}, o.name || el("span", { class: "muted" }, "purged"), el("div", { class: "muted" }, o.id)),
           el("td", {}, internal ? "ParaFrames" : o.kind === "personal" ? "Personal" : "Team"),
           el("td", {}, internal || gone ? o.planLabel : el("select", { onchange: (event) => act(() => staffApi("PUT", `/orgs/${o.id}/plan`, { plan: event.target.value }), "Plan changed") },
             (o.kind === "personal" ? PERSONAL_PLANS : TEAM_PLANS).map((plan) => el("option", { value: plan, selected: plan === o.plan }, PLAN_LABELS[plan])))),
           el("td", { class: "num" }, o.members),
+          el("td", {}, internal ? el("span", { class: "muted" }, "not charged") : usageLine(o.usage)),
           el("td", {}, day(o.createdAt)),
           el("td", {}, el("span", { class: `chip ${ORG_STATUS[o.status][1]}` }, ORG_STATUS[o.status][0]),
             o.statusReason ? el("div", { class: "muted" }, o.statusReason) : null,
@@ -1473,6 +1590,8 @@ async function customersPage(main) {
             internal || o.purgedAt ? null
               : o.status === "deleted" ? el("button", { onclick: () => act(() => staffApi("POST", `/orgs/${o.id}/restore`), "Restored") }, "Restore")
               : [
+                  el("button", { onclick: () => setAllowance(o) }, "Allowance"),
+                  el("button", { onclick: () => grantCredits(o) }, "Extra credits"),
                   o.status === "suspended"
                     ? el("button", { onclick: () => act(() => staffApi("POST", `/orgs/${o.id}/resume`), "Resumed") }, "Resume")
                     : el("button", { onclick: () => { const reason = prompt(`Why are you suspending ${o.name}? Its people see this reason.`); if (reason) void act(() => staffApi("POST", `/orgs/${o.id}/suspend`, { reason }), "Suspended") } }, "Suspend"),
@@ -1499,35 +1618,43 @@ async function platformModelsPage(main) {
   add(main,
     el("p", { class: "muted" }, "Model providers offered to customer organizations through Seyali Guard. Customers see the models, never these names, addresses, keys or failures. Each plan offers only the models its rules allow. ParaFrames' own providers are on the Model providers page."),
     el("table", {},
-      el("tr", {}, ["Provider", "Endpoint", "Prefix", "Models", "State", ""].map((h) => el("th", {}, h))),
+      el("tr", {}, ["Provider", "Endpoint", "Prefix", "Models", "Keeps requests", "State", ""].map((h) => el("th", {}, h))),
       providers.map((p) => el("tr", {},
         el("td", {}, p.name),
         el("td", { class: "muted" }, p.kind === "vertex" ? `${p.vertex.project} · ${p.vertex.location}` : p.baseURL),
         el("td", {}, p.prefix ? `${p.prefix}/` : ""),
         el("td", {}, p.models.length ? p.models.join(", ") : el("span", { class: "muted" }, "listed by the provider"),
           p.omitFields.length ? el("div", { class: "muted" }, `Leaves out: ${p.omitFields.join(", ")}`) : null),
+        retentionCell(p.retention),
         el("td", {}, p.enabled ? el("span", { class: "chip ok" }, "on") : el("span", { class: "chip" }, "off")),
         el("td", { class: "row" },
           el("button", { onclick: () => act(async () => { const result = await staffApi("POST", `/providers/${p.id}/test`); toast(result.ok ? `${p.name}: ${result.models.length} models` : `${p.name}: ${result.message}`, !result.ok) }) }, "Test"),
           el("button", { onclick: () => act(() => staffApi("PATCH", `/providers/${p.id}`, { enabled: !p.enabled }), p.enabled ? "Provider turned off" : "Provider turned on") }, p.enabled ? "Turn off" : "Turn on"),
           el("button", { onclick: () => setOmitFields(p, staffApi) }, "Refused fields"),
+          el("button", { onclick: () => setRetention(p, staffApi) }, "Retention"),
           el("button", { class: "danger", onclick: () => confirm(`Stop offering ${p.name} to customers?`) && act(() => staffApi("DELETE", `/providers/${p.id}`), "Provider removed") }, "Remove"),
         ),
       )),
     ),
+    el("p", { class: "muted" }, `${RETENTION_HELP} Customers see only "Not kept" or how many days the model provider keeps requests, never the provider's name or your note.`),
     failures.length ? el("p", { class: "muted" }, failures.map((f) => `${f.provider}: ${f.message}`).join(" · ")) : null,
+    models.some((m) => m.price === null) ? el("p", { class: "locked" }, `No price yet for ${models.filter((m) => m.price === null).map((m) => m.id).join(", ")}. Customers can't use a model on an outside provider until it has a price in credits.`) : null,
     el("h2", {}, "Models the providers offer"),
-    el("p", { class: "muted" }, "Before each plan's rules. Accepts images decides whether Seyali Agent sends pictures to that model. Context and Max output are the model's limits in tokens, which customers' apps plan their requests around; Guard lowers any request for more output than Max output to it. Leave them empty when unknown."),
+    el("p", { class: "muted" }, "Credits are what customers' plans spend: set a price per million input tokens and per million output tokens. Self-hosted models cost nothing until you set a price. Before each plan's rules. Accepts images decides whether Seyali Agent sends pictures to that model. Context and Max output are the model's limits in tokens, which customers' apps plan their requests around; Guard lowers any request for more output than Max output to it. Leave them empty when unknown."),
     models.length
       ? el("table", {},
-          el("tr", {}, ["Model", "Provider", "Accepts images", "Context", "Max output"].map((h) => el("th", {}, h))),
+          el("tr", {}, ["Model", "Provider", "Credits per million tokens", "Accepts images", "Context", "Max output"].map((h) => el("th", {}, h))),
           models.map((m) => {
             const limit = (value, min) => el("input", { type: "number", min, step: 1, value: value ?? "", placeholder: "unknown", onchange: () => setModelLimits(providers, m, context.value, output.value, staffApi) })
+            const price = m.price === null
+              ? el("span", { class: "chip bad" }, "no price: customers can't use it")
+              : `${m.price.input} in, ${m.price.output} out${m.priceSet ? "" : " (self-hosted default)"}`
             const context = limit(m.context, 1024)
             const output = limit(m.output, 1)
             return el("tr", {},
               el("td", {}, m.id),
               el("td", {}, m.provider),
+              el("td", {}, price, " ", el("button", { onclick: () => setCreditPrice(providers, m) }, "Price")),
               el("td", {}, el("label", { class: "row" },
                 el("input", { type: "checkbox", checked: m.images, onchange: (event) => setImageInput(providers, m, event.target.checked, staffApi) }),
                 m.imagesSetByAdmin ? "set by staff" : el("span", { class: "muted" }, "default"),
