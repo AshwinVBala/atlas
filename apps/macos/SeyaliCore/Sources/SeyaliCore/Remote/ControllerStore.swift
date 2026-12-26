@@ -96,9 +96,53 @@ public struct ControllerState: Hashable, Sendable {
         computers.filter(\.takesTasks)
     }
 
+    /// Every session, newest first, for the sessions drawer's Recents.
+    public var recents: [ControllerSession] {
+        ControllerState.newestFirst(sessions)
+    }
+
+    /// The dot a session shows in a list: what needs the person first, then failures, then where and whether it runs.
+    public func dot(for session: ControllerSession) -> ControllerSessionDot {
+        switch session.status {
+        case .needsApproval, .question: return .waiting
+        case .failed: return .failed
+        default: break
+        }
+        if computer(session.computerId)?.isCloud == true { return .inCloud }
+        switch session.status {
+        case .running, .starting: return .running
+        case .idle: return .done
+        default: return .unknown
+        }
+    }
+
     static func newestFirst(_ sessions: [ControllerSession]) -> [ControllerSession] {
         sessions.sorted { left, right in
             (left.updatedAt ?? "") > (right.updatedAt ?? "")
+        }
+    }
+}
+
+/// A session's state as one dot in a list.
+public enum ControllerSessionDot: Hashable, Sendable {
+    case running
+    /// Waits for the person's approval or answer.
+    case waiting
+    case done
+    case failed
+    /// Continues in the cloud while its computer is away.
+    case inCloud
+    case unknown
+
+    /// What VoiceOver says for the dot.
+    public var label: String {
+        switch self {
+        case .running: return "Running"
+        case .waiting: return "Waiting for you"
+        case .done: return "Done"
+        case .failed: return "Stopped with an error"
+        case .inCloud: return "In the cloud"
+        case .unknown: return "Not reported"
         }
     }
 }

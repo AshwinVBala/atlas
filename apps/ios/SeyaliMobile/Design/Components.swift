@@ -123,6 +123,105 @@ struct EmptyState: View {
     }
 }
 
+/// An icon-only button: the glyph drawn in 32 pt, the hit target 44 by 44 pt, and a spoken label.
+struct IconButton: View {
+    let systemName: String
+    let label: String
+    var drawn: CGFloat = 32
+    var weight: Font.Weight = .regular
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: drawn * 0.56, weight: weight))
+                .foregroundStyle(Theme.foreground)
+                .frame(width: drawn, height: drawn)
+                .frame(width: Theme.touchTarget, height: Theme.touchTarget)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+}
+
+/// An error in the thread: a warning icon, one sentence naming the cause, and "Try again" when there is something
+/// to try again. Never a toast, and never clears what the person typed.
+struct ErrorRow: View {
+    let message: String
+    var retryTitle = "Try again"
+    var retry: (() -> Void)?
+    var dismiss: (() -> Void)?
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.error, style: .continuous)
+        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.sm) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .accessibilityHidden(true)
+            Text(verbatim: message)
+                .font(Typography.body)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let retry = retry {
+                Button(retryTitle, action: retry)
+                    .font(Typography.bodySemibold)
+                    .frame(minHeight: Theme.touchTarget)
+                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+            }
+            if let dismiss = dismiss {
+                Button(action: dismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(width: Theme.touchTarget, height: Theme.touchTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss")
+            }
+        }
+        .foregroundStyle(Theme.destructiveText)
+        .padding(.leading, Theme.Space.md)
+        .padding(.trailing, retry == nil && dismiss == nil ? Theme.Space.md : Theme.Space.xs)
+        .padding(.vertical, Theme.Space.xs)
+        .frame(minHeight: Theme.touchTarget)
+        .background(shape.fill(Theme.errorFill))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Three small dots while the agent has not written its first word. They pulse in turn, and hold still under Reduce
+/// Motion.
+struct TypingDots: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Group {
+            if reduceMotion {
+                dots(active: nil)
+            } else {
+                TimelineView(.periodic(from: Date(), by: 0.4)) { context in
+                    dots(active: Int(context.date.timeIntervalSinceReferenceDate / 0.4) % 3)
+                }
+            }
+        }
+        .frame(height: 24)
+        .accessibilityElement()
+        .accessibilityLabel("Working")
+    }
+
+    private func dots(active: Int?) -> some View {
+        HStack(spacing: 5) {
+            ForEach(0..<3, id: \.self) { index in
+                Circle()
+                    .fill(Theme.mutedForeground)
+                    .frame(width: 7, height: 7)
+                    .opacity(active == nil || active == index ? 1 : 0.35)
+            }
+        }
+    }
+}
+
 /// A failure with the next step. Red is for failures only.
 struct ErrorLine: View {
     let text: String
@@ -168,70 +267,6 @@ struct StatusDot: View {
                     .foregroundStyle(Theme.mutedForeground)
             }
         }
-    }
-}
-
-/// A quiet chip, e.g. a folder name.
-struct Chip: View {
-    let text: String
-    var icon: String?
-
-    var body: some View {
-        HStack(spacing: 4) {
-            if let icon = icon {
-                Image(systemName: icon)
-            }
-            Text(verbatim: text)
-                .lineLimit(1)
-        }
-        .font(Typography.tiny)
-        .foregroundStyle(Theme.mutedForeground)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3)
-        .background(Capsule().fill(Theme.muted))
-    }
-}
-
-/// A session's state: running, needs approval, has a question, idle or error.
-struct StateBadge: View {
-    let status: ControllerSessionStatus
-
-    var body: some View {
-        HStack(spacing: 5) {
-            if status == .running || status == .starting {
-                ProgressView()
-                    .controlSize(.mini)
-            } else {
-                Circle().fill(dot).frame(width: 7, height: 7)
-            }
-            Text(status.label)
-                .font(Typography.tinyMedium)
-                .foregroundStyle(ink)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Capsule().fill(fill))
-    }
-
-    private var dot: Color {
-        switch status {
-        case .needsApproval, .question: return Theme.warningDot
-        case .failed: return Theme.destructive
-        case .idle: return Theme.success
-        case .running, .starting, .unknown: return Theme.faint
-        }
-    }
-
-    private var ink: Color {
-        switch status {
-        case .needsApproval, .question: return Theme.warning
-        case .failed: return Theme.destructiveText
-        default: return Theme.mutedForeground
-        }
-    }
-
-    private var fill: Color {
-        status.needsPerson ? Theme.warningFill : Theme.muted
     }
 }
 
@@ -293,34 +328,34 @@ struct PlatformIcon: View {
     }
 }
 
-/// Monospaced text with a copy button, for code in replies and tool details.
+/// Monospaced text that scrolls sideways, with a copy button, for code in replies and tool details.
 struct CodeBlock: View {
     var title: String?
     let text: String
+    @State private var copied = false
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
+            HStack(spacing: 0) {
                 if let title = title {
                     Text(verbatim: title)
                         .font(Typography.small)
                         .foregroundStyle(Theme.mutedForeground)
                 }
-                Spacer()
-                Button {
+                Spacer(minLength: 0)
+                IconButton(systemName: copied ? "checkmark" : "doc.on.doc", label: copied ? "Copied" : "Copy code", drawn: 26) {
                     UIPasteboard.general.string = text
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Theme.mutedForeground)
-                        .frame(width: 36, height: 32)
+                    copied = true
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 1_500_000_000)
+                        copied = false
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Copy")
             }
             .padding(.leading, 10)
-            ScrollView(.horizontal, showsIndicators: false) {
+            .frame(height: 36)
+            ScrollView(.horizontal, showsIndicators: true) {
                 Text(verbatim: text)
                     .font(Typography.mono)
                     .foregroundStyle(Theme.foreground)
@@ -343,7 +378,7 @@ struct AgoText: View {
         TimelineView(.everyMinute) { context in
             Text(ControllerTime.ago(date, now: context.date))
                 .font(Typography.small)
-                .foregroundStyle(Theme.faint)
+                .foregroundStyle(Theme.mutedForeground)
                 .monospacedDigit()
         }
     }

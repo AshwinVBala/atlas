@@ -1,7 +1,8 @@
 import SeyaliCore
 import SwiftUI
 
-/// What the session waits on, above the composer: a permission to allow once or deny, or a question to answer.
+/// What the session waits on, inline at the end of the thread, right above the composer: a permission to allow once
+/// or deny, or a question to answer. It is the focal element while it waits (DESIGN T4).
 struct PendingCard: View {
     let current: ControllerSession
     let session: SessionModel
@@ -74,9 +75,11 @@ struct ApprovalCard: View {
             HStack(spacing: 6) {
                 Image(systemName: "hand.raised.fill")
                     .foregroundStyle(Theme.warning)
+                    .accessibilityHidden(true)
                 Text("Needs your approval")
                     .font(Typography.smallMedium)
-                    .foregroundStyle(Theme.warning)
+                    .foregroundStyle(Theme.foreground)
+                    .accessibilityAddTraits(.isHeader)
             }
             Text(verbatim: permission.title.isEmpty ? "The agent wants to continue" : permission.title)
                 .font(Typography.sectionTitle)
@@ -144,9 +147,11 @@ struct QuestionCard: View {
             HStack(spacing: 6) {
                 Image(systemName: "questionmark.bubble.fill")
                     .foregroundStyle(Theme.warning)
+                    .accessibilityHidden(true)
                 Text("Has a question for you")
                     .font(Typography.smallMedium)
-                    .foregroundStyle(Theme.warning)
+                    .foregroundStyle(Theme.foreground)
+                    .accessibilityAddTraits(.isHeader)
             }
             ForEach(Array(questions.enumerated()), id: \.offset) { index, question in
                 QuestionBlock(question: question, chosen: binding(index), typed: typedBinding(index))
@@ -249,7 +254,7 @@ struct OptionRow: View {
         Button(action: action) {
             HStack(alignment: .top, spacing: Theme.Space.sm) {
                 Image(systemName: icon)
-                    .foregroundStyle(selected ? Theme.foreground : Theme.faint)
+                    .foregroundStyle(selected ? Theme.foreground : Theme.mutedForeground)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: option.label)
                         .font(Typography.bodyMedium)

@@ -215,12 +215,14 @@ public struct ControllerClient: Sendable {
         return try await post("/v1/remote-sessions/read", .object(body), as: ControllerRequestResult.self)
     }
 
-    /// Sends a follow-up. Reuse `messageId` when retrying, so the computer never adds the message twice.
-    public func send(_ target: ControllerTarget, prompt: String, messageId: String, waitMs: Int = 10_000) async throws -> ControllerRequestResult {
+    /// Sends a follow-up. Reuse `messageId` when retrying, so the computer never adds the message twice. `model`, when
+    /// given, switches the session to that model (one of its folder's models) before the message runs.
+    public func send(_ target: ControllerTarget, prompt: String, messageId: String, model: ControllerModelRef? = nil,
+                     waitMs: Int = 10_000) async throws -> ControllerRequestResult {
         var body = ControllerClient.targetBody(target, waitMs: waitMs)
         body["prompt"] = .string(prompt)
         body["messageId"] = .string(messageId)
-        body["model"] = .null
+        body["model"] = model.map(ControllerClient.modelJSON) ?? .null
         return try await post("/v1/remote-sessions/send", .object(body), as: ControllerRequestResult.self)
     }
 

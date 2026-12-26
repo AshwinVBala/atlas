@@ -2,7 +2,7 @@
 
 A native SwiftUI companion app for Seyali Agent. It shows the agent sessions running on your computers and lets you
 steer them from your phone: follow a transcript live, send a follow-up, stop a turn, allow or deny what the agent
-asks for, answer its questions, and start a new task on a computer. Everything goes through the Seyali Admin Console;
+asks for, answer its questions, and start a new session on a computer. Everything goes through the Seyali Admin Console;
 the phone never talks to a computer directly.
 
 The wire contract is [`apps/seyali-admin/docs/remote-sessions.md`](../seyali-admin/docs/remote-sessions.md) ("Phone
@@ -71,7 +71,7 @@ changed in the app. The app mentions Tailscale only when it uses the internal co
 
 ## Live updates
 
-- The home screen loads `GET /v1/sessions`, then keeps one event stream open (`GET /v1/remote-sessions/stream`).
+- The sessions drawer loads `GET /v1/sessions`, then keeps one event stream open (`GET /v1/remote-sessions/stream`).
   `snapshot` replaces the list, `computer` and `session` replace one row, and a failed `command` marks a starting task
   as failed. Pull to refresh loads the list again.
 - An open session reads the console's cached tail (`GET /v1/remote-sessions/tail/{sessionRef}`) to draw at once, asks
@@ -88,8 +88,8 @@ changed in the app. The app mentions Tailscale only when it uses the internal co
 When a Mac goes away (or Seyali Agent quits) while a session works, the console continues the session in the cloud
 ([cloud handoff](../seyali-admin/docs/cloud-handoff.md)) and lists it under a computer named "Cloud", with
 `kind: "cloud"` and a cloud icon. The phone follows it, sends to it, stops it and answers its approvals as on a Mac.
-The Cloud is left out of the New task picker, since the console only continues sessions there
-(`cloud_continues_only`), and its section says the sessions go back to the Mac when it is online.
+The new-session picker lists the Cloud locked, since the console only continues sessions there
+(`cloud_continues_only`), and the drawer says it continues the Mac's sessions while the Mac is away.
 
 ## Push notifications
 
@@ -138,19 +138,47 @@ to iOS Settings.
 5. Make sure the console's Security › Mobile app has the bundle ID above. TestFlight builds register production
    tokens.
 
+## The chat
+
+The app is one chat screen with a sessions drawer, in the style of a modern AI chat app. What the phone can do is
+what the phone API allows: text, a model, answers and stop.
+
+- **Navigation bar.** The history button opens the drawer, the title is the session's name with a chevron that opens
+  the computer and model picker, and the trailing button starts a new session. In a session the computer is shown
+  locked (a session stays on its computer) and the model applies to the next message: the follow-up carries it as
+  `model` and the computer switches the session to it. Models show whether their provider keeps requests.
+- **Drawer.** Computers with their folders (a folder starts a new session there), Automations from the console,
+  the open session's Journal (the entries its agent wrote with the `journal` tool), Recents with a status dot each,
+  and Settings at the foot. It slides in from the leading edge and pushes the thread aside.
+- **Thread.** The person's messages are trailing bubbles; the agent's replies are full-width Markdown with tables and
+  code. Tool steps name what they do in plain words and fold into "Worked for 7m 45s · 2 steps". Approvals and
+  questions sit inline at the end of the thread, right above the composer. Errors are inline rows with "Try again".
+  The thread follows new content only while it is at the bottom; otherwise a button jumps there.
+- **Composer.** Pinned under the thread in every state, with one round button: send, or stop while the agent works.
+- **New session.** A greeting with the person's first name and four suggestions; "Write a security report" only
+  with cyber access (`capabilities.cyber` of `GET /v1/me`).
+- **Accessibility.** VoiceOver hears "Working" once, the finished reply once, and errors as alerts. Haptics mark a
+  send, a finished session and a request for approval.
+
+The rules behind the thread are in SeyaliCore and tested on Linux (`Sources/SeyaliCore/Chat`): Markdown blocks and
+tables, tool steps in plain words, the scroll anchor, what is announced, and the new-session suggestions. The
+canvas previews in `Features/Shell/ChatPreviews.swift` show each state without a console.
+
 ## Code
 
 | Path | What it is |
 |---|---|
-| `SeyaliMobile/App` | App entry, app delegate (APNs token, notification taps), `AppModel` (sign-in, list, live stream, navigation) |
+| `SeyaliMobile/App` | App entry, app delegate (APNs token, notification taps), `AppModel` (sign-in, list, live stream, what the thread shows) |
 | `SeyaliMobile/Features/SignIn` | The sign-in screen |
-| `SeyaliMobile/Features/Home` | Computers and their sessions |
-| `SeyaliMobile/Features/Session` | Transcript, approval and question cards, composer, Stop, attach |
-| `SeyaliMobile/Features/Chat` | Transcript rendering, adapted from the Mac app (Markdown, steps folded into "Worked for") |
-| `SeyaliMobile/Features/NewTask` | Starting a task on a computer |
+| `SeyaliMobile/Features/Shell` | The chat shell with the drawer, the navigation bar, the computer and model picker, and the canvas previews |
+| `SeyaliMobile/Features/Drawer` | The sessions drawer, Automations and the session's Journal |
+| `SeyaliMobile/Features/NewSession` | The new-session screen and the session it starts |
+| `SeyaliMobile/Features/Session` | A session's thread, approval and question cards, errors, attach |
+| `SeyaliMobile/Features/Chat` | Transcript rendering: bubbles, steps folded into "Worked for", Markdown, the scroll anchor |
+| `SeyaliMobile/Features/Composer` | The composer card and its send or stop button |
 | `SeyaliMobile/Features/Settings` | Account, console, notifications, sign-out |
 | `SeyaliMobile/Design` | The Mac app's design tokens and components for iPhone, light and dark |
-| `SeyaliMobile/Services` | Keychain, preferences and managed configuration, push |
+| `SeyaliMobile/Services` | Keychain, preferences and managed configuration, push, VoiceOver announcements |
 | `Scripts/record-fixtures.mts` | Records the SeyaliCore test fixtures (`controller-*`) from the real console |
 | `Scripts/live-console.mts` | Serves a real console on `127.0.0.1` with a simulated computer, for the live test |
 
@@ -166,9 +194,11 @@ skipped.
 ## Not implemented
 
 - Moving a session to the cloud when the computer sleeps, and back. Sessions run only on the member's computers.
-- Renaming or archiving sessions, and choosing a model for a follow-up. The console has no route for them.
+- Renaming or archiving sessions. The console has no route for them.
 - Allowing a permission "always". The protocol refuses it from a phone.
-- Attachments and images in prompts.
+- Photos, commands (`/`) and file mentions (`@`) in the composer, and retrying a reply. The phone API's `send` and
+  `create` carry text and a model only, and there is no route to list commands, search files or re-run a turn, so
+  the composer has no attach menu and a reply has copy without retry.
 - iPad and Mac Catalyst layouts. The app is iPhone only.
 - Notification actions (Allow from the notification). A content-free notification has nothing to show, so the app
   opens the session instead.

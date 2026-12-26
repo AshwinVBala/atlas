@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Sign-in until there is a key, then the home screen.
+/// Sign-in until there is a key, then the chat: a thread under the navigation bar and the sessions drawer.
 struct RootView: View {
     @Environment(AppModel.self) private var model
 
@@ -14,7 +14,7 @@ struct RootView: View {
             case .signedOut:
                 SignInView()
             case .signedIn:
-                HomeView()
+                ChatShell()
             }
         }
         .tint(Theme.foreground)

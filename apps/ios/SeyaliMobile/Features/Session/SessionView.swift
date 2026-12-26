@@ -1,26 +1,46 @@
 import SeyaliCore
 import SwiftUI
 
-/// One session: the transcript, live while it runs, a prominent card when it waits on the person, and a composer
-/// for follow-ups.
+/// One session: the thread, live while it runs, with the approval or question inline where it waits on the person,
+/// and the composer pinned under it in every state.
 struct SessionView: View {
     let key: String
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
     @State private var session = SessionModel()
+    @State private var showingPicker = false
+    @FocusState private var composerFocused: Bool
+
+    /// `preview` is a model with a conversation already in it, for previews.
+    init(key: String, preview: SessionModel? = nil) {
+        self.key = key
+        if let preview = preview { _session = State(wrappedValue: preview) }
+    }
 
     var body: some View {
+        @Bindable var app = model
         let current = model.state.session(key: key)
         content(current)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.surface)
-            .navigationTitle(current?.displayTitle ?? "Session")
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                composer(current)
+            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    if let current = current, current.isReachable, current.status == .running {
-                        StopButton(session: session)
-                    }
+                ThreadToolbar(title: current?.displayTitle ?? "Session", subtitle: subtitle(current),
+                              openDrawer: { model.drawerOpen = true },
+                              openPicker: { showingPicker = current != nil },
+                              newSession: { model.startNewSession() })
+            }
+            .sheet(isPresented: $showingPicker) {
+                if let current = current {
+                    SessionPicker(current: current, session: session)
+                        .presentationDetents([.medium, .large])
                 }
+            }
+            .sheet(isPresented: $app.showingJournal) {
+                JournalSheet(title: current?.displayTitle ?? "Session", messages: session.conversation.messages)
             }
             .task(id: current?.isReachable == true ? current?.sessionRef : nil) {
                 guard let current = current, current.isReachable, let ref = current.sessionRef else { return }
@@ -31,30 +51,40 @@ struct SessionView: View {
             .onChange(of: current?.state ?? "") { _, state in
                 if !state.isEmpty { session.follow(status: state) }
             }
+            .onChange(of: snapshot(current)) { before, after in
+                session.signal(from: before, to: after, needsPersonLine: current?.status == .question ? "Has a question for you" : "Needs your approval")
+            }
             .onChange(of: scenePhase) { _, phase in
                 session.setActive(phase != .background)
             }
             .onDisappear {
                 session.close()
             }
-            .alert("Couldn't do that", isPresented: errorShown) {
-                Button("OK", role: .cancel) { session.actionError = nil }
-            } message: {
-                Text(verbatim: session.actionError ?? "")
-            }
+            .sensoryFeedback(.impact(weight: .light), trigger: session.sent)
+            .sensoryFeedback(.success, trigger: session.finished)
+            .sensoryFeedback(.warning, trigger: session.needsPerson)
     }
 
-    private var errorShown: Binding<Bool> {
-        Binding(get: { session.actionError != nil }, set: { shown in
-            if !shown { session.actionError = nil }
-        })
+    private func subtitle(_ current: ControllerSession?) -> String? {
+        guard let current = current else { return nil }
+        if let folder = current.workspaceName, let computer = current.computerLabel { return "\(computer), \(folder)" }
+        return current.computerLabel
+    }
+
+    /// What the person watching hears and feels about, compared before and after each change.
+    private func snapshot(_ current: ControllerSession?) -> ThreadSnapshot {
+        let turns = ChatTurn.turns(session.conversation.transcript)
+        let pending = current?.state == "waiting" ? current?.pendingDetail?.requestId : nil
+        let error = current?.error?.message ?? session.conversation.lastError?.message ?? session.loadError ?? session.actionError?.message
+            ?? session.conversation.outbox.last(where: { $0.failure != nil })?.failure
+        return ThreadSnapshot.of(turns: turns, loaded: session.conversation.loaded, status: current?.state, pendingRequest: pending, error: error)
     }
 
     @ViewBuilder
     private func content(_ current: ControllerSession?) -> some View {
         if let current = current {
             if current.isReachable {
-                ReachableSession(current: current, session: session)
+                SessionThread(current: current, session: session)
             } else if current.sessionRef != nil {
                 AttachableSession(current: current, session: session)
             } else {
@@ -62,122 +92,110 @@ struct SessionView: View {
             }
         } else if model.state.loaded && !model.refreshing {
             EmptyState(icon: "questionmark.bubble", title: "This session isn't listed",
-                       message: "It may have ended, or its computer stopped reporting it. Pull to refresh the list.")
-                .frame(maxHeight: .infinity)
+                       message: "It may have ended, or its computer stopped reporting it.")
         } else {
             ProgressView()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
-}
 
-struct StopButton: View {
-    let session: SessionModel
-
-    var body: some View {
-        Button {
-            Task { await session.stop() }
-        } label: {
-            if session.stopping {
-                ProgressView()
-            } else {
-                Label("Stop", systemImage: "stop.circle")
-            }
-        }
-        .disabled(session.stopping)
+    @ViewBuilder
+    private func composer(_ current: ControllerSession?) -> some View {
+        let reachable = current?.isReachable == true
+        let working = reachable && current?.status == .running
+        let typed = !session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let action: ComposerAction = {
+            if session.stopping || (session.sending && !typed) { return .busy }
+            if typed { return .send }
+            return working ? .stop : .empty
+        }()
+        ComposerCard(text: $session.draft, action: action,
+                     disabledReason: reachable ? nil : (current?.sessionRef != nil ? "Open it on this iPhone to reply" : "Starting on the computer"),
+                     focused: $composerFocused,
+                     send: { Task { await session.send() } },
+                     stop: { Task { await session.stop() } })
+            .padding(.horizontal, Theme.Space.md)
+            .padding(.top, Theme.Space.xs)
+            .padding(.bottom, Theme.Space.sm)
+            .background(Theme.surface)
     }
 }
 
-/// A session this phone can read and steer.
-struct ReachableSession: View {
+/// The thread of a session this phone can read and steer.
+struct SessionThread: View {
     let current: ControllerSession
     let session: SessionModel
-
-    var body: some View {
-        TranscriptScroll(current: current, session: session)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if let card = session.catchUp {
-                    CatchUpCard(card: card) { session.dismissCatchUp() }
-                        .padding(.horizontal, Theme.Space.md)
-                        .padding(.vertical, Theme.Space.sm)
-                        .background(.bar)
-                }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: Theme.Space.sm) {
-                    ReconnectingLine()
-                    if let notice = session.notice {
-                        NoticeBanner(text: notice) { session.notice = nil }
-                    }
-                    PendingCard(current: current, session: session)
-                    ComposerBar(session: session)
-                }
-                .padding(.horizontal, Theme.Space.md)
-                .padding(.top, Theme.Space.sm)
-                .padding(.bottom, Theme.Space.sm)
-                .background(.bar)
-            }
-    }
-}
-
-/// The transcript, scrolled to the newest message as it grows.
-struct TranscriptScroll: View {
-    let current: ControllerSession
-    let session: SessionModel
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         let turns = ChatTurn.turns(session.conversation.transcript)
         let running = session.conversation.running
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: Theme.Space.xl) {
-                    SessionHeader(current: current)
-                    if session.conversation.olderCursor != nil {
-                        Button {
-                            Task { await session.loadOlder() }
-                        } label: {
-                            if session.loadingOlder {
-                                ProgressView()
-                            } else {
-                                Text("Show earlier messages")
-                            }
-                        }
-                        .buttonStyle(SeyaliButtonStyle(kind: .ghost, height: 36))
-                        .frame(maxWidth: .infinity)
+        let waiting = current.state == "waiting" && current.pendingDetail != nil
+        ThreadScroll(revision: revision(turns), jumpRequest: session.sent,
+                     jumpLabel: waiting ? (current.status == .question ? "Has a question for you" : "Needs your approval") : nil) {
+            if let card = session.catchUp {
+                CatchUpCard(card: card) { session.dismissCatchUp() }
+            }
+            if session.conversation.olderCursor != nil {
+                Button {
+                    Task { await session.loadOlder() }
+                } label: {
+                    if session.loadingOlder {
+                        ProgressView()
+                    } else {
+                        Text("Show earlier messages")
                     }
-                    if session.conversation.historyScope == "context" {
-                        NoteLine(icon: "clock.arrow.circlepath", text: "Only the current context of this session is available.")
-                    }
-                    if turns.isEmpty && session.loading {
-                        HStack {
-                            Spacer()
-                            ProgressView()
-                            Spacer()
-                        }
-                    }
-                    ForEach(turns) { turn in
-                        TurnView(turn: turn, running: running && turn.id == turns.last?.id)
-                            .id(turn.id)
-                    }
-                    if running && !TranscriptScroll.lastIsAgent(turns) {
-                        WorkingRow()
-                    }
-                    FailureLines(current: current, session: session)
-                    Color.clear.frame(height: 1).id("bottom")
                 }
-                .padding(.horizontal, Theme.Space.lg)
-                .padding(.top, Theme.Space.lg)
-                .padding(.bottom, Theme.Space.sm)
+                .buttonStyle(SeyaliButtonStyle(kind: .ghost, height: Theme.touchTarget))
+                .frame(maxWidth: .infinity)
             }
-            .scrollDismissesKeyboard(.interactively)
-            .refreshable {
-                await session.load()
+            if session.conversation.historyScope == "context" {
+                NoteLine(icon: "clock.arrow.circlepath", text: "Only the current context of this session is available.")
             }
-            .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
-            .onChange(of: session.conversation) { _, _ in
-                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
+            if turns.isEmpty && session.loading {
+                ThreadSkeleton()
+            }
+            ForEach(turns) { turn in
+                TurnView(turn: turn, running: running && turn.id == turns.last?.id, isLast: turn.id == turns.last?.id,
+                         askAgain: askAgain)
+                    .id(turn.id)
+            }
+            if running && !SessionThread.lastIsAgent(turns) {
+                TypingDots()
+            }
+            PendingCard(current: current, session: session)
+            FailureRows(current: current, session: session, askAgain: SessionThread.lastTurnFailed(turns) ? nil : askAgain)
+            ReconnectingLine()
+            if let notice = session.notice {
+                NoticeBanner(text: notice) { session.notice = nil }
             }
         }
+        .refreshable {
+            await session.load()
+        }
+    }
+
+    /// "Try again" after the session stopped with an error: the person's last message, sent again.
+    private var askAgain: (() -> Void)? {
+        guard current.status == .failed || current.status == .idle, session.lastPrompt != nil, !session.sending else { return nil }
+        return { Task { await session.askAgain() } }
+    }
+
+    /// Changes whenever something arrives or grows in the thread.
+    private func revision(_ turns: [ChatTurn]) -> Int {
+        var hasher = Hasher()
+        hasher.combine(session.conversation)
+        hasher.combine(current.pendingDetail)
+        hasher.combine(current.state)
+        hasher.combine(session.actionError?.message)
+        hasher.combine(session.notice)
+        hasher.combine(session.catchUp)
+        return hasher.finalize()
+    }
+
+    /// The newest turn shows its own error, with the "Try again".
+    static func lastTurnFailed(_ turns: [ChatTurn]) -> Bool {
+        guard case .agent(let agent)? = turns.last?.kind else { return false }
+        return !agent.errors.isEmpty
     }
 
     static func lastIsAgent(_ turns: [ChatTurn]) -> Bool {
@@ -187,48 +205,45 @@ struct TranscriptScroll: View {
     }
 }
 
-/// Where the session runs and its state, above the transcript.
-struct SessionHeader: View {
-    let current: ControllerSession
-
+/// The layout of a thread while its first page loads: a bubble and two lines of reply, where they will be.
+struct ThreadSkeleton: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                StateBadge(status: current.status)
-                if let folder = current.workspaceName {
-                    Chip(text: folder, icon: "folder")
-                }
-                if let computer = current.computerLabel {
-                    Chip(text: computer, icon: "laptopcomputer")
-                }
-            }
-            if current.status == .running, let step = current.latestStep {
-                Text(verbatim: step)
-                    .font(Typography.small)
-                    .foregroundStyle(Theme.mutedForeground)
-                    .lineLimit(2)
+        VStack(alignment: .leading, spacing: Theme.Space.lg) {
+            RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous)
+                .fill(Theme.muted)
+                .frame(width: 180, height: 40)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            VStack(alignment: .leading, spacing: Theme.Space.sm) {
+                RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Theme.muted).frame(height: 14)
+                RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Theme.muted).frame(width: 220, height: 14)
             }
         }
+        .accessibilityElement()
+        .accessibilityLabel("Loading the session")
     }
 }
 
-/// The session's failure, a failed load, and follow-ups that did not reach the computer.
-struct FailureLines: View {
+/// The session's error, a failed load, a failed action, and follow-ups that did not reach the computer: each an
+/// inline row with what to try again.
+struct FailureRows: View {
     let current: ControllerSession
     let session: SessionModel
+    let askAgain: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.sm) {
             if let error = current.error {
-                ErrorLine(text: error.message)
+                ErrorRow(message: error.message, retry: askAgain)
             } else if let error = session.conversation.lastError {
-                ErrorLine(text: error.message)
+                ErrorRow(message: error.message, retry: askAgain)
             }
             if let error = session.loadError {
-                ErrorLine(text: error)
-                Button("Try again") { Task { await session.load() } }
-                    .font(Typography.smallMedium)
-                    .disabled(session.loading)
+                ErrorRow(message: error, retry: session.loading ? nil : { Task { await session.load() } })
+            }
+            if let failed = session.actionError {
+                ErrorRow(message: failed.message,
+                         retry: failed.retry == nil ? nil : { Task { await session.retryAction() } },
+                         dismiss: { session.dismissActionError() })
             }
             ForEach(session.conversation.outbox.filter { $0.failure != nil }) { outgoing in
                 FailedSendRow(outgoing: outgoing, session: session)
@@ -237,26 +252,18 @@ struct FailureLines: View {
     }
 }
 
+/// A follow-up that didn't reach the computer: the message, dimmed, and the reason with Try again and Discard.
 struct FailedSendRow: View {
     let outgoing: ControllerOutgoing
     let session: SessionModel
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 6) {
+        VStack(alignment: .trailing, spacing: Theme.Space.sm) {
             UserBubble(text: outgoing.text)
                 .opacity(0.6)
-            HStack(spacing: Theme.Space.md) {
-                Text(verbatim: outgoing.failure ?? "")
-                    .font(Typography.small)
-                    .foregroundStyle(Theme.destructiveText)
-                    .multilineTextAlignment(.trailing)
-                Button("Retry") { Task { await session.retry(outgoing) } }
-                    .font(Typography.smallMedium)
-                Button("Discard", role: .destructive) { session.discard(outgoing) }
-                    .font(Typography.smallMedium)
-            }
+            ErrorRow(message: outgoing.failure ?? "", retry: { Task { await session.retry(outgoing) } },
+                     dismiss: { session.discard(outgoing) })
         }
-        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 }
 
@@ -274,7 +281,7 @@ struct ReconnectingLine: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, Theme.Space.md)
-            .padding(.vertical, Theme.Space.sm)
+            .frame(minHeight: 36)
             .background(RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous).fill(Theme.muted))
         }
     }
@@ -291,6 +298,7 @@ struct NoticeBanner: View {
             Text(verbatim: text)
                 .font(Typography.small)
                 .foregroundStyle(Theme.foreground)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             Button {
                 dismiss()
@@ -298,47 +306,14 @@ struct NoticeBanner: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Theme.mutedForeground)
-                    .frame(width: 32, height: 32)
+                    .frame(width: Theme.touchTarget, height: Theme.touchTarget)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Dismiss")
         }
         .padding(.leading, Theme.Space.md)
         .background(RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous).fill(Theme.muted))
-    }
-}
-
-/// The follow-up field and its send button.
-struct ComposerBar: View {
-    @Bindable var session: SessionModel
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.Radius.composer, style: .continuous)
-        HStack(alignment: .bottom, spacing: Theme.Space.sm) {
-            TextField("Message the agent", text: $session.draft, axis: .vertical)
-                .font(Typography.reading)
-                .lineLimit(1...6)
-                .focused($focused)
-                .padding(.leading, Theme.Space.lg)
-                .padding(.vertical, 11)
-            Button {
-                Task { await session.send() }
-            } label: {
-                Image(systemName: "arrow.up")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(session.canSend ? Theme.primaryForeground : Theme.faint)
-                    .frame(width: 34, height: 34)
-                    .background(Circle().fill(session.canSend ? Theme.primary : Theme.subtle))
-            }
-            .buttonStyle(.plain)
-            .disabled(!session.canSend)
-            .accessibilityLabel("Send")
-            .padding(.trailing, 5)
-            .padding(.bottom, 5)
-        }
-        .background(shape.fill(Theme.surface))
-        .overlay(shape.strokeBorder(focused ? Theme.border : Theme.input, lineWidth: 1))
     }
 }
 
@@ -354,40 +329,41 @@ struct AttachableSession: View {
         let online = model.state.computer(current.computerId)?.online ?? false
         let failure = session.attachState.failure
         let waiting = failure == nil && (session.attachState == .waiting || current.reach == "connecting")
-        VStack(spacing: Theme.Space.lg) {
-            if waiting {
-                ProgressView()
-                Text(verbatim: "Waiting for \(computer)")
-                    .font(Typography.body)
-                    .foregroundStyle(Theme.mutedForeground)
-                Text("Keep Seyali Agent open on the computer. The session opens here as soon as it answers.")
-                    .font(Typography.small)
-                    .foregroundStyle(Theme.faint)
-                    .multilineTextAlignment(.center)
-            } else {
-                EmptyState(icon: "laptopcomputer", title: "Started on \(computer)",
-                           message: "Open it on this iPhone to read it, send follow-ups and answer approvals. Nothing changes in the session.")
-                Button {
-                    Task { await session.attach(current, app: model) }
-                } label: {
-                    if session.attachState == .opening {
-                        ProgressView()
-                            .tint(Theme.primaryForeground)
+        ScrollView {
+            VStack(spacing: Theme.Space.lg) {
+                if waiting {
+                    ProgressView()
+                    Text(verbatim: "Waiting for \(computer)")
+                        .font(Typography.body)
+                        .foregroundStyle(Theme.mutedForeground)
+                    Text("Keep Seyali Agent open on the computer. The session opens here as soon as it answers.")
+                        .font(Typography.small)
+                        .foregroundStyle(Theme.mutedForeground)
+                        .multilineTextAlignment(.center)
+                } else {
+                    EmptyState(icon: "laptopcomputer", title: "Started on \(computer)",
+                               message: "Open it on this iPhone to read it, send follow-ups and answer approvals. Nothing changes in the session.")
+                    Button {
+                        Task { await session.attach(current, app: model) }
+                    } label: {
+                        if session.attachState == .opening {
+                            ProgressView()
+                                .tint(Theme.primaryForeground)
+                        }
+                        Text(session.attachState == .opening ? "Opening" : "Open on this iPhone")
                     }
-                    Text(session.attachState == .opening ? "Opening" : "Open on this iPhone")
+                    .buttonStyle(SeyaliButtonStyle(kind: .primary, fullWidth: true))
+                    .disabled(session.attachState.isBusy || !online)
+                    if let failure = failure {
+                        ErrorRow(message: failure, retry: online ? { Task { await session.attach(current, app: model) } } : nil)
+                    }
                 }
-                .buttonStyle(SeyaliButtonStyle(kind: .primary, fullWidth: true))
-                .disabled(session.attachState.isBusy || !online)
-                if let failure = failure {
-                    ErrorLine(text: failure)
+                if !online {
+                    NoteLine(icon: "moon.zzz", text: "The computer is offline. It has to be on and running Seyali Agent.")
                 }
             }
-            if !online {
-                NoteLine(icon: "moon.zzz", text: "The computer is offline. It has to be on and running Seyali Agent.")
-            }
+            .padding(Theme.Space.xl)
         }
-        .padding(Theme.Space.xl)
-        .frame(maxHeight: .infinity)
     }
 }
 
@@ -404,44 +380,56 @@ struct StartingSession: View {
                 Text(current.status == .starting ? "Starting on \(current.computerLabel ?? "the computer")" : "Connecting to the computer")
                     .font(Typography.body)
                     .foregroundStyle(Theme.mutedForeground)
-                Text("It shows here as soon as the computer picks it up.")
-                    .font(Typography.small)
-                    .foregroundStyle(Theme.faint)
             }
         }
         .padding(Theme.Space.xl)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
-/// "While you were away": what the agent did, decided and needs since the person last looked, from its journal.
+/// "While you were away" at the top of a returning session: what the agent did, decided and needs since the person
+/// last looked, from its journal. Flat in the thread, with a hairline under it, like the rest of the reply.
 struct CatchUpCard: View {
     let card: AgentJournalCatchUp
     let dismiss: () -> Void
     @State private var expanded = true
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
         VStack(alignment: .leading, spacing: Theme.Space.sm) {
-            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.sm) {
+            HStack(alignment: .center, spacing: Theme.Space.sm) {
                 Button {
                     expanded.toggle()
                 } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("While you were away")
-                            .font(Typography.bodyMedium)
-                            .foregroundStyle(Theme.foreground)
-                        Text(verbatim: card.headline)
-                            .font(Typography.small)
+                    HStack(spacing: Theme.Space.sm) {
+                        Image(systemName: "book")
                             .foregroundStyle(Theme.mutedForeground)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("While you were away")
+                                .font(Typography.bodySemibold)
+                                .foregroundStyle(Theme.foreground)
+                            Text(verbatim: card.headline)
+                                .font(Typography.small)
+                                .foregroundStyle(Theme.mutedForeground)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Theme.mutedForeground)
+                            .rotationEffect(.degrees(expanded ? 90 : 0))
+                            .accessibilityHidden(true)
                     }
+                    .frame(minHeight: Theme.touchTarget)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                Spacer(minLength: 0)
+                .accessibilityValue(expanded ? "Expanded" : "Collapsed")
                 Button(action: dismiss) {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Theme.mutedForeground)
-                        .frame(width: 32, height: 32)
+                        .frame(width: Theme.touchTarget, height: Theme.touchTarget)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close")
@@ -452,8 +440,9 @@ struct CatchUpCard: View {
                 section("Did", card.did, icon: "checkmark.circle", tint: Theme.mutedForeground)
             }
         }
-        .padding(Theme.Space.md)
-        .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(Theme.muted))
+        .padding(.horizontal, Theme.Space.md)
+        .padding(.bottom, expanded ? Theme.Space.md : 0)
+        .background(shape.fill(Theme.canvas))
     }
 
     @ViewBuilder
@@ -461,25 +450,41 @@ struct CatchUpCard: View {
         if !lines.isEmpty {
             VStack(alignment: .leading, spacing: Theme.Space.xs) {
                 Text(title)
-                    .font(Typography.small)
+                    .font(Typography.smallMedium)
                     .foregroundStyle(Theme.mutedForeground)
+                    .accessibilityAddTraits(.isHeader)
                 ForEach(lines) { line in
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Image(systemName: line.passed == false ? "xmark.circle" : icon)
-                            .foregroundStyle(line.passed == false ? Theme.destructiveText : tint)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(verbatim: line.text.replacingOccurrences(of: "`", with: ""))
-                                .font(Typography.small)
-                                .foregroundStyle(Theme.foreground)
-                            if let detail = line.detail {
-                                Text(verbatim: detail)
-                                    .font(Typography.small)
-                                    .foregroundStyle(Theme.mutedForeground)
-                            }
-                        }
-                    }
+                    JournalLineRow(line: line, icon: icon, tint: tint)
                 }
             }
         }
+    }
+}
+
+/// One line of the journal: a check that passed or failed, a decision, or a question, with its first sentence.
+struct JournalLineRow: View {
+    let line: AgentJournalCatchUp.Line
+    let icon: String
+    let tint: Color
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: line.passed == false ? "xmark.circle" : icon)
+                .foregroundStyle(line.passed == false ? Theme.destructiveText : tint)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: line.text.replacingOccurrences(of: "`", with: ""))
+                    .font(Typography.body)
+                    .foregroundStyle(Theme.foreground)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let detail = line.detail {
+                    Text(verbatim: detail)
+                        .font(Typography.small)
+                        .foregroundStyle(Theme.mutedForeground)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }

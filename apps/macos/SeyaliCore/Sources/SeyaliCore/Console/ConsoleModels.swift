@@ -37,10 +37,18 @@ public struct ConsoleMe: Codable, Sendable {
         public var activeOrganizationId: String?
     }
 
+    /// What the member may do beyond the basics. Absent from older consoles.
+    public struct Capabilities: Codable, Sendable {
+        /// The member may use the security model, which writes security reports.
+        public var cyber: Bool?
+    }
+
     public var user: ConsoleUser
     public var session: Session?
+    public var capabilities: Capabilities?
 
     public var organizationId: String? { session?.activeOrganizationId }
+    public var hasCyberAccess: Bool { capabilities?.cyber == true }
 }
 
 /// `GET /api/den/v1/me/orgs`.

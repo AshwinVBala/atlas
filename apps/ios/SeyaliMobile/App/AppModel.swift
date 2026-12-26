@@ -13,7 +13,10 @@ final class AppModel {
         case signedIn
     }
 
-    enum Route: Hashable {
+    /// What the thread shows.
+    enum Screen: Hashable {
+        /// The new-session screen: a greeting, suggestions and the composer.
+        case newSession
         /// A session by its list key: a `sessionRef`, or `command:<id>` while it starts.
         case session(String)
     }
@@ -39,10 +42,18 @@ final class AppModel {
     private(set) var defaultModel: ControllerModelRef?
     /// The console's models, to show under each model whether its provider keeps requests.
     private(set) var consoleModels: [ConsoleProvider] = []
+    /// The person's name as the console's profile has it, for the new-session greeting.
+    private(set) var profileName: String?
+    /// The person may use the security model (`capabilities.cyber` of `GET /v1/me`).
+    private(set) var cyberAccess = false
 
-    var path: [Route] = []
-    var showingNewTask = false
+    var screen: Screen = .newSession
+    var drawerOpen = false
     var showingSettings = false
+    var showingAutomations = false
+    var showingJournal = false
+    /// The new-session screen's computer, folder, model and draft, kept while the person looks at other sessions.
+    let newSession = NewSessionModel()
 
     let push = PushController()
 
@@ -85,6 +96,7 @@ final class AppModel {
             return
         }
         account = AppSettings.account
+        profileName = account?.user.name
         begin(console: console, token: token)
     }
 
@@ -98,7 +110,7 @@ final class AppModel {
         push.signedIn(client)
         if active { startFeed() }
         Task { await refresh() }
-        Task { await loadDefaultModel() }
+        Task { await loadConsoleDetails() }
     }
 
     /// The app came to the foreground or left it. The live connection only runs in the foreground.
@@ -184,6 +196,7 @@ final class AppModel {
         let saved = AppSettings.SavedAccount(user: exchange.user, organization: exchange.organization)
         AppSettings.account = saved
         account = saved
+        profileName = exchange.user.name
         begin(console: console, token: exchange.token)
     }
 
@@ -207,9 +220,14 @@ final class AppModel {
         client = nil
         console = nil
         state = ControllerState()
-        path = []
-        showingNewTask = false
+        screen = .newSession
+        drawerOpen = false
         showingSettings = false
+        showingAutomations = false
+        showingJournal = false
+        newSession.reset()
+        profileName = nil
+        cyberAccess = false
         push.setBadge(0)
         signInError = message
         phase = .signedOut
@@ -239,9 +257,19 @@ final class AppModel {
         }
     }
 
-    private func loadDefaultModel() async {
-        guard let console = console, let token = client?.token else { return }
-        let consoleClient = ConsoleClient(console: console, token: token, userAgent: ControllerClient.userAgent)
+    /// The console client for the Den routes (profile, models, Automations), signed in with the phone's key.
+    var consoleClient: ConsoleClient? {
+        guard let console = console, let token = client?.token else { return nil }
+        return ConsoleClient(console: console, token: token, userAgent: ControllerClient.userAgent)
+    }
+
+    /// The organization's default model, the console's models with their retention, and the person's profile.
+    private func loadConsoleDetails() async {
+        guard let consoleClient = consoleClient else { return }
+        if let me = try? await consoleClient.me() {
+            profileName = me.user.name
+            cyberAccess = me.hasCyberAccess
+        }
         let config = try? await consoleClient.desktopConfig()
         if let model = config?.defaultModel {
             defaultModel = ControllerModelRef(providerId: model.providerID, modelId: model.modelID)
@@ -302,17 +330,48 @@ final class AppModel {
 
     // MARK: Navigation
 
+    /// Opens a session from the drawer.
+    func open(key: String) {
+        screen = .session(key)
+        drawerOpen = false
+    }
+
     /// Opens a session, e.g. from a notification. The notification has no content, so the list is fetched again.
     func open(sessionRef: String) {
-        showingNewTask = false
         showingSettings = false
-        path = [.session(sessionRef)]
+        showingAutomations = false
+        showingJournal = false
+        open(key: sessionRef)
         Task { await refresh() }
+    }
+
+    /// The new-session screen, optionally on a computer and folder the person picked in the drawer.
+    func startNewSession(computerId: String? = nil, workspaceId: String? = nil) {
+        if let computerId = computerId { newSession.choose(computerId: computerId, workspaceId: workspaceId) }
+        screen = .newSession
+        drawerOpen = false
+    }
+
+    /// The session the thread shows, if it shows one.
+    var openSessionKey: String? {
+        if case .session(let key) = screen { return key }
+        return nil
     }
 
     func open(push payload: ControllerPushPayload) {
         guard phase == .signedIn, let ref = payload.sessionRef else { return }
         open(sessionRef: ref)
+    }
+
+    // MARK: Previews
+
+    /// Shows a fixed list of computers and sessions without a console, for SwiftUI previews.
+    func showPreview(_ list: ControllerSessionList, name: String?, cyber: Bool, screen: Screen) {
+        state = ControllerState(list)
+        profileName = name
+        cyberAccess = cyber
+        self.screen = screen
+        phase = .signedIn
     }
 
     // MARK: Messages

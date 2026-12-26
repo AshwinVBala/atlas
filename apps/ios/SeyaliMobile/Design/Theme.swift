@@ -49,15 +49,31 @@ enum Theme {
     static let warningFill = dynamic(0xFEFBE9, 0x1D180F)
     static let avatarFill = dynamic(0xE6F4FE, 0x0D2847)
     static let avatarInk = dynamic(0x0D74CE, 0x70B8FF)
+    /// red-3 behind an error row, with `destructiveText` on it (4.5:1 in light, 7.7:1 in dark).
+    static let errorFill = dynamic(0xFEEBEC, 0x3B1219)
+    /// blue-9: the dot of a running session.
+    static let runningDot = dynamic(0x0090FF, 0x0090FF)
+
+    // MARK: Overlays
+
+    /// Dims the thread while the sessions drawer covers part of it.
+    static let scrim = dynamic(0x1C2024, 0x000000, alpha: 0.28)
+    /// The composer's lift off the thread (V3: a shadow, no border).
+    static let composerShadow = dynamic(0x1C2024, 0x000000, alpha: 0.10)
 
     // MARK: Radii
 
     enum Radius {
         static let control: CGFloat = 8
         static let button: CGFloat = 12
+        /// Inline error rows.
+        static let error: CGFloat = 12
         static let card: CGFloat = 14
-        static let bubble: CGFloat = 18
-        static let composer: CGFloat = 20
+        /// The person's message, with a smaller corner where it meets the trailing edge at the bottom.
+        static let bubble: CGFloat = 20
+        static let bubbleTail: CGFloat = 6
+        /// The composer card.
+        static let composer: CGFloat = 32
     }
 
     // MARK: Spacing
@@ -76,18 +92,18 @@ enum Theme {
 
     // MARK: Building colors
 
-    static func dynamic(_ light: UInt32, _ dark: UInt32) -> Color {
+    static func dynamic(_ light: UInt32, _ dark: UInt32, alpha: CGFloat = 1) -> Color {
         let color = UIColor { (traits: UITraitCollection) -> UIColor in
-            Theme.rgb(traits.userInterfaceStyle == .dark ? dark : light)
+            Theme.rgb(traits.userInterfaceStyle == .dark ? dark : light, alpha: alpha)
         }
         return Color(uiColor: color)
     }
 
-    static func rgb(_ value: UInt32) -> UIColor {
+    static func rgb(_ value: UInt32, alpha: CGFloat = 1) -> UIColor {
         let red = CGFloat((value >> 16) & 0xFF) / 255
         let green = CGFloat((value >> 8) & 0xFF) / 255
         let blue = CGFloat(value & 0xFF) / 255
-        return UIColor(red: red, green: green, blue: blue, alpha: 1)
+        return UIColor(red: red, green: green, blue: blue, alpha: alpha)
     }
 }
 

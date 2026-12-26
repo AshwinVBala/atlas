@@ -19,8 +19,18 @@ final class SessionModel {
     private(set) var answering: String?
     /// Requests answered from this phone that the computer has not cleared yet, so they are not answered twice.
     private(set) var answered: Set<String> = []
-    var actionError: String?
+    /// An action that failed, shown as a row at the end of the thread, with what "Try again" repeats.
+    private(set) var actionError: ActionError?
     var notice: String?
+    /// The model the next follow-up switches the session to; nil keeps the session's model.
+    private(set) var nextModel: ControllerInventoryModel?
+    /// The models of the session's folder on its computer, for the header's picker.
+    private(set) var folderModels: [ControllerInventoryModel] = []
+    private(set) var loadingModels = false
+    /// Counters the view turns into haptics: a send, a finished turn, a request for the person.
+    private(set) var sent = 0
+    private(set) var finished = 0
+    private(set) var needsPerson = 0
     /// The computer's name, for "<Computer> didn't answer".
     var computerLabel: String?
     /// What the agent did, decided and needs since the person last looked at this session on this iPhone, from the
@@ -101,12 +111,12 @@ final class SessionModel {
             if let page = result.page {
                 conversation.prependOlder(page)
             } else if let failure = result.failure {
-                actionError = failure.message
+                fail(failure.message, retry: .loadOlder)
             } else if result.isPending {
-                actionError = unanswered
+                fail(unanswered, retry: .loadOlder)
             }
         } catch {
-            actionError = report(error)
+            fail(report(error), retry: .loadOlder)
         }
     }
 
@@ -138,9 +148,26 @@ final class SessionModel {
     func send() async {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        draft = ""
+        await sendNew(text)
+    }
+
+    /// The session stopped with an error: asks again with the person's last message, as a new message.
+    func askAgain() async {
+        guard let text = lastPrompt else { return }
+        await sendNew(text)
+    }
+
+    /// The person's newest message, for "Try again" after the session stopped with an error.
+    var lastPrompt: String? {
+        let text = conversation.messages.last(where: { $0.role == "user" })?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return text.isEmpty ? nil : text
+    }
+
+    private func sendNew(_ text: String) async {
         let messageId = ControllerClient.newMessageId()
         conversation.queue(messageId: messageId, text: text, at: Date().timeIntervalSince1970 * 1000)
-        draft = ""
+        sent += 1
         await deliver(messageId: messageId, text: text)
     }
 
@@ -159,11 +186,14 @@ final class SessionModel {
         sending = true
         defer { sending = false }
         do {
-            let result = try await client.settled { try await client.send(.sessionRef(ref), prompt: text, messageId: messageId) }
+            let model = nextModel?.ref
+            let result = try await client.settled { try await client.send(.sessionRef(ref), prompt: text, messageId: messageId, model: model) }
             if let failure = result.failure {
                 if failure.code == "ambiguous_send" {
+                    // It may have arrived, so it is not sent again on its own; the text goes back to the composer.
                     conversation.remove(messageId: messageId)
-                    actionError = failure.message
+                    if draft.isEmpty { draft = text }
+                    fail(failure.message, retry: nil)
                 } else {
                     conversation.fail(messageId: messageId, reason: failure.message)
                 }
@@ -182,14 +212,14 @@ final class SessionModel {
         do {
             let result = try await client.settled { try await client.stop(.sessionRef(ref)) }
             if let failure = result.failure {
-                actionError = failure.message
+                fail(failure.message, retry: .stop)
             } else if result.isPending {
-                actionError = unanswered
+                fail(unanswered, retry: .stop)
             } else if result.stopped == false {
                 notice = "A newer turn is running, so nothing was stopped."
             }
         } catch {
-            actionError = report(error)
+            fail(report(error), retry: .stop)
         }
     }
 
@@ -200,12 +230,13 @@ final class SessionModel {
         do {
             let result = try await client.settled { try await client.answer(.sessionRef(ref), answer) }
             if let failure = result.failure {
-                actionError = failure.message
-                if failure.code == "stale_request" { answered.insert(requestId) }
+                let stale = failure.code == "stale_request"
+                if stale { answered.insert(requestId) }
+                fail(failure.message, retry: stale ? nil : .answer(answer, requestId: requestId))
                 return
             }
             if result.isPending {
-                actionError = unanswered
+                fail(unanswered, retry: .answer(answer, requestId: requestId))
                 return
             }
             answered.insert(requestId)
@@ -213,7 +244,7 @@ final class SessionModel {
                 notice = "It was already answered on the computer."
             }
         } catch {
-            actionError = report(error)
+            fail(report(error), retry: .answer(answer, requestId: requestId))
         }
     }
 
@@ -241,6 +272,18 @@ final class SessionModel {
         attachState = state
     }
 
+    // MARK: Previews
+
+    /// Shows a fixed conversation without a console, for SwiftUI previews.
+    func showPreview(_ page: ControllerReadResult, catchUp: AgentJournalCatchUp? = nil, actionError: ActionError? = nil,
+                     folderModels: [ControllerInventoryModel] = []) {
+        conversation = ControllerConversation()
+        conversation.applyNewest(page)
+        self.catchUp = catchUp
+        self.actionError = actionError
+        self.folderModels = folderModels
+    }
+
     // MARK: Live
 
     private func startFeed() {
@@ -261,6 +304,70 @@ final class SessionModel {
             conversation.applyNewest(tail)
         } else {
             follow(status: session.state)
+        }
+    }
+
+    // MARK: Errors
+
+    /// A failed action and what "Try again" repeats, if anything can be.
+    struct ActionError: Equatable {
+        enum Retry: Equatable {
+            case loadOlder
+            case stop
+            case answer(ControllerAnswer, requestId: String)
+        }
+
+        var message: String
+        var retry: Retry?
+    }
+
+    private func fail(_ message: String, retry: ActionError.Retry?) {
+        actionError = ActionError(message: message, retry: retry)
+    }
+
+    func dismissActionError() {
+        actionError = nil
+    }
+
+    func retryAction() async {
+        guard let failed = actionError else { return }
+        actionError = nil
+        switch failed.retry {
+        case .loadOlder: await loadOlder()
+        case .stop: await stop()
+        case .answer(let reply, let requestId): await answer(reply, requestId: requestId)
+        case nil: break
+        }
+    }
+
+    // MARK: Model for the next message
+
+    /// Loads the models of the session's folder, for the header's picker.
+    func loadModels(computerId: String, workspaceId: String?) async {
+        guard let client = client, folderModels.isEmpty, !loadingModels else { return }
+        loadingModels = true
+        defer { loadingModels = false }
+        guard let detail = try? await client.computer(computerId) else { return }
+        let folder = detail.workspaces.first(where: { $0.workspaceId == workspaceId }) ?? detail.defaultFolder
+        folderModels = folder?.models ?? []
+    }
+
+    func choose(nextModel: ControllerInventoryModel?) {
+        self.nextModel = nextModel
+    }
+
+    // MARK: Signals
+
+    /// Speaks and counts what changed for the person watching: generation started, the reply finished, a request
+    /// for them arrived, or the session failed.
+    func signal(from before: ThreadSnapshot, to after: ThreadSnapshot, needsPersonLine: String) {
+        for signal in ThreadSignal.between(before, after) {
+            switch signal {
+            case .finished: finished += 1
+            case .needsPerson: needsPerson += 1
+            case .started, .reply, .failed: break
+            }
+            Announcer.announce(signal, needsPersonLine: needsPersonLine)
         }
     }
 
