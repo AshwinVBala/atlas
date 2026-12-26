@@ -77,3 +77,7 @@ dialog { max-width: 640px; border: 1px solid var(--line); border-radius: 8px; }
 .split > div { min-width: 0; }
 .scroll { overflow-x: auto; }
 td.flags { min-width: 220px; }
+
+.brand, .brand-title { display: flex; align-items: center; gap: 8px; }
+.brand-mark { width: 22px; height: 22px; flex: none; }
+.brand-title .brand-mark { width: 30px; height: 30px; }

@@ -145,7 +145,7 @@ async function render() {
       el(
         "nav",
         {},
-        el("div", { class: "brand" }, "Seyali Admin Console"),
+        el("div", { class: "brand" }, el("img", { src: "/ui/logo.svg", alt: "", class: "brand-mark" }), "Seyali Admin Console"),
         visible.map((page) => el("a", { href: `#${page.id}`, class: page === current ? "active" : "" }, page.label, badge(page))),
         el("div", { class: "who" }, state.me.email, el("br"), `${state.me.role}`, el("br"), el("a", { href: "#", onclick: signOut }, "Sign out")),
       ),
@@ -165,7 +165,7 @@ function signIn(reason) {
     el(
       "div",
       { class: "signin" },
-      el("h1", {}, "Seyali Admin Console"),
+      el("h1", { class: "brand-title" }, el("img", { src: "/ui/logo.svg", alt: "", class: "brand-mark" }), "Seyali Admin Console"),
       reason && sessionStorage.getItem(KEY_STORAGE) ? el("p", { class: "muted" }, reason) : null,
       el("a", { href: `/auth/login?return_to=${encodeURIComponent("/" + location.hash)}` }, el("button", { class: "primary", type: "button" }, "Sign in with your company account")),
       el("details", {}, el("summary", { class: "muted" }, "Use an admin API key"), el("div", { class: "row" }, keyInput, el("button", { onclick: () => { sessionStorage.setItem(KEY_STORAGE, keyInput.value.trim()); void render() } }, "Continue"))),

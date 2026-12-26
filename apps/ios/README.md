@@ -42,11 +42,9 @@ shared with the Mac app and tested on Linux.
 The Simulator runs the app but cannot receive push notifications from APNs, and only reaches the console when the Mac
 is on Tailscale.
 
-The app icon is filled at build time by the "Fill App Icon" build phase (`Scripts/app-icon.sh`) from
-`branding/paraframes-logo.png` at the repository root, a 1024x1024 PNG that is kept out of git. Without it the build
-uses `Support/placeholder-icon.png` and prints a warning. The script removes transparency from the app icon, because
-the App Store refuses icons with an alpha channel, so give it a logo with an opaque background. The generated PNGs are
-ignored by git.
+The app icon is filled at build time by the "Fill App Icon" build phase (`Scripts/app-icon.sh`) from the light,
+dark and tinted icons in `branding/seyali`, made by `branding/seyali/render.mjs`; rerun it after changing the logo.
+The icons have no transparency, which the App Store refuses. The generated PNGs are ignored by git.
 
 If the project needs regenerating, `project.yml` describes the same project for XcodeGen:
 `brew install xcodegen && cd apps/ios && xcodegen generate`.

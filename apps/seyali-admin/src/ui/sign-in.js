@@ -32,7 +32,7 @@ function el(tag, attrs = {}, ...children) {
 }
 
 function show(...children) {
-  root.replaceChildren(el("h1", {}, "Sign in to Seyali"), ...children.filter((child) => child !== null && child !== undefined))
+  root.replaceChildren(el("h1", { class: "brand-title" }, el("img", { src: "/ui/logo.svg", alt: "", class: "brand-mark" }), "Sign in to Seyali"), ...children.filter((child) => child !== null && child !== undefined))
 }
 
 function problem(message) {

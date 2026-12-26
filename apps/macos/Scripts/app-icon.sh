@@ -1,14 +1,10 @@
 #!/bin/bash
-# Xcode build phase: fills the AppIcon asset catalog from branding/paraframes-logo.png (a 1024x1024 PNG kept
-# out of git) or, without it, from Support/placeholder-icon.png. The generated PNGs are ignored by git.
+# Xcode build phase: fills the AppIcon asset catalog from branding/seyali/app-icon-macos.png, made by
+# branding/seyali/render.mjs. The generated PNGs are ignored by git.
 set -euo pipefail
 
 REPO_ROOT="$(cd "${SRCROOT}/../.." && pwd)"
-SOURCE="${REPO_ROOT}/branding/paraframes-logo.png"
-if [ ! -f "$SOURCE" ]; then
-  SOURCE="${SRCROOT}/Support/placeholder-icon.png"
-  echo "warning: ${REPO_ROOT}/branding/paraframes-logo.png not found; using the placeholder app icon."
-fi
+SOURCE="${REPO_ROOT}/branding/seyali/app-icon-macos.png"
 ICONSET="${SRCROOT}/SeyaliAgent/Assets.xcassets/AppIcon.appiconset"
 STAMP="${ICONSET}/.source"
 SIGNATURE="$(shasum -a 256 "$SOURCE" | cut -d' ' -f1)"

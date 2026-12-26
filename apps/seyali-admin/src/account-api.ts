@@ -107,11 +107,12 @@ function signInPage(firebase: FirebaseConfig, returnTo: string) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sign in to Seyali</title>
+<link rel="icon" href="/ui/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/ui/app.css">
 <script type="module" src="/account/ui/sign-in.js"></script>
 </head>
 <body data-api-key="${escapeHtml(firebase.apiKey)}" data-auth-domain="${escapeHtml(firebase.authDomain)}" data-project-id="${escapeHtml(firebase.projectId)}" data-return-to="${escapeHtml(returnTo)}">
-<main class="signin" id="root"><h1>Sign in to Seyali</h1><p class="muted">Loading</p></main>
+<main class="signin" id="root"><h1 class="brand-title"><img src="/ui/logo.svg" alt="" class="brand-mark">Sign in to Seyali</h1><p class="muted">Loading</p></main>
 </body>
 </html>`
 }
@@ -125,6 +126,7 @@ function staffPage(orgName: string, target: string, health: string) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Continue to ${escapeHtml(orgName)}</title>
+<link rel="icon" href="/ui/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/ui/app.css">
 <script type="module" src="/account/ui/staff.js"></script>
 </head>

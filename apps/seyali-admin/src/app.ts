@@ -69,5 +69,6 @@ const UI_FILES: Record<string, { path: URL; type: string }> = {
   "app.js": { path: new URL("./ui/app.js", import.meta.url), type: "text/javascript; charset=utf-8" },
   "app.css": { path: new URL("./ui/app.css", import.meta.url), type: "text/css; charset=utf-8" },
   "artifact-host.js": { path: new URL("./ui/artifact-host.js", import.meta.url), type: "text/javascript; charset=utf-8" },
+  "logo.svg": { path: new URL("./ui/logo.svg", import.meta.url), type: "image/svg+xml" },
 }
 

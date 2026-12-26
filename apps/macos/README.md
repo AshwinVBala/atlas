@@ -208,9 +208,8 @@ The app uses the system font at the React sizes (13pt body, 12pt captions, 20pt 
 
 ## App icon
 
-The "Fill App Icon" build phase makes every icon size from `branding/paraframes-logo.png` (1024 by 1024, kept out
-of git) with `sips`, or from `Support/placeholder-icon.png` when the logo is missing. The generated PNGs are
-ignored by git, so the logo never ends up in a commit.
+The "Fill App Icon" build phase makes every icon size from `branding/seyali/app-icon-macos.png` with `sips`. The
+icons come from `branding/seyali/render.mjs`; rerun it after changing the logo. The generated PNGs are ignored by git.
 
 ## Which console the app signs in to
 
