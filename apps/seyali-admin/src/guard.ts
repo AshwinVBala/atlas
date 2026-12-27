@@ -299,9 +299,11 @@ function refuse(c: Context, db: Db, auth: Authenticated, model: string, refusal:
 
 export const SAFETY_ID_FIELD = z.enum(["safety_identifier", "user"]).catch("safety_identifier").parse(process.env.SEYALI_SAFETY_ID_FIELD?.trim() || "safety_identifier")
 const CLIENT_IDENTIFIERS = ["user", "safety_identifier"] as const
+const PLATFORM_ONLY_FIELDS = ["service_tier"] as const
 
 function attributeRequest(db: Db, auth: Authenticated, target: CatalogEntry, body: Json) {
   for (const field of CLIENT_IDENTIFIERS) delete body[field]
+  for (const field of PLATFORM_ONLY_FIELDS) delete body[field]
   if (target.provider.kind !== "openai" || !isOpenAIURL(target.provider.baseURL)) return
   const id = tenantOf(db)?.safetyIdentifier(auth.member.id)
   if (id) body[SAFETY_ID_FIELD] = id

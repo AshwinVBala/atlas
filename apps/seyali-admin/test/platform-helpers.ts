@@ -15,7 +15,7 @@ export const PUBLIC_HOST = "seyali.example"
 export const PLATFORM_UPSTREAM = "http://platform-models.test/v1"
 export const PUBLIC_ADDRESS = "203.0.113.10"
 export const CONSOLE_PORT = 8787
-export const PLATFORM_MODELS = ["qwen3-coder-30b", "seyali-cyber", "seyali-lite-1", "openai/gpt-5-mini", "openai/gpt-5"]
+export const PLATFORM_MODELS = ["qwen3-coder-30b", "seyali-cyber", "seyali-lite-1", "openai/gpt-6-luna", "openai/gpt-6.2-sol"]
 
 export function get(value: unknown, ...keys: (string | number)[]): unknown {
   let current = value

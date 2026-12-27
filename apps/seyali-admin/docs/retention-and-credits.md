@@ -79,6 +79,10 @@ sends it in the older `user` field instead. Guard removes any `user` or `safety_
 platform request. Self-hosted platform providers, an Enterprise organization's own providers and the internal
 organization's providers get no identifier.
 
+Guard also removes `service_tier` from every request to a platform provider. Credits are charged at a model's one
+price, and OpenAI's faster tiers cost more than that, so a customer can't pick one on ParaFrames' account. An
+Enterprise organization's own providers and the internal organization's providers keep the tier they ask for.
+
 ## Credits
 
 ### Prices

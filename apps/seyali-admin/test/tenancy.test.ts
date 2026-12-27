@@ -175,9 +175,9 @@ test("Guard uses each organization's own policies, zero data retention and usage
   }
   const modelsA = items((await t.publicCall("GET", "/v1/models", { bearer: a.colleagueKey })).body, "data").map((model) => String(get(model, "id")))
   const modelsB = items((await t.publicCall("GET", "/v1/models", { bearer: b.colleagueKey })).body, "data").map((model) => String(get(model, "id")))
-  assert.deepEqual(modelsA.sort(), ["openai/gpt-5", "openai/gpt-5-mini", "qwen3-coder-30b", "seyali-lite-1"], "Team sees every platform model but the vetted one")
-  assert.deepEqual(modelsB.sort(), ["openai/gpt-5-mini", "qwen3-coder-30b", "seyali-lite-1"], "Free sees what its plan offers")
-  const refused = await t.publicCall("POST", "/v1/chat/completions", { bearer: b.colleagueKey, body: { model: "openai/gpt-5", messages: [{ role: "user", content: "hi" }] } })
+  assert.deepEqual(modelsA.sort(), ["openai/gpt-6-luna", "openai/gpt-6.2-sol", "qwen3-coder-30b", "seyali-lite-1"], "Team sees every platform model but the vetted one")
+  assert.deepEqual(modelsB.sort(), ["openai/gpt-6-luna", "qwen3-coder-30b", "seyali-lite-1"], "Free sees what its plan offers")
+  const refused = await t.publicCall("POST", "/v1/chat/completions", { bearer: b.colleagueKey, body: { model: "openai/gpt-6.2-sol", messages: [{ role: "user", content: "hi" }] } })
   assert.equal(refused.status, 404, "a model outside the plan cannot be called")
   assert.ok(t.network.calls.filter((call) => call.url.startsWith("http://platform-models.test")).every((call) => call.headers.authorization === "Bearer platform-upstream-secret"))
 

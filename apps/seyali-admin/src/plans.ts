@@ -30,8 +30,8 @@ const personal = (monthlyCredits: number, requestsPerMinute: number, handoffHour
 const perMember = (monthlyCredits: number, requestsPerMinute: number, handoffHours: number, securityScans: number): Allowance => ({ monthlyCredits, requestsPerMinute, handoffHours, securityScans, perMember: true })
 
 export const PLAN_RULES: Readonly<Record<PlanName, PlanRules>> = {
-  free: { label: "Free", audience: "personal", platformModels: ["openai/gpt-*-mini", "openai/gpt-*-nano", "*qwen3-coder*", "seyali-lite*"], ownProviders: false, vettedAccess: false, allowance: personal(50, 10, 0, 0) },
-  plus: { label: "Plus", audience: "personal", platformModels: ["openai/gpt-*-mini", "openai/gpt-*-nano", "openai/gpt-5*", "*qwen3-coder*", "seyali-*"], ownProviders: false, vettedAccess: false, allowance: personal(1_000, 30, 10, 5) },
+  free: { label: "Free", audience: "personal", platformModels: ["openai/gpt-*-luna", "*qwen3-coder*", "seyali-lite*"], ownProviders: false, vettedAccess: false, allowance: personal(50, 10, 0, 0) },
+  plus: { label: "Plus", audience: "personal", platformModels: ["openai/gpt-*-luna", "openai/gpt-*-terra", "openai/gpt-*-sol", "openai/gpt-*-mini", "openai/gpt-*-nano", "*qwen3-coder*", "seyali-*"], ownProviders: false, vettedAccess: false, allowance: personal(1_000, 30, 10, 5) },
   pro: { label: "Pro", audience: "personal", platformModels: ["openai/*", "*qwen3-coder*", "seyali-*"], ownProviders: false, vettedAccess: false, allowance: personal(5_000, 60, 50, 25) },
   team: { label: "Team", audience: "team", platformModels: ["*"], ownProviders: false, vettedAccess: true, allowance: perMember(3_000, 60, 40, 20) },
   enterprise: { label: "Enterprise", audience: "team", platformModels: ["*"], ownProviders: true, vettedAccess: true, allowance: perMember(5_000, 120, 100, 50) },
