@@ -5,6 +5,7 @@ import { createMember, issueKey, type Member } from "../src/identity.ts"
 import { createProvider } from "../src/providers.ts"
 import type { ApnsRequest, ApnsResponse, ApnsTransport } from "../src/push.ts"
 import type { HandoffOptions } from "../src/handoff.ts"
+import type { GuardOptions } from "../src/guard.ts"
 import { createServices } from "../src/remote-sessions-api.ts"
 import { updateSettings } from "../src/settings.ts"
 
@@ -64,7 +65,7 @@ export function fakeNetwork() {
   return { calls, handlers, fetcher, upstreamCalls: () => calls.filter((call) => call.url.startsWith(UPSTREAM)) }
 }
 
-export type SetupOptions = { handoff?: HandoffOptions }
+export type SetupOptions = { handoff?: HandoffOptions; guard?: GuardOptions }
 
 export function setup(options: SetupOptions = {}) {
   const db = openDb(":memory:")
@@ -81,7 +82,7 @@ export function setup(options: SetupOptions = {}) {
     return apnsReplies.get(request.path.split("/").at(-1) ?? "") ?? { status: 200, reason: null }
   }
   const services = createServices(db, { now: clock.now, push: { transport, now: clock.now, onError: () => {} }, ...(options.handoff ? { handoff: options.handoff } : {}) })
-  const app = createApp(db, { fetcher: network.fetcher, services })
+  const app = createApp(db, { fetcher: network.fetcher, services, ...options.guard })
   const env = (ip: string) => ({ incoming: { socket: { remoteAddress: ip } } })
 
   const admin = async (method: string, path: string, body?: unknown, key = ownerKey, ip = "10.0.0.1") =>

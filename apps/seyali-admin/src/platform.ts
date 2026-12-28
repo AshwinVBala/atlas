@@ -65,6 +65,10 @@ const OverrideRow = z.object({ body: z.string(), updated_by: z.string(), updated
 export const CreditGrantRow = z.object({ id: z.string(), org_id: z.string(), month: z.string(), credits: z.number(), reason: z.string(), granted_by: z.string(), created_at: z.number() })
 export type CreditGrant = z.infer<typeof CreditGrantRow>
 const SAFETY_SECRET_KEY = "safety_identifier_secret"
+const PRIVACY_PAUSE_KEY = "privacy_layer_paused"
+export const PrivacyPauseSchema = z.object({ paused: z.boolean(), reason: z.string(), by: z.string(), at: z.number() })
+export type PrivacyPause = z.infer<typeof PrivacyPauseSchema>
+const NOT_PAUSED: PrivacyPause = { paused: false, reason: "", by: "", at: 0 }
 
 const PLATFORM_MIGRATIONS: readonly Migration[] = [
   `
@@ -400,6 +404,18 @@ export function openPlatform(config: PlatformConfig) {
     return one(StampRow, platformDb.prepare("SELECT value FROM settings WHERE key = ?").get(SAFETY_SECRET_KEY))?.value ?? ""
   }
 
+  const privacyPause = (): PrivacyPause => {
+    const stored = one(StampRow, platformDb.prepare("SELECT value FROM settings WHERE key = ?").get(PRIVACY_PAUSE_KEY))?.value
+    return stored ? PrivacyPauseSchema.parse(parseJson(stored)) : NOT_PAUSED
+  }
+  const setPrivacyPause = (paused: boolean, reason: string, actor: string) => {
+    const next: PrivacyPause = { paused, reason, by: actor, at: clock() }
+    platformDb.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(PRIVACY_PAUSE_KEY, JSON.stringify(next))
+    audit(platformDb, { actor, action: paused ? "platform.privacy_paused" : "platform.privacy_resumed", detail: { reason } })
+    return privacyPause()
+  }
+  const privacyHash = (orgId: string, value: string) => createHmac("sha256", safetySecret()).update(`prompt_cache_key\u0000${orgId}\u0000${value}`).digest("base64url")
+
   const tenantFor = (org: Organization): Tenant => {
     if (org.kind === "internal")
       return {
@@ -414,6 +430,8 @@ export function openPlatform(config: PlatformConfig) {
         allowance: () => null,
         extraCredits: () => 0,
         safetyIdentifier: () => undefined,
+        privacyPaused: () => privacyPause().paused,
+        privacyHash: (value) => privacyHash(org.id, value),
         credentialIssued: () => undefined,
         memberAdded: (member) => linkMembership(org.id, member),
         memberRemoved: (member) => unlinkMembership(org.id, member),
@@ -431,6 +449,8 @@ export function openPlatform(config: PlatformConfig) {
       allowance: () => effectiveAllowance(planOf(org.id), allowanceOverride(org.id)),
       extraCredits: (month) => creditGrants(org.id, month).reduce((total, grant) => total + grant.credits, 0),
       safetyIdentifier: (memberId) => createHmac("sha256", safetySecret()).update(`${org.id}\u0000${memberId}`).digest("hex"),
+      privacyPaused: () => privacyPause().paused,
+      privacyHash: (value) => privacyHash(org.id, value),
       credentialIssued: (hash, expiresAt) =>
         void platformDb.prepare("INSERT OR REPLACE INTO credential_routes (hash, org_id, expires_at, created_at) VALUES (?, ?, ?, ?)").run(hash, org.id, expiresAt, clock()),
       memberAdded: (member) => linkMembership(org.id, member),
@@ -680,6 +700,7 @@ export function openPlatform(config: PlatformConfig) {
     setAllowanceOverride,
     creditGrants,
     grantCredits,
+    privacy: { state: privacyPause, set: setPrivacyPause },
     onPurge: (hook: (orgId: string) => void) => void purgeHooks.push(hook),
     routeOf,
     users: { findByEmail: findUserByEmail, get: getUser, ensure: ensureUser, memberships, membershipOf, byFirebase, linkFirebase, byApple, linkApple, setAppleMail, markDeleted: markUserDeleted },

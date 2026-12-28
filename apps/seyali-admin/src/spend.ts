@@ -127,7 +127,7 @@ export interface UsageRecord {
   inputTokens: number
   outputTokens: number
   status: number
-  verdict: "allowed" | "blocked_dlp" | "blocked_policy" | "blocked_budget" | "blocked_network" | "redacted_dlp" | "upstream_error"
+  verdict: "allowed" | "blocked_dlp" | "blocked_policy" | "blocked_budget" | "blocked_network" | "redacted_dlp" | "upstream_error" | "blocked_privacy"
 }
 
 export function recordUsage(db: Db, record: UsageRecord) {

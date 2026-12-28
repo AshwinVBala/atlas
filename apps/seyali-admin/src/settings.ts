@@ -77,6 +77,12 @@ export const SettingsSchema = z.object({
         .default({ audit: true, usage: true, transcripts: false }),
     })
     .default({ url: null, secret: null, include: { audit: true, usage: true, transcripts: false } }),
+  privacy: z
+    .object({
+      hideDetails: z.boolean().default(true),
+      ownProviders: z.boolean().default(false),
+    })
+    .default({ hideDetails: true, ownProviders: false }),
   zeroDataRetention: z.boolean().default(false),
   zdrAllowRetainingModels: z.boolean().default(false),
   onlyZeroRetentionModels: z.boolean().default(false),

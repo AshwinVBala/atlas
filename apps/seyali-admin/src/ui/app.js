@@ -787,6 +787,31 @@ function customerDataSection() {
   )
 }
 
+function privacySection(s) {
+  const owner = can("owners.manage")
+  const org = state.organization
+  const ownShown = Boolean(org && org.kind !== "internal" && org.ownProviders)
+  const details = el("input", { type: "checkbox", checked: s.privacy.hideDetails, disabled: !owner })
+  const own = el("input", { type: "checkbox", checked: s.privacy.ownProviders, disabled: !owner })
+  return [
+    el("h2", {}, "Private details sent to outside models"),
+    org && org.privacyPaused ? el("div", { class: "notice warn" }, "ParaFrames has paused this for every organization while it fixes a problem. Until it is back on, requests go to outside models as written.") : null,
+    el("p", { class: "muted" }, "Before a request goes to an outside model such as OpenAI's, Seyali replaces the details it finds with stand-ins, and puts the real details back in the reply. Models that keep nothing get requests as written. Detection can miss things, and images and files go out as they are."),
+    field("Passwords and keys", el("p", {}, "Always hidden.")),
+    field("Personal details", el("div", {},
+      el("label", { class: "row" }, details, "Also hide personal details, teammates' names and internal addresses"),
+      el("p", { class: "muted" }, "On by default: email addresses, phone numbers, card numbers, Social Security numbers, IBANs, the user name in home folder paths, the full names of your organization's members, private IP addresses and internal host names."),
+    )),
+    ownShown ? field("Your own model providers", el("div", {},
+      el("label", { class: "row" }, own, "Also hide them before requests go to your own model providers"),
+      el("p", { class: "muted" }, "Off by default, because your contract with those providers applies."),
+    )) : null,
+    owner
+      ? el("button", { onclick: () => act(() => api("PATCH", "/settings", { privacy: { hideDetails: details.checked, ...(ownShown ? { ownProviders: own.checked } : {}) } }), details.checked ? "Personal details hidden" : "Only passwords and keys hidden") }, "Save")
+      : el("p", { class: "muted" }, "Only owners change this, and the audit log records each change."),
+  ]
+}
+
 async function data(main) {
   add(main, customerDataSection())
   const s = await api("GET", "/settings")
@@ -814,6 +839,7 @@ async function data(main) {
     )),
     field("Keep transcripts (days)", transcripts), field("Keep usage records (days)", usageDays), field("Keep audit log (days, 180 or more)", auditDays),
     editable ? el("div", { class: "row" }, el("button", { class: "primary", onclick: () => act(() => api("PATCH", "/settings", { zeroDataRetention: zero.checked, retentionDays: { transcripts: Number(transcripts.value), usage: Number(usageDays.value), audit: Number(auditDays.value) } }), "Retention saved") }, "Save retention"), el("button", { onclick: () => act(() => api("POST", "/compliance/retention/run"), "Retention applied") }, "Apply retention now")) : null,
+    privacySection(s),
     fixed("collaboration") ? null : [
       el("h2", {}, "Connectors"),
       el("p", { class: "muted" }, "Remote connectors (MCP servers) can only reach hosts built into Seyali. List domains here to narrow that further; leave it empty to allow every built-in host. Connectors on the member's own computer are not affected."),
@@ -1613,9 +1639,22 @@ async function customersPage(main) {
   )
 }
 
+function privacySwitch(privacy) {
+  const toggle = () => {
+    const reason = prompt(privacy.paused ? "Why are you turning hiding back on?" : "Why are you pausing hiding for every organization? Requests then go to outside models as written.")
+    if (reason) void act(() => staffApi("PUT", "/privacy", { paused: !privacy.paused, reason }), privacy.paused ? "Hiding is back on" : "Hiding is paused")
+  }
+  return el("div", { class: privacy.paused ? "notice warn" : "notice" },
+    el("b", {}, privacy.paused ? "Hiding private details is paused for every organization." : "Hiding private details is on."),
+    el("p", { class: "muted" }, privacy.paused ? `Paused by ${privacy.by}: ${privacy.reason}` : "Guard replaces secrets and personal details with stand-ins before requests go to models that keep data. Pause it only in an emergency; the platform audit records each change."),
+    el("button", { class: privacy.paused ? "primary" : "danger", onclick: toggle }, privacy.paused ? "Turn hiding back on" : "Pause hiding"),
+  )
+}
+
 async function platformModelsPage(main) {
-  const [{ providers }, { models, failures }] = await Promise.all([staffApi("GET", "/providers"), staffApi("GET", "/providers/catalog")])
+  const [{ providers }, { models, failures }, { privacy }] = await Promise.all([staffApi("GET", "/providers"), staffApi("GET", "/providers/catalog"), staffApi("GET", "/privacy")])
   add(main,
+    privacySwitch(privacy),
     el("p", { class: "muted" }, "Model providers offered to customer organizations through Seyali Guard. Customers see the models, never these names, addresses, keys or failures. Each plan offers only the models its rules allow. ParaFrames' own providers are on the Model providers page."),
     el("table", {},
       el("tr", {}, ["Provider", "Endpoint", "Prefix", "Models", "Keeps requests", "State", ""].map((h) => el("th", {}, h))),

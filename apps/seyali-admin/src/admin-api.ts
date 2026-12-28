@@ -84,6 +84,7 @@ const SETTINGS_PERMISSION: Record<string, Permission> = {
   modelPrices: "spend.manage",
   zeroDataRetention: "retention.manage",
   zdrAllowRetainingModels: "owners.manage",
+  privacy: "owners.manage",
   onlyZeroRetentionModels: "retention.manage",
   retentionDays: "retention.manage",
   collaboration: "settings.manage",
@@ -150,7 +151,7 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
     return c.json({
       member,
       permissions: [...permissionsOf(db, member)],
-      organization: { id: orgIdOf(db), kind: tenant?.kind ?? "internal", plan: tenant?.plan() ?? null, locked: tenant?.lockedSettings() ?? [], ownProviders: outboundAllowed(db) },
+      organization: { id: orgIdOf(db), kind: tenant?.kind ?? "internal", plan: tenant?.plan() ?? null, locked: tenant?.lockedSettings() ?? [], ownProviders: outboundAllowed(db), privacyPaused: tenant?.privacyPaused() ?? false },
       capabilities: cyberCapabilities(db, member),
     })
   })
@@ -193,6 +194,8 @@ export function adminRoutes(db: Db, services: Services, fetcher: typeof fetch = 
     if (before.zdrAllowRetainingModels !== next.zdrAllowRetainingModels)
       log(c, next.zdrAllowRetainingModels ? "zdr.exception_granted" : "zdr.exception_removed", "org", { via: "console", scope: "organization" })
     if (before.onlyZeroRetentionModels !== next.onlyZeroRetentionModels) log(c, "zdr.zero_retention_models_only", "org", { on: next.onlyZeroRetentionModels })
+    if (before.privacy.hideDetails !== next.privacy.hideDetails) log(c, next.privacy.hideDetails ? "privacy.details_hidden" : "privacy.details_not_hidden", "org", { secretsHidden: true })
+    if (before.privacy.ownProviders !== next.privacy.ownProviders) log(c, next.privacy.ownProviders ? "privacy.own_providers_on" : "privacy.own_providers_off", "org", {})
     return c.json(redactSettings(next))
   })
 

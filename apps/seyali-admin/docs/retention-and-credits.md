@@ -83,6 +83,146 @@ Guard also removes `service_tier` from every request to a platform provider. Cre
 price, and OpenAI's faster tiers cost more than that, so a customer can't pick one on ParaFrames' account. An
 Enterprise organization's own providers and the internal organization's providers keep the tier they ask for.
 
+## Private details sent to outside models
+
+Before Guard sends a request to a model provider that keeps requests, it replaces the secrets and personal details
+it finds with stand-ins, and puts the real values back in the reply. The member sees normal text, and the provider
+gets only the stand-ins. This is a placeholder layer built on patterns, so it misses what the patterns don't cover.
+It changes nothing about retention: those models are still "Kept by the model provider for up to 30 days", and
+organizations with zero data retention still can't use them unless an owner allowed it.
+
+### Where it applies
+
+| Provider | Hiding |
+|---|---|
+| A platform provider whose retention isn't `none`, OpenAI and any provider added later included | On |
+| The internal organization's providers whose retention isn't `none` | On |
+| Any provider with `retention.kind` `none`, such as a model server on loopback | Off: the request goes out byte for byte as before |
+| An Enterprise organization's own providers | Off by default, because its own contract applies. Owners turn it on. |
+
+Guard does this after the DLP check, routing, the retention check and abuse attribution, and before it builds the
+provider's request. It works on a copy: the organization's transcript and an Enterprise DLP service see the real
+text.
+
+### What it hides
+
+- **Secrets, always:** private key blocks (PEM); API keys and tokens in known formats (`sk-`, GitHub `ghp_`, `gho_`,
+  `ghu_`, `ghs_`, `ghr_` and `github_pat_`, AWS access key IDs, Slack `xox` and `xapp-`, Google `AIza`, Stripe
+  `sk_` and `rk_` live and test keys and `whsec_`); JWTs; `Bearer` values; `Authorization` header values; the
+  password in `scheme://user:password@host`; and literal values assigned to names ending in `password`, `passwd`,
+  `secret`, `token`, `api_key`, `apikey`, `access_key`, `secret_key`, `private_key` or `client_secret`, in .env
+  files, JSON, YAML and code. A bare word in code, such as `token = getToken` or `apiKey: config.apiKey`, is read
+  as a variable and left alone; on a line of its own in a .env or YAML file it is hidden. A secret found once is
+  hidden everywhere else it appears in the request.
+- **Personal details:** email addresses; phone numbers in international (`+44 20 7946 0958`) and North American
+  (`(415) 555-0100`) form; payment card numbers that pass the Luhn check; US Social Security numbers written
+  `123-45-6789`; IBANs that pass their checksum; the user name in `/Users/<name>`, `/home/<name>` and
+  `C:\Users\<name>`.
+- **Names:** the full names (two words or more) of the organization's own members, from its own member list. Guard
+  never guesses other names, and never uses one organization's members for another.
+- **Internal network:** private IPv4 addresses (10/8, 172.16/12, 192.168/16, 100.64/10), IPv6 addresses in
+  fc00::/7 and fe80::/10, and host names ending in `.internal`, `.local`, `.corp` or `.lan`.
+
+It leaves alone commit hashes, UUIDs, `localhost`, `127.0.0.1`, addresses at `example.com`, `example.org`,
+`example.net` and the `.example`, `.test`, `.invalid` and `.localhost` domains, references such as
+`process.env.KEY`, `${KEY}`, `$KEY` and `{{ secrets.KEY }}`, tool names and JSON keys. A string is never hidden
+only because it looks random.
+
+### Which parts of a request
+
+- Text in every message role, as a string or as content parts, the system prompt and tool results included.
+- Tool call arguments: Guard parses the JSON, changes only string values and writes valid JSON back.
+- Tool descriptions, the descriptions, titles, enums, defaults and examples in tool schemas and in
+  `response_format` (string values only, never keys), message `name` fields and file names.
+- `metadata` is dropped. `prompt_cache_key` is replaced with an HMAC-SHA256 of the organization id and the key,
+  with the platform secret used for abuse attribution, so caching still works and the provider never sees the
+  original. On the chat path a `store` the client sent is removed; the Responses path always sends
+  `store: false`.
+- Images, PDFs, audio and other files go out unchanged in this version, and so does base64 media data inside
+  text.
+
+### Stand-ins
+
+A stand-in is `SEYALI_<TYPE>_<four digits>`, such as `SEYALI_EMAIL_0001`: letters, digits and underscores, fixed
+width, so it survives quoting and no stand-in is the start of another. The types are `SECRET`, `EMAIL`, `PHONE`,
+`CARD`, `SSN`, `IBAN`, `USER`, `NAME`, `IP`, `HOST` and `PLACEHOLDER`. The same value gets the same stand-in
+throughout a request, numbered in order of first appearance through the messages, then the tools. A later turn of
+the conversation sends the same earlier messages, so they get the same stand-ins and the provider's prompt cache
+keeps working. Text that already looks like a stand-in is treated as a value and gets a `PLACEHOLDER` stand-in of
+its own. A request with more than 9,999 values of one type is refused.
+
+When anything was replaced, Guard adds one short system message first, telling the model the stand-ins are real
+values and must be copied exactly.
+
+The table from stand-ins to real values lives in memory for that one request. It is never written to the database,
+logs, audit entries or errors.
+
+### Replies
+
+Guard puts the real values back in the content, refusals, reasoning text and tool call arguments, where each value
+is escaped for JSON. In a stream it does this after the reply is translated to chat chunks and before usage and
+the transcript are recorded. A stand-in can arrive split across chunks, so Guard holds back only a tail that could
+be the start of one, separately for each text field and each tool call, and sends what it held before the finish
+chunk. Keepalives pass through.
+
+A stand-in the model changed, such as `seyali_email_0001` or `SEYALI_EMAIL_00012`, or one that wasn't in the
+request, is left as it came and counted. The count, with no values, goes to the platform audit
+(`guard.privacy_unmatched`; the internal organization's own audit log for its requests).
+
+### The response header
+
+Each response to a request the layer covered carries `x-seyali-redactions` with the number of distinct values
+hidden by type, such as `x-seyali-redactions: email=2,secret=1`, or `none` when nothing was found. Requests the
+layer doesn't cover have no header. The apps can show the counts later; Guard keeps no other record of them.
+
+### The switches
+
+- **Secrets** are always hidden.
+- **Personal details** (`privacy.hideDetails` in the organization's settings, on by default): an owner, or the
+  person on a personal plan, turns off hiding of personal details, names and internal network addresses under
+  **Data & compliance › Private details sent to outside models** or with
+  `PATCH /api/v1/settings { "privacy": { "hideDetails": false } }`. It needs `owners.manage`. The audit log records
+  `privacy.details_not_hidden` and `privacy.details_hidden`.
+- **Own providers** (`privacy.ownProviders`, off by default): an Enterprise organization's owner turns hiding on for
+  the organization's own providers. The audit log records `privacy.own_providers_on` and
+  `privacy.own_providers_off`.
+- **Emergency pause** for staff with `platform.manage`: **Platform models › Pause hiding**, or
+  `PUT /staff/api/privacy { "paused": true, "reason": "..." }` on the internal host (`GET /staff/api/privacy` reads
+  it). It turns the whole layer off for every organization, the internal one included, and requests go out as they
+  did before the layer existed. The platform audit records `platform.privacy_paused` and
+  `platform.privacy_resumed`, and customer consoles show that it is paused. A console run for one organization,
+  without the platform, has no pause.
+
+### When something goes wrong
+
+Detection runs in a pool of worker threads (up to four), so one customer's long or hostile text never stalls Guard
+for everyone. Each check has 2 seconds; past that the worker is stopped and replaced. The patterns are written to
+run in linear time: each one starts only at the beginning of a run of characters and has bounded repeats, and the
+values found once are searched for everywhere else with a single pass. Base64 media data is skipped.
+
+If detection fails or runs out of time, Guard sends nothing to the provider. It answers 503 with code
+`privacy_check_failed`:
+
+> Seyali couldn't check this request for private details, so it wasn't sent. Try again in a moment. If it keeps
+> happening, send a shorter request or contact support.
+
+It releases the credit hold, records the request with the verdict `blocked_privacy`, and writes
+`guard.privacy_check_failed` with only the reason to the platform audit. It never sends the original text instead.
+If putting the real values back fails, the reply ends with the usual plain error.
+
+Measured on a development container, the layer adds about 1 to 3 ms to a normal request, about 30 ms to a 500 KB
+request and about 55 ms to a 500 KB request crafted to slow the patterns down.
+
+### Draft wording for the owner to approve, not yet shown to customers
+
+> When you use an outside model such as OpenAI's, Seyali looks for passwords, keys, email addresses, phone numbers
+> and your teammates' full names, and replaces the ones it finds with stand-ins before your request leaves our
+> server. The real details go back into the reply. Detection can miss things, so don't rely on it for anything that
+> must never leave. The rest of your request still goes to the provider, including your code, other people's
+> names, images and files, along with an anonymous ID for your account. OpenAI says it keeps API requests for up to
+> 30 days to check for abuse, and longer if the law requires it or it's needed to prevent harm. Seyali's own server
+> still handles your real text.
+
 ## Credits
 
 ### Prices

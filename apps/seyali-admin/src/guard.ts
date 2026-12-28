@@ -23,6 +23,7 @@ import { clientIp, type NodeBindings } from "./http.ts"
 import { formatBytes } from "./media-placeholders.ts"
 import { noteGrantUse } from "./cyber-grants.ts"
 import { COMMIT_AFTER_MS, keepResponseAlive, KEEPALIVE_EVERY_MS } from "./keepalive.ts"
+import { cacheKeyHasher, memberNames, PRIVACY_FAILED, PRIVACY_TIMEOUT_MS, PrivacyCheckError, privacyLog, privacyPlan, protectRequest, redactionHeader, REDACTIONS_HEADER, restoreReply, restoringStream, workerDetector, type Detector, type Tally, type Vault } from "./privacy.ts"
 
 const MAX_BODY_BYTES = 32 * 1024 * 1024
 const TOO_LARGE = `The request is larger than the ${formatBytes(MAX_BODY_BYTES)} Seyali Guard accepts. Send fewer or smaller images or files, or start a new session.`
@@ -31,10 +32,13 @@ export interface GuardOptions {
   fetcher?: typeof fetch
   keepaliveMs?: number
   commitAfterMs?: number
+  privacy?: { detector?: Detector; timeoutMs?: number }
 }
 
 export function guardRoutes(db: Db, options: GuardOptions = {}) {
   const fetcher = options.fetcher ?? fetch
+  const detector = options.privacy?.detector ?? workerDetector
+  const privacyTimeoutMs = options.privacy?.timeoutMs ?? PRIVACY_TIMEOUT_MS
   const app = new Hono<GuardEnv>()
 
   app.use("*", async (c, next) => {
@@ -157,9 +161,27 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
     const holdId = admission.holdId
     const stream = body.stream === true
     if (stream) body.stream_options = { ...record(body.stream_options), include_usage: true }
+    const ids: Record<string, string> = { "x-seyali-request-id": requestId }
+    const plan = privacyPlan(db, target.provider, settings)
+    let outgoing = body
+    let vault: Vault | undefined
+    const tally: Tally = { unmatched: 0 }
+    if (plan) {
+      try {
+        outgoing = structuredClone(body)
+        const shielded = await protectRequest(outgoing, { personal: plan.personal, names: plan.personal ? memberNames(db) : [], detector, timeoutMs: privacyTimeoutMs, cacheKey: cacheKeyHasher(db) })
+        vault = shielded.vault
+        ids[REDACTIONS_HEADER] = redactionHeader(shielded.counts)
+      } catch (failure) {
+        release(db, holdId)
+        recordRefusal(db, auth, model, c, 503, "blocked_privacy")
+        privacyLog(db, "guard.privacy_check_failed", { requestId, model, reason: failure instanceof PrivacyCheckError ? failure.message : "unexpected error" })
+        return error(c, 503, "privacy_check_failed", PRIVACY_FAILED, ids)
+      }
+    }
     let request: UpstreamRequest
     try {
-      request = upstreamRequest(target.provider, body, target.upstream)
+      request = upstreamRequest(target.provider, outgoing, target.upstream)
     } catch (failure) {
       release(db, holdId)
       if (!(failure instanceof ResponsesTranslationError)) throw failure
@@ -173,7 +195,7 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
     const unreachable = (failure: unknown) => {
       release(db, holdId)
       recordRefusal(db, auth, model, c, 502, "upstream_error")
-      const headers = { "x-seyali-request-id": requestId }
+      const headers = { ...ids }
       if (failure instanceof EgressError) {
         logEgressRefusal(db, failure, { requestId, model, providerId: target.provider.id })
         return error(c, 502, "provider_unavailable", REFUSED_ADDRESS, headers)
@@ -185,7 +207,7 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
       return error(c, 502, "provider_unavailable", failure instanceof Error ? failure.message : `${target.provider.name} could not be reached`, headers)
     }
     const handle = async (upstream: Response): Promise<Response> => {
-      const headers = new Headers({ "x-seyali-request-id": requestId })
+      const headers = new Headers(ids)
       if (soft.length) headers.set("x-seyali-budget-warning", soft.map((state) => `${state.budget.scope_type}:${state.budget.period}`).join(","))
       if (admission.percent !== null) {
         headers.set("x-seyali-credits-warning", String(admission.percent))
@@ -201,6 +223,7 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
       }
 
       const finish = (usage: { input: number; output: number }, text: string) => {
+        if (tally.unmatched) privacyLog(db, "guard.privacy_unmatched", { requestId, model, count: tally.unmatched })
         const { id } = recordUsage(db, { member: auth.member, model, client: client(c), inputTokens: usage.input, outputTokens: usage.output, status: 200, verdict })
         settle(db, holdId, { member: auth.member, model, price, inputTokens: usage.input, outputTokens: usage.output, usageId: id })
         storeTranscript(db, { usageId: id, member: auth.member, model, request: body, response: text })
@@ -217,7 +240,7 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
           release(db, holdId)
           recordRefusal(db, auth, model, c, 502, "upstream_error")
           if (platformTarget) report({ status: 502, message: "The reply was not JSON" })
-          return error(c, 502, "bad_upstream_reply", platformTarget ? plainUpstreamMessage(model, 502) : "The model endpoint sent a reply that is not JSON", { "x-seyali-request-id": requestId })
+          return error(c, 502, "bad_upstream_reply", platformTarget ? plainUpstreamMessage(model, 502) : "The model endpoint sent a reply that is not JSON", ids)
         }
         if (request.api === "responses") {
           const translated = fromResponsesResponse(reply, target.upstream)
@@ -225,9 +248,19 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
             release(db, holdId)
             recordRefusal(db, auth, model, c, 502, "upstream_error")
             if (platformTarget) report({ status: 502, message: zeroDataRetention ? null : scrubbed(translated.message) })
-            return error(c, 502, "bad_upstream_reply", platformTarget ? plainUpstreamMessage(model, 502) : translated.message, { "x-seyali-request-id": requestId })
+            return error(c, 502, "bad_upstream_reply", platformTarget ? plainUpstreamMessage(model, 502) : translated.message, ids)
           }
           reply = translated.completion
+        }
+        if (vault) {
+          try {
+            restoreReply(reply, vault, tally)
+          } catch {
+            release(db, holdId)
+            recordRefusal(db, auth, model, c, 502, "upstream_error")
+            privacyLog(db, "guard.privacy_restore_failed", { requestId, model })
+            return error(c, 502, "bad_upstream_reply", plainUpstreamMessage(model, 502), ids)
+          }
         }
         finish(usageOf(reply), replyText(reply))
         headers.set("content-type", "application/json")
@@ -237,11 +270,12 @@ export function guardRoutes(db: Db, options: GuardOptions = {}) {
       headers.set("cache-control", "no-cache")
       const collector = sseCollector(finish)
       const translated = request.api === "responses" ? upstream.body?.pipeThrough(chatStreamFromResponses({ model: target.upstream, includeUsage: true })) : upstream.body
-      const events = translated && platformTarget ? plainStream(translated, model, report, zeroDataRetention) : translated
+      const plain = translated && platformTarget ? plainStream(translated, model, report, zeroDataRetention) : translated
+      const events = plain && vault ? plain.pipeThrough(restoringStream(vault, tally, () => `data: ${plainErrorBody(model, 502)}\n\ndata: [DONE]\n\n`)) : plain
       headers.set("content-type", request.api === "responses" ? "text/event-stream" : (upstream.headers.get("content-type") ?? "text/event-stream"))
       return new Response(events?.pipeThrough(collector) ?? null, { status: 200, headers })
     }
-    const headers = new Headers({ "x-seyali-request-id": requestId })
+    const headers = new Headers(ids)
     const pending = (async () => {
       const providerAuth = await providerHeaders(target.provider, send)
       return send(request.url, { method: "POST", headers: { ...providerAuth, "content-type": "application/json" }, body: JSON.stringify(request.body) })

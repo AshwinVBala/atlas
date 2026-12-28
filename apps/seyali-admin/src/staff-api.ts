@@ -210,6 +210,12 @@ export function staffRoutes(platform: Platform, options: { fetcher?: typeof fetc
     }
   })
 
+  app.get("/privacy", can("platform.manage"), (c) => c.json({ privacy: platform.privacy.state() }))
+  app.put("/privacy", can("platform.manage"), async (c) => {
+    const input = z.object({ paused: z.boolean(), reason: z.string().trim().min(1).max(500) }).parse(await c.req.json())
+    return c.json({ privacy: platform.privacy.set(input.paused, input.reason, c.get("auth").member.email) })
+  })
+
   app.get("/audit", can("platform.manage"), (c) => {
     const since = Number(c.req.query("since") ?? 0)
     const after = Number(c.req.query("after") ?? 0)

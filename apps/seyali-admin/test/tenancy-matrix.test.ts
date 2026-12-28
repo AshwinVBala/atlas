@@ -549,6 +549,7 @@ test("the public host never reaches the staff area or the internal organization"
   const staff = staffRoutes(t.platform)
   const staffPaths = routesOf(staff).map((route) => ({ method: route.method, path: `/staff/api${route.path.replace(/:[A-Za-z]+/g, a.org.id).replace(/\*/g, "applications")}` }))
   assert.ok(staffPaths.length >= 10)
+  assert.ok(["GET", "PUT"].every((method) => staffPaths.some((route) => route.method === method && route.path === "/staff/api/privacy")), "the privacy pause is a staff-only route")
   for (const { method, path } of [...staffPaths, { method: "GET", path: "/staff" }, { method: "GET", path: "/staff/" }]) {
     for (const credential of [{ bearer: t.staffKey }, { cookie: issueKey(t.internalDb, { memberId: t.owner?.id ?? "", kind: "session", name: "web" }).secret }, { bearer: a.credentials.admin }, {}]) {
       const result = await t.publicCall(method, path, { ...credential, body: {} })

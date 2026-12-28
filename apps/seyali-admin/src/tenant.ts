@@ -21,6 +21,8 @@ export interface Tenant {
   allowance(): Allowance | null
   extraCredits(month: string): number
   safetyIdentifier(memberId: string): string | undefined
+  privacyPaused(): boolean
+  privacyHash(value: string): string
   credentialIssued(hash: string, expiresAt: number | null): void
   memberAdded(member: Member): void
   memberRemoved(member: Member): void
