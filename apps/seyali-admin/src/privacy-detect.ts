@@ -31,17 +31,24 @@ const NAME = KINDS.indexOf("name")
 
 export interface DetectRequest {
   segments: string[]
+  keys?: string[]
   personal: boolean
   names: string[]
 }
 
 export function parseDetectRequest(value: unknown): DetectRequest | undefined {
   if (!isRecord(value)) return undefined
-  const { segments, personal, names } = value
+  const { segments, keys, personal, names } = value
   if (!Array.isArray(segments) || !segments.every((item) => typeof item === "string")) return undefined
   if (!Array.isArray(names) || !names.every((item) => typeof item === "string")) return undefined
+  if (keys !== undefined && (!Array.isArray(keys) || keys.length !== segments.length || !keys.every((item) => typeof item === "string"))) return undefined
   if (typeof personal !== "boolean") return undefined
-  return { segments: segments.filter((item) => typeof item === "string"), personal, names: names.filter((item) => typeof item === "string") }
+  return {
+    segments: segments.filter((item) => typeof item === "string"),
+    keys: Array.isArray(keys) ? keys.filter((item) => typeof item === "string") : undefined,
+    personal,
+    names: names.filter((item) => typeof item === "string"),
+  }
 }
 
 interface Span {
@@ -89,14 +96,34 @@ const TOKENS: { pattern: RegExp; digit: boolean }[] = [
   { pattern: /(?<![\w-])AIza[0-9A-Za-z_-]{35}(?![\w-])/g, digit: false },
   { pattern: /(?<![\w-])(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,250}(?![\w-])/g, digit: false },
   { pattern: /(?<![\w-])whsec_[A-Za-z0-9]{20,250}(?![\w-])/g, digit: false },
+  { pattern: /(?<![\w-])sey_[A-Za-z0-9_-]{40,64}(?![\w-])/g, digit: false },
+  { pattern: /(?<![\w-])glpat-[A-Za-z0-9_-]{20,250}(?:\.[A-Za-z0-9_-]{2,250}){0,4}(?![\w-])/g, digit: false },
+  { pattern: /(?<![\w-])npm_[A-Za-z0-9]{36}(?![\w-])/g, digit: false },
+  { pattern: /(?<![\w-])hf_[A-Za-z0-9]{30,40}(?![\w-])/g, digit: false },
   { pattern: /(?<![\w-])eyJ[A-Za-z0-9_-]{8,4000}\.eyJ[A-Za-z0-9_-]{8,8000}\.[A-Za-z0-9_-]{0,4000}(?![\w-])/g, digit: false },
 ]
 
 const BEARER = /(?<![\w-])bearer[ \t]{1,4}([A-Za-z0-9._~+/-]{12,4000}=*)/dgi
-const AUTHORIZATION = /(?<![\w-])(?:proxy-)?authorization["']?[ \t]{0,4}[:=][ \t]{0,4}["']?(?:(?:bearer|basic|token|digest|bot|apikey|key)[ \t]{1,4})?([^\s"'\\,;]{6,4000})/dgi
+const AUTHORIZATION = /(?<![\w-])(?:proxy-)?authorization(?:\\?["'])?[ \t]{0,4}[:=][ \t]{0,4}(?:\\?["'])?(?:(?:bearer|basic|token|digest|bot|apikey|key)[ \t]{1,4})?([^\s"'\\,;]{6,4000})/dgi
 const URL_PASSWORD = /(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]{1,30}:\/\/[^\s:/@"'<>]{0,256}:([^\s/@"'<>]{1,512})@/dg
-const ASSIGNMENT =
-  /(?<![A-Za-z0-9_$.-])["']?([A-Za-z0-9_.-]{0,40}?(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|secret[_-]?key))["']?([ \t]{0,4}(?::=|=>|=|:)[ \t]{0,4})(?:"((?:[^"\\\r\n]|\\.){1,1024})"|'((?:[^'\\\r\n]|\\.){1,1024})'|`([^`\\\r\n]{1,1024})`|([^\s"'`,;&{}()[\]<>]{1,256}))/dgi
+const SECRET_WORDS = String.raw`password|passwd|passphrase|pwd|[_.-]pass|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|secret[_-]?key(?:[_-]?base)?`
+const QUOTED = String.raw`"((?:[^"\\\r\n]|\\.){1,1024})"|'((?:[^'\\\r\n]|\\.){1,1024})'`
+const ESCAPED = String.raw`\\"((?:[^"\\\r\n]|\\\\(?:[^"\\\r\n]|\\"|\\\\)){1,1024})\\"`
+const ASSIGNMENT = new RegExp(
+  String.raw`(?<![A-Za-z0-9_$.-])(?:\\?["'])?([A-Za-z0-9_.-]{0,40}?(?:${SECRET_WORDS}))(?:\\?["'])?([ \t]{0,4}(?::=|=>|=|:)[ \t]{0,4})(?:${QUOTED}|${ESCAPED}|` +
+    String.raw`\x60([^\x60\\\r\n]{1,1024})\x60|([^\s"'\x60,;&{}()[\]<>]{1,256}))`,
+  "dgi",
+)
+const FLAG = new RegExp(String.raw`(?<![\w-])--?([\w-]{0,40}?(?:${SECRET_WORDS}))(=|[ \t]{1,4})(?:${QUOTED}|([^\s"'\x60;&|<>(){}[\],-][^\s"'\x60;&|<>(){}[\],]{0,255}))`, "dgi")
+const SECRET_NAME = new RegExp(String.raw`^[A-Za-z0-9_. -]{0,60}?(?:${SECRET_WORDS})$`, "i")
+const AUTHORIZATION_NAME = /^(?:proxy-)?authorization$/i
+const AUTHORIZATION_SCHEME = /^(?:bearer|basic|token|digest|bot|apikey|key)[ \t]{1,4}/i
+const DIRECTORY_NAMES = new Set(["PWD", "OLDPWD"])
+const FLAG_WORDS = new Set(["flag", "option", "options", "argument", "arg", "parameter", "param", "value", "field", "is", "was", "and", "or", "with", "for", "from", "the", "when", "if", "instead", "only", "on", "in", "of", "as"])
+
+function secretName(key: string) {
+  return key.length <= 100 && !DIRECTORY_NAMES.has(key) && SECRET_NAME.test(key)
+}
 
 const SCHEMES = new Set(["bearer", "basic", "token", "digest", "bot", "apikey", "key"])
 const KEYWORDS = new Set([
@@ -191,15 +218,36 @@ function secrets(text: string, add: (start: number, end: number, kind: number) =
   for (const match of text.matchAll(ASSIGNMENT)) {
     const key = match[1] ?? ""
     const separator = match[2] ?? ""
-    for (const group of [3, 4, 5, 6]) {
+    if (DIRECTORY_NAMES.has(key)) continue
+    for (const group of [3, 4, 5, 6, 7]) {
       const range = match.indices?.[group]
       const value = match[group]
       if (!range || value === undefined) continue
       const ownLine = startsLine(text, match.index) && endsLine(text, range[1])
-      if (assignedSecret({ value, quoted: group !== 6, key, separator, ownLine })) add(range[0], range[1], SECRET)
+      if (assignedSecret({ value, quoted: group !== 7, key, separator, ownLine })) add(range[0], range[1], SECRET)
       break
     }
   }
+  for (const match of text.matchAll(FLAG)) {
+    for (const group of [3, 4, 5]) {
+      const range = match.indices?.[group]
+      const value = match[group]
+      if (!range || value === undefined) continue
+      const prose = group === 5 && match[2] !== "=" && FLAG_WORDS.has(value.toLowerCase())
+      if (!prose && !referenceOrPlaceholder(value)) add(range[0], range[1], SECRET)
+      break
+    }
+  }
+}
+
+function keyedSecret(text: string, key: string, add: (start: number, end: number, kind: number) => void) {
+  const authorization = AUTHORIZATION_NAME.test(key)
+  if (!authorization && !secretName(key)) return
+  const start = text.length - text.trimStart().length
+  const end = text.trimEnd().length
+  const from = authorization ? start + (AUTHORIZATION_SCHEME.exec(text.slice(start, end))?.[0].length ?? 0) : start
+  const value = text.slice(from, end)
+  if (end > from && !SCHEMES.has(value.toLowerCase()) && !referenceOrPlaceholder(value)) add(from, end, SECRET)
 }
 
 const EMAIL_PATTERN = /(?<![A-Za-z0-9._%+-])([A-Za-z0-9._%+-]{1,64})@((?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,24})(?![A-Za-z0-9-])/g
@@ -330,22 +378,39 @@ function personal(text: string, add: (start: number, end: number, kind: number) 
 
 const WORD = /[\p{L}\p{M}][\p{L}\p{M}'\u2019-]*/gu
 const GAP = /^[ \t]{1,3}$/
+const GAP_AFTER_INITIAL = /^\.?[ \t]{1,3}$/
+const POSSESSIVE_LONGEST = 4
+const APOSTROPHES = new Set(["'", "\u2019"])
+
+function withoutPossessive(word: string) {
+  let end = word.length
+  while (end > 0 && APOSTROPHES.has(word[end - 1] ?? "")) end--
+  if (end >= 2 && (word[end - 1] === "s" || word[end - 1] === "S") && APOSTROPHES.has(word[end - 2] ?? "")) end -= 2
+  return word.slice(0, end)
+}
 
 export type NameIndex = Map<string, string[][]>
+
+const normalWord = (word: string) => word.toLowerCase().replaceAll("\u2019", "'")
 
 export function nameIndex(names: readonly string[]): NameIndex {
   const index: NameIndex = new Map()
   const seen = new Set<string>()
-  for (const name of names) {
-    const tokens = [...name.matchAll(WORD)].map((match) => match[0].toLowerCase())
-    if (tokens.length < 2 || tokens.some((token) => token.length < 2)) continue
+  const keep = (tokens: string[]) => {
     const key = tokens.join(" ")
-    if (seen.has(key)) continue
+    if (seen.has(key)) return
     seen.add(key)
     const first = tokens[0] ?? ""
     const list = index.get(first) ?? []
     list.push(tokens)
     index.set(first, list)
+  }
+  for (const name of names) {
+    const tokens = [...name.matchAll(WORD)].map((match) => normalWord(match[0]))
+    const full = tokens.filter((token) => token.length >= 2)
+    if (full.length < 2 || (tokens[0]?.length ?? 0) < 2 || (tokens.at(-1)?.length ?? 0) < 2) continue
+    keep(tokens)
+    if (full.length !== tokens.length) keep(full)
   }
   for (const list of index.values()) list.sort((left, right) => right.length - left.length)
   return index
@@ -353,7 +418,7 @@ export function nameIndex(names: readonly string[]): NameIndex {
 
 function memberNames(text: string, index: NameIndex, add: (start: number, end: number, kind: number) => void) {
   if (!index.size) return
-  const words = [...text.matchAll(WORD)].map((match) => ({ start: match.index, end: match.index + match[0].length, lower: match[0].toLowerCase() }))
+  const words = [...text.matchAll(WORD)].map((match) => ({ start: match.index, end: match.index + match[0].length, text: match[0], lower: normalWord(match[0]) }))
   for (let at = 0; at < words.length; at++) {
     const word = words[at]
     if (!word) continue
@@ -361,14 +426,19 @@ function memberNames(text: string, index: NameIndex, add: (start: number, end: n
     if (!candidates) continue
     for (const tokens of candidates) {
       let matched = true
+      let end = word.end
       for (let offset = 1; offset < tokens.length && matched; offset++) {
         const next = words[at + offset]
         const previous = words[at + offset - 1]
-        matched = !!next && !!previous && next.lower === tokens[offset] && GAP.test(text.slice(previous.end, next.start))
+        const token = tokens[offset] ?? ""
+        const gap = (tokens[offset - 1]?.length ?? 0) === 1 ? GAP_AFTER_INITIAL : GAP
+        if (!next || !previous || !gap.test(text.slice(previous.end, next.start))) matched = false
+        else if (next.lower === token) end = next.end
+        else if (offset === tokens.length - 1 && next.text.length <= token.length + POSSESSIVE_LONGEST && normalWord(withoutPossessive(next.text)) === token) end = next.start + withoutPossessive(next.text).length
+        else matched = false
       }
-      const last = words[at + tokens.length - 1]
-      if (!matched || !last) continue
-      add(word.start, last.end, NAME)
+      if (!matched) continue
+      add(word.start, end, NAME)
       at += tokens.length - 1
       break
     }
@@ -463,9 +533,10 @@ export function detectSegment(text: string, options: { personal: boolean; names:
   return scan(maskMedia(text), options)
 }
 
-function scan(masked: string, options: { personal: boolean; names: NameIndex }): Span[] {
+function scan(masked: string, options: { personal: boolean; names: NameIndex; key?: string }): Span[] {
   const spans: Span[] = []
   const add = (start: number, end: number, kind: number) => void spans.push({ start, end, kind })
+  if (options.key) keyedSecret(masked, options.key, add)
   secrets(masked, add)
   for (const match of masked.matchAll(PLACEHOLDER_PATTERN)) add(match.index, match.index + match[0].length, PLACEHOLDER)
   if (options.personal) {
@@ -480,7 +551,7 @@ export function detect(request: DetectRequest): Int32Array {
   const masked = request.segments.map(maskMedia)
   const found = propagate(
     masked,
-    masked.map((text) => scan(text, { personal: request.personal, names })),
+    masked.map((text, segment) => scan(text, { personal: request.personal, names, key: request.keys?.[segment] })),
   )
   const total = found.reduce((sum, spans) => sum + spans.length, 0)
   const out = new Int32Array(total * 4)

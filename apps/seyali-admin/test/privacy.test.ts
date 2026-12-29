@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import { createMember, issueKey } from "../src/identity.ts"
 import { OPENAI_RETENTION } from "../src/provider-retention.ts"
@@ -669,6 +670,17 @@ test("the added delay for a normal, a 500 KB and a crafted request", async (cont
   ]
     .join(" ")
     .slice(0, 500_000)
+  const craftedNew = [
+    '{\\"password\\":\\"'.repeat(8_000),
+    `\\"token\\": \\"${"a\\\\b".repeat(20_000)}`,
+    "--password ".repeat(8_000),
+    '--password "'.repeat(5_000),
+    "Avery Quillfeather's ".repeat(4_000),
+    "Avery Quillfeather\u2019".repeat(3_000),
+    "DB_PASS=".repeat(10_000),
+  ]
+    .join(" ")
+    .slice(0, 500_000)
   const time = async (model: string, content: string) => {
     const started = performance.now()
     const response = await t.guard(t.key, "/chat/completions", { model, messages: [{ role: "user", content }] })
@@ -677,7 +689,7 @@ test("the added delay for a normal, a 500 KB and a crafted request", async (cont
   }
   await time("outside/big-model", "warm up")
   const results: Record<string, number> = {}
-  for (const [label, content] of [["normal", normal], ["500 KB", large], ["crafted 500 KB", crafted]] as const) {
+  for (const [label, content] of [["normal", normal], ["500 KB", large], ["crafted 500 KB", crafted], ["crafted 500 KB for the new patterns", craftedNew]] as const) {
     const runs = label === "normal" ? 20 : 5
     let on = 0
     let off = 0
@@ -689,4 +701,88 @@ test("the added delay for a normal, a 500 KB and a crafted request", async (cont
     context.diagnostic(`${label} (${Buffer.byteLength(content)} bytes): +${results[label]?.toFixed(1)} ms with the privacy layer (${(on / runs).toFixed(1)} ms vs ${(off / runs).toFixed(1)} ms)`)
   }
   assert.ok((results["crafted 500 KB"] ?? Infinity) < 1_500, "crafted input does not stall Guard")
+  assert.ok((results["crafted 500 KB for the new patterns"] ?? Infinity) < 1_500, "input crafted for the new patterns does not stall Guard")
+})
+
+test("secret-named keys in tool call arguments are hidden at any depth, in earlier assistant messages and in legacy function calls", async () => {
+  const t = guarded()
+  const password = "Quokka-Pass-41"
+  const envToken = "EXAMPLEenvTokenLetters"
+  const basic = Buffer.from("demo:EXAMPLE-pass-4").toString("base64")
+  const nested = "EXAMPLEnestedClientSecret"
+  const legacy = "legacy passphrase EXAMPLE"
+  const values = [password, envToken, basic, nested, legacy]
+  const request = {
+    model: "outside/big-model",
+    messages: [
+      { role: "user", content: "Deploy it." },
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [
+          { id: "call_1", type: "function", function: { name: "login", arguments: JSON.stringify({ user: "app", password }) } },
+          {
+            id: "call_2",
+            type: "function",
+            function: {
+              name: "run",
+              arguments: JSON.stringify({ env: { API_TOKEN: envToken, HOME_DIR: "/srv" }, headers: { Authorization: `Basic ${basic}`, Accept: "application/json" }, deep: { list: [{ config: { client_secret: nested } }] } }),
+            },
+          },
+        ],
+      },
+      { role: "tool", tool_call_id: "call_1", content: "ok" },
+      { role: "tool", tool_call_id: "call_2", content: "done" },
+      { role: "assistant", content: null, function_call: { name: "unlock", arguments: JSON.stringify({ vault: { passphrase: legacy } }) } },
+      { role: "function", name: "unlock", content: "unlocked" },
+      { role: "user", content: "Go on." },
+    ],
+  }
+  const response = await t.guard(t.key, "/chat/completions", request)
+  assert.equal(response.status, 200, await response.clone().text())
+  const sent = t.sentTo(t.outside)
+  assert.deepEqual(leaked(sent, values), [], "secret-named values in tool call arguments stay home")
+  const messages = sent.messages as { tool_calls?: { function: { arguments: string } }[]; function_call?: { arguments: string } }[]
+  const login = JSON.parse(messages[2]?.tool_calls?.[0]?.function.arguments ?? "") as Record<string, unknown>
+  const run = JSON.parse(messages[2]?.tool_calls?.[1]?.function.arguments ?? "") as { env: Record<string, string>; headers: Record<string, string> }
+  const unlock = JSON.parse(messages[5]?.function_call?.arguments ?? "") as { vault: { passphrase: string } }
+  assert.equal(login.user, "app")
+  assert.match(String(login.password), /^SEYALI_SECRET_\d{4}$/)
+  assert.deepEqual(run.env.HOME_DIR, "/srv")
+  assert.match(run.env.API_TOKEN ?? "", /^SEYALI_SECRET_\d{4}$/)
+  assert.match(run.headers.Authorization ?? "", /^Basic SEYALI_SECRET_\d{4}$/, "the scheme stays, the credential is hidden")
+  assert.equal(run.headers.Accept, "application/json")
+  assert.match(unlock.vault.passphrase, /^SEYALI_SECRET_\d{4}$/)
+  const reply = await response.text()
+  for (const value of [password, envToken, nested, legacy]) assert.ok(reply.includes(value), `the reply gets ${value} back`)
+})
+
+test("the legacy functions field is checked like tools on the chat path", async () => {
+  const t = guarded()
+  const request = {
+    model: "outside/big-model",
+    messages: [{ role: "user", content: "Send it." }],
+    functions: [
+      {
+        name: "send_mail",
+        description: `Send from ${FAKE.email} with key ${FAKE.openai}`,
+        parameters: { type: "object", title: `Mail for ${FAKE.name}`, properties: { to: { type: "string", description: `Like ${FAKE.phone}`, default: FAKE.email, enum: [FAKE.host] } }, required: ["to"] },
+      },
+    ],
+  }
+  const response = await t.guard(t.key, "/chat/completions", request)
+  assert.equal(response.status, 200, await response.clone().text())
+  const sent = t.sentTo(t.outside)
+  assert.deepEqual(leaked(sent.functions, [FAKE.email, FAKE.openai, FAKE.name, FAKE.phone, FAKE.host]), [])
+  const [fn] = sent.functions as { name: string; parameters: { properties: Record<string, unknown>; required: string[] } }[]
+  assert.equal(fn?.name, "send_mail")
+  assert.deepEqual(Object.keys(fn?.parameters.properties ?? {}), ["to"])
+  assert.deepEqual(fn?.parameters.required, ["to"])
+})
+
+test("the settings page and the docs don't promise that every password and key is hidden", () => {
+  const page = readFileSync(new URL("../src/ui/app.js", import.meta.url), "utf8")
+  const docs = readFileSync(new URL("../docs/retention-and-credits.md", import.meta.url), "utf8")
+  assert.ok(page.includes("Hidden whenever detected, and this can't be turned off. Detection can miss some."))
+  for (const text of [page, docs]) assert.doesNotMatch(text, /always hidden|Secrets, always/i)
 })

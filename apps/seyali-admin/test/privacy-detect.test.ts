@@ -223,10 +223,20 @@ const CRAFTED: Record<string, string> = {
   "stand-in look-alikes": "SEYALI_A".repeat(60_000),
   "many distinct secrets": Array.from({ length: 20_000 }, (_, at) => `token=EXAMPLE${String(at).padStart(8, "0")}`).join(" "),
   "member names": "Pat Rowe Pat ".repeat(40_000),
+  "escaped quotes": '{\\"password\\":\\"'.repeat(32_000),
+  "escaped values": `\\"token\\": \\"${"a\\\\b".repeat(80_000)}`,
+  "unclosed escaped values": `token:\\"${"x".repeat(1_000)}"`.repeat(500),
+  "--password runs": "--password ".repeat(45_000),
+  "--password quotes": '--password "'.repeat(40_000),
+  "dash runs": " -a".repeat(160_000),
+  "_PASS names": "DB_PASS=".repeat(60_000),
+  "possessives": "Avery Quillfeather's ".repeat(24_000),
+  "curly possessives": "Avery Quillfeather\u2019\u2019".repeat(24_000),
+  "initials": "Jordan B. Jordan B ".repeat(26_000),
 }
 
 test("detection stays fast on long and crafted input", (context) => {
-  const names = Array.from({ length: 2_000 }, (_, at) => `Pat${at} Rowe${at}`).concat(["Pat Rowe"])
+  const names = Array.from({ length: 2_000 }, (_, at) => `Pat${at} Rowe${at}`).concat(["Pat Rowe", "Avery Quillfeather", "Jordan B. Pikeworth"])
   const normal = `Please refactor auth.ts for pat@quokka-mail.dev.\nDB_PASSWORD=Example-Pass-99\n${"const value = compute(input)\n".repeat(150)}`
   const long = `${"export function handler(request) { return fetch(`https://api.example.com/v1/items?id=${request.id}`) } // mail pat@quokka-mail.dev\n".repeat(4_000)}`.slice(0, 500_000)
   const time = (text: string) => {
@@ -244,4 +254,79 @@ test("detection stays fast on long and crafted input", (context) => {
     context.diagnostic(`crafted ${label} (${text.length} chars): ${ms.toFixed(1)} ms`)
   }
   assert.ok(slowest < 1_000, `slowest crafted input took ${slowest.toFixed(0)} ms`)
+})
+
+test("finds Seyali, GitLab, npm and Hugging Face tokens, and leaves short look-alikes in prose alone", () => {
+  const sey = join("sey", "_", "EXAMPLE", "0".repeat(35), "9")
+  const admin = join("sey", "_adm_", "EXAMPLE", "1".repeat(35), "9")
+  const scim = join("sey", "_scim_", "EXAMPLE", "2".repeat(35), "9")
+  const session = join("sey", "_ses_", "EXAMPLE", "3".repeat(35), "9")
+  const gitlab = join("glpat", "-", "EXAMPLE", "0".repeat(13))
+  const npm = join("npm", "_", "EXAMPLE", "0".repeat(29))
+  const huggingFace = join("hf", "_", "EXAMPLE", "x".repeat(27))
+  const cases: [string, string[]][] = [
+    [`use ${sey} now`, [`secret:${sey}`]],
+    [`admin ${admin}, scim ${scim}, session ${session}`, [`secret:${admin}`, `secret:${scim}`, `secret:${session}`]],
+    [`gitlab ${gitlab}`, [`secret:${gitlab}`]],
+    [`registry ${npm}`, [`secret:${npm}`]],
+    [`hub ${huggingFace}`, [`secret:${huggingFace}`]],
+    ["keys start with sey_ or sey_adm_, shown as sey_adm_Ab12Cd, and npm_config_cache, hf_hub_download, glpat-short stay", []],
+  ]
+  for (const [text, expected] of cases) assert.deepEqual(found(text), expected, text)
+})
+
+test("finds passphrases, pwd, names ending in _PASS, SECRET_KEY_BASE and --password with a space or an equals sign", () => {
+  const cases: [string, string[]][] = [
+    ["passphrase: correct-horse-EXAMPLE", ["secret:correct-horse-EXAMPLE"]],
+    ['{"pwd": "hunterEXAMPLE"}', ["secret:hunterEXAMPLE"]],
+    ["DB_PASS=letmein", ["secret:letmein"]],
+    ["SMTP_PASS: mailEXAMPLE7", ["secret:mailEXAMPLE7"]],
+    ["SECRET_KEY_BASE=EXAMPLEbase0123456789", ["secret:EXAMPLEbase0123456789"]],
+    ["mysql --user app --password Example-Pass-99 db", ["secret:Example-Pass-99"]],
+    ["login --password hunterexample --verbose", ["secret:hunterexample"]],
+    ["login --password=hunterexample", ["secret:hunterexample"]],
+    ["run --db-password 'quoted EXAMPLE pass'", ["secret:quoted EXAMPLE pass"]],
+    ["tool --api-token EXAMPLEtoken42", ["secret:EXAMPLEtoken42"]],
+  ]
+  for (const [text, expected] of cases) assert.deepEqual(found(text), expected, text)
+  const alone = "docker login --password-stdin; login --password $DB_PASSWORD --password ${PASS} --password --verbose; PWD=/srv/app OLDPWD=/srv; bypass: open; compass=north"
+  assert.deepEqual(found(alone), [])
+})
+
+test("finds backslash-escaped JSON, as in curl commands and JSON inside tool results", () => {
+  const basic = Buffer.from("demo:EXAMPLE-pass-2").toString("base64")
+  const cases: [string, string[]][] = [
+    ['curl -d "{\\"password\\":\\"Example-Pass-99\\"}" https://api.example.com', ["secret:Example-Pass-99"]],
+    ['{"result": "{\\"client_secret\\": \\"EXAMPLEclientSecret7\\", \\"name\\": \\"x\\"}"}', ["secret:EXAMPLEclientSecret7"]],
+    [`{\\"headers\\": {\\"Authorization\\": \\"Basic ${basic}\\"}}`, [`secret:${basic}`]],
+    ['{\\"token\\":\\"EX\\\\\\"AMPLE\\\\\\\\tok\\"}', ['secret:EX\\\\\\"AMPLE\\\\\\\\tok']],
+    ['{\\"api_key\\": \\"${API_KEY}\\", \\"token_count\\": 12}', []],
+  ]
+  for (const [text, expected] of cases) assert.deepEqual(found(text), expected, text)
+})
+
+test("finds members' names with a possessive and with or without a middle initial, and still needs a first and last name", () => {
+  const names = ["Avery Quillfeather", "Jordan B. Pikeworth", "Rowan Tiddlesby"]
+  assert.deepEqual(found("Avery Quillfeather's notes and Avery Quillfeather\u2019s plan, 'Avery Quillfeather', Rowan Tiddlesby'", { names }), [
+    "name:Avery Quillfeather",
+    "name:Avery Quillfeather",
+    "name:Avery Quillfeather",
+    "name:Rowan Tiddlesby",
+  ])
+  assert.deepEqual(found("Jordan B. Pikeworth, Jordan B Pikeworth, Jordan Pikeworth's, but not Jordan, B. Pikeworth or Pikeworth", { names }), [
+    "name:Jordan B. Pikeworth",
+    "name:Jordan B Pikeworth",
+    "name:Jordan Pikeworth",
+  ])
+  assert.deepEqual(found("Avery's Quillfeather", { names }), [])
+})
+
+test("a value under a secret-named key is hidden whole, and an Authorization value keeps its scheme", () => {
+  const basic = Buffer.from("demo:EXAMPLE-pass-3").toString("base64")
+  const segments = ["Example-Pass-99", "EXAMPLEtokenvalue", `Basic ${basic}`, "Example-Pass-99 again", "plain", "${API_TOKEN}", "/srv/app"]
+  const keys = ["password", "API_TOKEN", "Authorization", "note", "path", "token", "PWD"]
+  const spans = Array.from(detect({ segments, keys, personal: true, names: [] }))
+  const out: string[] = []
+  for (let at = 0; at < spans.length; at += 4) out.push(`${KINDS[spans[at + 3] ?? 0]}:${segments[spans[at] ?? 0]?.slice(spans[at + 1], spans[at + 2])}`)
+  assert.deepEqual(out, ["secret:Example-Pass-99", "secret:EXAMPLEtokenvalue", `secret:${basic}`, "secret:Example-Pass-99"])
 })

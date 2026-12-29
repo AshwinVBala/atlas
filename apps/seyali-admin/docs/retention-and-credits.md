@@ -106,20 +106,27 @@ text.
 
 ### What it hides
 
-- **Secrets, always:** private key blocks (PEM); API keys and tokens in known formats (`sk-`, GitHub `ghp_`, `gho_`,
-  `ghu_`, `ghs_`, `ghr_` and `github_pat_`, AWS access key IDs, Slack `xox` and `xapp-`, Google `AIza`, Stripe
-  `sk_` and `rk_` live and test keys and `whsec_`); JWTs; `Bearer` values; `Authorization` header values; the
-  password in `scheme://user:password@host`; and literal values assigned to names ending in `password`, `passwd`,
-  `secret`, `token`, `api_key`, `apikey`, `access_key`, `secret_key`, `private_key` or `client_secret`, in .env
-  files, JSON, YAML and code. A bare word in code, such as `token = getToken` or `apiKey: config.apiKey`, is read
-  as a variable and left alone; on a line of its own in a .env or YAML file it is hidden. A secret found once is
-  hidden everywhere else it appears in the request.
+- **Secrets, whenever detected (this can't be turned off):** private key blocks (PEM); API keys and tokens in known
+  formats (`sk-`, GitHub `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_` and `github_pat_`, GitLab `glpat-`, npm `npm_`,
+  Hugging Face `hf_`, Seyali's own `sey_`, `sey_adm_`, `sey_scim_` and `sey_ses_` keys, AWS access key IDs, Slack
+  `xox` and `xapp-`, Google `AIza`, Stripe `sk_` and `rk_` live and test keys and `whsec_`); JWTs; `Bearer` values;
+  `Authorization` header values; the password in `scheme://user:password@host`; and literal values assigned to
+  names ending in `password`, `passwd`, `passphrase`, `pwd`, `_pass` (such as `DB_PASS`), `secret`, `token`,
+  `api_key`, `apikey`, `access_key`, `secret_key`, `secret_key_base`, `private_key` or `client_secret`, in .env
+  files, JSON (backslash-escaped JSON too, as in curl commands), YAML, code and command-line flags such as
+  `--password value` and `--password=value`. `PWD` and `OLDPWD` hold folders, not passwords, and are left alone. A
+  bare word in code, such as `token = getToken` or `apiKey: config.apiKey`, is read as a variable and left alone;
+  on a line of its own in a .env or YAML file it is hidden. A secret found once is hidden everywhere else it appears
+  in the request. Detection can miss secrets in other formats.
 - **Personal details:** email addresses; phone numbers in international (`+44 20 7946 0958`) and North American
   (`(415) 555-0100`) form; payment card numbers that pass the Luhn check; US Social Security numbers written
   `123-45-6789`; IBANs that pass their checksum; the user name in `/Users/<name>`, `/home/<name>` and
   `C:\Users\<name>`.
-- **Names:** the full names (two words or more) of the organization's own members, from its own member list. Guard
-  never guesses other names, and never uses one organization's members for another.
+- **Names:** the full names (two words or more) of the organization's own members, from its own member list, also
+  in the possessive (`Avery Quillfeather's`, with a straight or curly apostrophe; the `'s` stays outside the
+  stand-in). A middle initial is optional: a member saved as `Jordan B. Pikeworth` is found as `Jordan B. Pikeworth`,
+  `Jordan B Pikeworth` and `Jordan Pikeworth`. Each written form gets its own stand-in. A first name or a last name
+  alone is never hidden. Guard never guesses other names, and never uses one organization's members for another.
 - **Internal network:** private IPv4 addresses (10/8, 172.16/12, 192.168/16, 100.64/10), IPv6 addresses in
   fc00::/7 and fe80::/10, and host names ending in `.internal`, `.local`, `.corp` or `.lan`.
 
@@ -131,9 +138,12 @@ only because it looks random.
 ### Which parts of a request
 
 - Text in every message role, as a string or as content parts, the system prompt and tool results included.
-- Tool call arguments: Guard parses the JSON, changes only string values and writes valid JSON back.
-- Tool descriptions, the descriptions, titles, enums, defaults and examples in tool schemas and in
-  `response_format` (string values only, never keys), message `name` fields and file names.
+- Tool call arguments, in every message of the conversation, legacy `function_call` arguments included: Guard
+  parses the JSON, changes only string values and writes valid JSON back. A string under a key whose name marks a
+  secret, such as `password`, `API_TOKEN` or `client_secret`, at any depth, is hidden whole; under an
+  `Authorization` key the scheme (`Basic`, `Bearer`) stays and the credential is hidden.
+- Tool descriptions, the descriptions, titles, enums, defaults and examples in tool schemas, in the legacy
+  `functions` list and in `response_format` (string values only, never keys), message `name` fields and file names.
 - `metadata` is dropped. `prompt_cache_key` is replaced with an HMAC-SHA256 of the organization id and the key,
   with the platform secret used for abuse attribution, so caching still works and the provider never sees the
   original. On the chat path a `store` the client sent is removed; the Responses path always sends
@@ -177,7 +187,7 @@ layer doesn't cover have no header. The apps can show the counts later; Guard ke
 
 ### The switches
 
-- **Secrets** are always hidden.
+- **Secrets** are hidden whenever detected, and this can't be turned off. Detection can miss some.
 - **Personal details** (`privacy.hideDetails` in the organization's settings, on by default): an owner, or the
   person on a personal plan, turns off hiding of personal details, names and internal network addresses under
   **Data & compliance › Private details sent to outside models** or with
@@ -210,8 +220,8 @@ It releases the credit hold, records the request with the verdict `blocked_priva
 `guard.privacy_check_failed` with only the reason to the platform audit. It never sends the original text instead.
 If putting the real values back fails, the reply ends with the usual plain error.
 
-Measured on a development container, the layer adds about 1 to 3 ms to a normal request, about 30 ms to a 500 KB
-request and about 55 ms to a 500 KB request crafted to slow the patterns down.
+Measured on a development container, the layer adds about 1 to 3 ms to a normal request, about 35 ms to a 500 KB
+request and about 50 to 65 ms to a 500 KB request crafted to slow the patterns down.
 
 ### Draft wording for the owner to approve, not yet shown to customers
 

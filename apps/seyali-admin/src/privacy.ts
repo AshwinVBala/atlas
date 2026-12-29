@@ -173,7 +173,7 @@ export const workerDetector: Detector = (request, timeoutMs) => {
   return shared.detect(request, timeoutMs)
 }
 
-type Slot = { text: string; write: (value: string) => void }
+type Slot = { text: string; key: string; write: (value: string) => void }
 
 const NOTHING: ReadonlySet<string> = new Set()
 const MESSAGE_SKIP: ReadonlySet<string> = new Set(["role", "tool_call_id", "id", "type"])
@@ -205,10 +205,11 @@ function collect(body: Json) {
   const slots: Slot[] = []
   const finishers: (() => void)[] = []
 
-  const walkValue = (value: unknown, write: (next: string) => void, skip: ReadonlySet<string>, touched?: () => void) => {
+  const walkValue = (value: unknown, write: (next: string) => void, skip: ReadonlySet<string>, touched?: () => void, key = "") => {
     if (typeof value === "string") {
       slots.push({
         text: value,
+        key,
         write: (next) => {
           if (next === value) return
           touched?.()
@@ -218,10 +219,10 @@ function collect(body: Json) {
       return
     }
     if (Array.isArray(value)) {
-      value.forEach((item, index) => walkValue(item, (next) => void (value[index] = next), skip, touched))
+      value.forEach((item, index) => walkValue(item, (next) => void (value[index] = next), skip, touched, key))
       return
     }
-    if (isRecord(value)) for (const [key, item] of Object.entries(value)) if (!skip.has(key)) walkValue(item, (next) => void (value[key] = next), skip, touched)
+    if (isRecord(value)) for (const [name, item] of Object.entries(value)) if (!skip.has(name)) walkValue(item, (next) => void (value[name] = next), skip, touched, name)
   }
 
   const walkArguments = (fn: Json) => {
@@ -246,7 +247,7 @@ function collect(body: Json) {
     for (const [key, value] of Object.entries(fn)) {
       if (key === "name") continue
       if (key === "arguments") walkArguments(fn)
-      else walkValue(value, (next) => void (fn[key] = next), NOTHING)
+      else walkValue(value, (next) => void (fn[key] = next), NOTHING, undefined, key)
     }
   }
 
@@ -254,13 +255,13 @@ function collect(body: Json) {
     for (const [key, value] of Object.entries(call)) {
       if (CALL_SKIP.has(key)) continue
       if (key === "function" && isRecord(value)) walkFunction(value)
-      else walkValue(value, (next) => void (call[key] = next), MESSAGE_SKIP)
+      else walkValue(value, (next) => void (call[key] = next), MESSAGE_SKIP, undefined, key)
     }
   }
 
   const walkPart = (part: Json) => {
     if (MEDIA_PARTS.has(part.type)) return
-    for (const [key, value] of Object.entries(part)) if (!PART_SKIP.has(key)) walkValue(value, (next) => void (part[key] = next), PART_SKIP)
+    for (const [key, value] of Object.entries(part)) if (!PART_SKIP.has(key)) walkValue(value, (next) => void (part[key] = next), PART_SKIP, undefined, key)
   }
 
   const walkMessage = (message: Json) => {
@@ -271,7 +272,7 @@ function collect(body: Json) {
       } else if (key === "tool_calls" && Array.isArray(value)) {
         for (const call of value) if (isRecord(call)) walkCall(call)
       } else if (key === "function_call" && isRecord(value)) walkFunction(value)
-      else walkValue(value, (next) => void (message[key] = next), MESSAGE_SKIP)
+      else walkValue(value, (next) => void (message[key] = next), MESSAGE_SKIP, undefined, key)
     }
   }
 
@@ -298,6 +299,7 @@ function collect(body: Json) {
 
   for (const message of records(body.messages)) walkMessage(message)
   for (const tool of records(body.tools)) walkTool(isRecord(tool.function) ? tool.function : isRecord(tool.custom) ? tool.custom : tool)
+  for (const fn of records(body.functions)) walkTool(fn)
   if (isRecord(body.response_format) && isRecord(body.response_format.json_schema)) {
     const format = body.response_format.json_schema
     if (typeof format.description === "string") walkValue(format.description, (next) => void (format.description = next), NOTHING)
@@ -344,7 +346,7 @@ export async function protectRequest(
   let spans: Int32Array
   let timer: NodeJS.Timeout | undefined
   try {
-    const detected = options.detector({ segments: slots.map((slot) => slot.text), personal: options.personal, names: options.personal ? [...options.names] : [] }, options.timeoutMs)
+    const detected = options.detector({ segments: slots.map((slot) => slot.text), keys: slots.map((slot) => slot.key), personal: options.personal, names: options.personal ? [...options.names] : [] }, options.timeoutMs)
     const late = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => reject(new PrivacyCheckError("detection took too long")), options.timeoutMs + DEADLINE_GRACE_MS)
     })

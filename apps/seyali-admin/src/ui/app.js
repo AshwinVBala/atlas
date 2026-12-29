@@ -797,7 +797,7 @@ function privacySection(s) {
     el("h2", {}, "Private details sent to outside models"),
     org && org.privacyPaused ? el("div", { class: "notice warn" }, "ParaFrames has paused this for every organization while it fixes a problem. Until it is back on, requests go to outside models as written.") : null,
     el("p", { class: "muted" }, "Before a request goes to an outside model such as OpenAI's, Seyali replaces the details it finds with stand-ins, and puts the real details back in the reply. Models that keep nothing get requests as written. Detection can miss things, and images and files go out as they are."),
-    field("Passwords and keys", el("p", {}, "Always hidden.")),
+    field("Passwords and keys", el("p", {}, "Hidden whenever detected, and this can't be turned off. Detection can miss some.")),
     field("Personal details", el("div", {},
       el("label", { class: "row" }, details, "Also hide personal details, teammates' names and internal addresses"),
       el("p", { class: "muted" }, "On by default: email addresses, phone numbers, card numbers, Social Security numbers, IBANs, the user name in home folder paths, the full names of your organization's members, private IP addresses and internal host names."),
@@ -807,7 +807,7 @@ function privacySection(s) {
       el("p", { class: "muted" }, "Off by default, because your contract with those providers applies."),
     )) : null,
     owner
-      ? el("button", { onclick: () => act(() => api("PATCH", "/settings", { privacy: { hideDetails: details.checked, ...(ownShown ? { ownProviders: own.checked } : {}) } }), details.checked ? "Personal details hidden" : "Only passwords and keys hidden") }, "Save")
+      ? el("button", { onclick: () => act(() => api("PATCH", "/settings", { privacy: { hideDetails: details.checked, ...(ownShown ? { ownProviders: own.checked } : {}) } }), "Privacy settings saved") }, "Save")
       : el("p", { class: "muted" }, "Only owners change this, and the audit log records each change."),
   ]
 }
@@ -1646,7 +1646,7 @@ function privacySwitch(privacy) {
   }
   return el("div", { class: privacy.paused ? "notice warn" : "notice" },
     el("b", {}, privacy.paused ? "Hiding private details is paused for every organization." : "Hiding private details is on."),
-    el("p", { class: "muted" }, privacy.paused ? `Paused by ${privacy.by}: ${privacy.reason}` : "Guard replaces secrets and personal details with stand-ins before requests go to models that keep data. Pause it only in an emergency; the platform audit records each change."),
+    el("p", { class: "muted" }, privacy.paused ? `Paused by ${privacy.by}: ${privacy.reason}` : "Guard replaces the secrets and personal details it finds with stand-ins before requests go to models that keep data. Pause it only in an emergency; the platform audit records each change."),
     el("button", { class: privacy.paused ? "primary" : "danger", onclick: toggle }, privacy.paused ? "Turn hiding back on" : "Pause hiding"),
   )
 }
