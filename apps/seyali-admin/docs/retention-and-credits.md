@@ -223,7 +223,9 @@ If putting the real values back fails, the reply ends with the usual plain error
 Measured on a development container, the layer adds about 1 to 3 ms to a normal request, about 35 ms to a 500 KB
 request and about 50 to 65 ms to a 500 KB request crafted to slow the patterns down.
 
-### Draft wording for the owner to approve, not yet shown to customers
+### Customer wording, approved by the owner, not yet shown to customers
+
+Use these words as they stand. If the layer changes what it hides, the wording needs a new approval.
 
 > When you use an outside model such as OpenAI's, Seyali looks for passwords, keys, email addresses, phone numbers
 > and your teammates' full names, and replaces the ones it finds with stand-ins before your request leaves our
